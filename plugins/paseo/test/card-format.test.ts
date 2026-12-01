@@ -44,7 +44,7 @@ test("time labels follow local calendar days across month boundaries", () => {
   assert.equal(timeLabel(older, now, true), "10/30 22:40");
 });
 
-test("path-like origins show only their meaningful tail", () => {
-  assert.equal(shortOrigin("~/Developer/bio/.square/PUBLIC.square"), "PUBLIC.square");
+test("path-like origins show only their meaningful room name without .square suffix", () => {
+  assert.equal(shortOrigin("~/Developer/bio/.square/PUBLIC.square"), "PUBLIC");
   assert.equal(shortOrigin("design"), "design");
 });

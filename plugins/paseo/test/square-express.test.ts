@@ -13,11 +13,16 @@ const row = (name = "square_express", status = "running") => ({
 test("exact Pi and confirmed MCP tool names preserve speech input and map timeline status", () => {
   for (const name of ["square_express", "mcp__square__express", "square.express"]) {
     for (const [status, expected] of [["running", "running"], ["completed", "ok"], ["failed", "error"]]) {
-      const item = row(name, status);
+      const item = status === "failed"
+        ? { ...row(name, status), error: { content: [{ type: "text", text: "your words stay unsent" }] } }
+        : row(name, status);
       const before = structuredClone(item);
       const outgoing = parseSquareExpress(item);
-      assert.deepEqual(outgoing, { location: input.location, as: "rei", body: input.body,
-        mentions: ["aoi", "kei"], reply: "act/14", status: expected });
+      assert.deepEqual(outgoing, {
+        location: input.location, as: "rei", body: input.body,
+        mentions: ["aoi", "kei"], reply: "act/14", status: expected,
+        ...(expected === "error" ? { error: "your words stay unsent" } : {}),
+      });
       assert.deepEqual(squareMessageSchema.parse({ outgoing }), { outgoing });
       assert.deepEqual(item, before);
     }
@@ -42,9 +47,10 @@ test("optional attribution and actions come only from input, with no reference o
   const outgoing = parseSquareExpress({ ...row("square_express", "completed"),
     detail: { type: "unknown", input: { location: "design", body: "" }, output: "✕ act/999 from rei @aoi" } });
   assert.deepEqual(outgoing, { location: "design", body: "", status: "ok" });
-  assert.equal(outgoingActivityLabel(outgoing!), "express");
+  assert.equal(outgoingActivityLabel(outgoing!, "design"), "in design");
+  assert.equal(outgoingActivityLabel(outgoing!), "");
   const base = { location: "design", body: "hello", status: "running" as const };
-  assert.equal(outgoingActivityLabel({ ...base, as: "rei", mentions: ["aoi", "kei"] }), "→ @aoi, @kei");
+  assert.equal(outgoingActivityLabel({ ...base, as: "rei", mentions: ["aoi", "@kei"] }), "→ @aoi, @kei");
   assert.equal(outgoingActivityLabel({ ...base, mentions: ["rei"] }), "@rei");
   assert.equal(outgoingActivityLabel({ ...base, mentions: ["aoi", "kei"] }), "@aoi, @kei");
   assert.equal(outgoingActivityLabel({ ...base, reply: "act/14" }), "reply act/14");

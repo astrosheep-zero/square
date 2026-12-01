@@ -1,17 +1,23 @@
 import type { CardPresentation } from "./card-presentation.ts";
 
+/** Ensure a single leading `@` on participant handles without double-prefixing. */
+export function formatHandle(name: string): string {
+  const trimmed = name.trim();
+  return trimmed.startsWith("@") ? trimmed : `@${trimmed}`;
+}
+
 /** Direct styling follows the typed landing route, never a display label. */
 export function isDirectCardReach(reach?: CardPresentation["reach"]): boolean {
   return reach !== undefined && reach !== "attention";
 }
 
 function reachLabel(reach?: CardPresentation["reach"], recipient?: string): string | undefined {
-  return reach === "mention" ? (recipient ? `@${recipient}` : "mention") : reach === "attention" ? undefined : reach;
+  return reach === "mention" ? (recipient ? formatHandle(recipient) : "mention") : reach === "attention" ? undefined : reach;
 }
 
 /** Producer label and directed reach are independent display facts. */
 export function activityLabel(reach?: CardPresentation["reach"], recipient?: string, replyTo?: string, label?: string): string {
-  const directed = reach === "mention" && recipient ? `→ @${recipient}`
+  const directed = reach === "mention" && recipient ? `→ ${formatHandle(recipient)}`
     : reach === "reply" && replyTo ? `reply → ${replyTo}` : reachLabel(reach, recipient);
   return [label, directed].filter(Boolean).join(" · ");
 }
@@ -31,7 +37,8 @@ export function timeLabel(at: number, now = Date.now(), compact = false): string
   return `${shortDate} ${clock}`;
 }
 
-/** Display form: the meaningful tail of a path-like origin. */
+/** Display form: meaningful room name without path prefix or `.square` file extension. */
 export function shortOrigin(origin: string): string {
-  return origin.split(/[\\/]/).filter(Boolean).at(-1) || origin;
+  const tail = origin.split(/[\\/]/).filter(Boolean).at(-1) || origin;
+  return tail.replace(/\.square$/i, "") || tail;
 }
