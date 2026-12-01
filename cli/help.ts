@@ -33,6 +33,7 @@ const COMMANDS: readonly CommandHelp[] = [
   { names: ['codex-watch'], usage: '{command}', summary: 'Observe pending attention from a native async Stop hook.', hiddenFromIndex: true },
   { names: ['codex-interrupt'], usage: '{command}', summary: 'Cancel pending attention at a native Interrupt boundary.', hiddenFromIndex: true },
   { names: ['claude-mod'], usage: '{command}', summary: 'Run the Claude mod delivery helper.', hiddenFromIndex: true },
+  { names: ['antigravity-hook'], usage: '{command} pre-invocation|stop', summary: 'Present pending attention at an Antigravity model boundary.', hiddenFromIndex: true },
   {
     names: ['install'], usage: 'install (--all | <target>...) [-f]', group: 'maintenance',
     summary: 'Install Square support for one or more agent hosts.',

@@ -6,7 +6,7 @@ import { type CommandContext, type CommandSpec } from './context.js';
 import { harnessCommand, installCommand, uninstallCommand } from './harness-command.js';
 import { helpCommand, versionCommand } from './meta-commands.js';
 import { mcpServerCommand } from './mcp-server-command.js';
-import { claudeModCommand, codexHookCommand, codexWatchCommand, codexInterruptCommand, inboxCommand, streamCommand } from './observation-commands.js';
+import { antigravityHookCommand, claudeModCommand, codexHookCommand, codexWatchCommand, codexInterruptCommand, inboxCommand, streamCommand } from './observation-commands.js';
 
 export interface RegisteredCommand {
   names: readonly string[];
@@ -20,6 +20,7 @@ export const commands: readonly RegisteredCommand[] = [
   { names: ['stream'], spec: streamCommand },
   { names: ['inbox'], spec: inboxCommand },
   { names: ['claude-mod'], spec: claudeModCommand },
+  { names: ['antigravity-hook'], spec: antigravityHookCommand },
   { names: ['codex-hook'], spec: codexHookCommand },
   { names: ['codex-watch'], spec: codexWatchCommand },
   { names: ['codex-interrupt'], spec: codexInterruptCommand },

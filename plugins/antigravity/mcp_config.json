@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "tools": {
+      "command": "square",
+      "args": [
+        "mcp-server"
+      ],
+      "env": {
+        "SQUARE_ANTIGRAVITY_MCP_CONTEXT": "1"
+      }
+    }
+  }
+}

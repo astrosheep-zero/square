@@ -9,8 +9,10 @@ export const mcpServerCommand: CommandSpec<undefined, void> = {
   async execute(_intent, context: CommandContext) {
     const { runSquareMcpStdio } = await import('../surfaces/mcp.js');
     const { cwd, env } = context;
-    // A bundled Claude server is shared even when its process inherited a pair.
-    if (env.SQUARE_CLAUDE_MCP_CONTEXT === '1') return runSquareMcpStdio({ cwd, env });
+    // Bundled shared servers bind per call, even if the launcher had its own identity.
+    if (env.SQUARE_CLAUDE_MCP_CONTEXT === '1' || env.SQUARE_ANTIGRAVITY_MCP_CONTEXT === '1') {
+      return runSquareMcpStdio({ cwd, env });
+    }
     const owner = context.owner ?? env.SQUARE_OWNER;
     if (owner !== undefined) return runSquareMcpStdio({ cwd, env, owner });
     const dedicatedActor = akumaActorFromEnvironment(env);

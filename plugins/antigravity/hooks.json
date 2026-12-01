@@ -1,0 +1,18 @@
+{
+  "square-delivery": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "square antigravity-hook pre-invocation",
+        "timeout": 3
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "square antigravity-hook stop",
+        "timeout": 3
+      }
+    ]
+  }
+}

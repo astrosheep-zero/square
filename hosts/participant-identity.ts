@@ -1,7 +1,12 @@
-import { akumaDeliveryOwner, requireAkumaActor, type AkumaActor, type Owner } from '../core/owner.js';
+import { akumaDeliveryOwner, harnessOwner, requireAkumaActor, type AkumaActor, type Owner } from '../core/owner.js';
 import type { WakeAddress } from '../core/square-values.js';
 
 export type { AkumaActor } from '../core/owner.js';
+
+export function antigravityOwner(conversationId: unknown): Owner | undefined {
+  if (typeof conversationId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(conversationId)) return undefined;
+  return harnessOwner({ channel: 'antigravity', session: conversationId });
+}
 
 /** Use only at a boundary whose process represents one actual invoking actor. */
 export function akumaActorFromEnvironment(env: NodeJS.ProcessEnv): AkumaActor | undefined {

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { once } from 'node:events';
+import { runAntigravityHook, type AntigravityBoundary } from '../hosts/antigravity-hook.js';
 import { runClaudeMod } from '../hosts/claude-mod.js';
 import { runCodexHook, runCodexInterrupt } from '../hosts/codex-hook.js';
 import { runCodexWatch } from '../hosts/codex-watch.js';
@@ -123,3 +124,23 @@ export const codexHookCommand = hookCommand(input => runCodexHook(input, process
 })));
 export const codexWatchCommand = hookCommand(input => runCodexWatch(input, process.env));
 export const codexInterruptCommand = hookCommand(input => runCodexInterrupt(input, process.env));
+
+export const antigravityHookCommand: CommandSpec<AntigravityBoundary> = {
+  parse(argv, context) {
+    const [boundary] = argv;
+    if (argv.length !== 1 || (boundary !== 'pre-invocation' && boundary !== 'stop')) usage(context.command);
+    return boundary;
+  },
+  async execute(boundary, { env }) {
+    await runAntigravityHook(boundary, await readStdin(), env, text => new Promise<void>((resolve, reject) => {
+      const { stdout } = process;
+      // A failed write also emits an error event; leave that event to the sink's rejection.
+      stdout.once('error', reject);
+      stdout.write(text, error => {
+        if (error) reject(error);
+        else { stdout.off('error', reject); resolve(); }
+      });
+    }));
+  },
+  present() {},
+};

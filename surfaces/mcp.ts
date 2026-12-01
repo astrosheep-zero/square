@@ -7,7 +7,7 @@ import { codexWakeAddress } from '../hosts/codex-address.js';
 import { readClaudeMcpCall } from '../hosts/claude-mcp-context.js';
 import { SQUARE_IDENTITY } from '../hosts/identity.js';
 import { deliveryLedgerLocation, harnessOwner, type Owner } from '../api/square-api.js';
-import { resolveParticipantIdentity, type AkumaActor } from '../hosts/participant-identity.js';
+import { antigravityOwner, resolveParticipantIdentity, type AkumaActor } from '../hosts/participant-identity.js';
 import type { SquareAtInput } from '../api/types.js';
 import type { WakeAddress } from '../core/model.js';
 
@@ -38,6 +38,11 @@ export function createSquareMcpServer(options: SquareMcpOptions): SquareMcpServe
     const tool = SQUARE_TOOLS.find(tool => tool.name === params.name);
     if (tool === undefined) return { isError: true, content: [{ type: 'text' as const, text: `Tool ${params.name} not found` }] };
     return runSquareTool(tool, params.arguments ?? {}, { signal: extra.signal }, async () => {
+        if (baseEnv.SQUARE_ANTIGRAVITY_MCP_CONTEXT === '1') {
+          const owner = antigravityOwner(extra._meta?.['antigravity.google/conversation_id']);
+          if (owner === undefined) throw new Error('Square MCP requires a valid Antigravity conversation UUID in request metadata (antigravity.google/conversation_id).');
+          return { identity: { owner }, cwd: resourceOptions.cwd, ledgerLocation, clock };
+        }
         const threadId = extra._meta?.threadId;
         const opencodeSessionId = extra._meta?.['ai.opencode/sessionID'];
         // Claude's bundled mod requires a per-call native association; startup identity is not a fallback.

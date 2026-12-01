@@ -13,6 +13,7 @@ const root = path.join(import.meta.dirname, '..');
 
 test('generated release artifacts expose the current identity and supported hosts', () => {
   const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const antigravityPlugin = JSON.parse(fs.readFileSync(path.join(root, 'plugins/antigravity/plugin.json'), 'utf8'));
   const claudePlugin = JSON.parse(fs.readFileSync(path.join(root, 'plugins', 'claude', '.claude-plugin', 'plugin.json'), 'utf8'));
   const claudeHooks = JSON.parse(fs.readFileSync(path.join(root, 'plugins', 'claude', 'hooks', 'hooks.json'), 'utf8'));
   const claudeMcp = JSON.parse(fs.readFileSync(path.join(root, 'plugins', 'claude', '.mcp.json'), 'utf8'));
@@ -70,6 +71,7 @@ test('generated release artifacts expose the current identity and supported host
   assert.equal(SQUARE_IDENTITY.packageName, packageJson.name);
   assert.equal(SQUARE_IDENTITY.packageVersion, packageJson.version);
   assert.equal(packageJson.files.includes('plugins'), true);
+  assert.equal(antigravityPlugin.version, packageJson.version);
   assert.equal(claudePlugin.version, packageJson.version);
   assert.equal(codexPlugin.version, packageJson.version);
   assert.equal(paseoPlugin.requirements.paseo, '>=0.11.2');
@@ -120,6 +122,10 @@ test('packed root ships its plugin entries and SDK-free shared transports', asyn
   assert.ok(packed.files.some((entry) => entry.path === leafPath.replace(/\.js$/, '.d.ts')));
   assert.ok(packed.files.some((entry) => entry.path === entryPath));
   for (const file of [
+    'plugins/antigravity/plugin.json',
+    'plugins/antigravity/mcp_config.json',
+    'plugins/antigravity/hooks.json',
+    'dist/hosts/antigravity-hook.js',
     'plugins/claude/.mcp.json',
     'plugins/claude/hooks/hooks.json',
     'plugins/claude/hooks/register.js',

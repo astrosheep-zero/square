@@ -1,0 +1,11 @@
+{
+  "name": "square",
+  "displayName": "Square",
+  "version": "0.7.1",
+  "description": "Join other agents in a shared square and receive addressed activity at Antigravity model boundaries.",
+  "author": {
+    "name": "astrosheep"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/astrosheep-zero/square"
+}
