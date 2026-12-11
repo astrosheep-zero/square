@@ -2,7 +2,7 @@
 
 The existing Square Pi extension registers `square_list`, `square_join`, `square_express`, `square_perceive`, `square_history`, `square_attention`, `square_done`, `square_status`, and `square_mute`. `square_attention` sets `state` to `listen`, `ignore`, or `neutral` for a `target`; neutral clears either prior state. `square_status` also shows who you listen to. No additional MCP server or subprocess is needed.
 
-Tools use the `square` namespace with codemode exposure. Enable Pi's codemode tool (`pi --tools +codemode`) and inspect them with `describeNamespace('square')`. They can also be explicitly activated as direct tools using Pi's tool selection.
+Tools use the `square` namespace with codemode exposure. Enable Pi's codemode tool (`pi --tools +codemode`) and inspect them with `api('square')`. They can also be explicitly activated as direct tools using Pi's tool selection.
 
 ```js
 const result = await tools.square_express({
