@@ -1,4 +1,5 @@
 // Human-facing scenes for settled operations, with surface-specific next actions.
+import path from 'node:path';
 import { formatHardCap, sameName } from '../core/model.js';
 import { truncateChars } from '../core/neutral.js';
 import { participantIdentity } from '../core/square-values.js';
@@ -23,7 +24,7 @@ function listDisplay(value: string): string {
   return truncated.remaining === 0 ? truncated.text : `${truncated.text}…`;
 }
 
-export function renderSquareList(data: DiscoveryResult, projection: { now: number; depth: number; limit: number; surface?: PresentationSurface }): string {
+export function renderSquareList(data: DiscoveryResult, projection: { now: number; depth: number; limit: number; surface?: PresentationSurface; ownerFlag?: string }): string {
   const { items, stopped, remaining, next } = data;
   if (data.total === 0) {
     return ['(no squares found)',
@@ -35,7 +36,8 @@ export function renderSquareList(data: DiscoveryResult, projection: { now: numbe
     lines.push(style('dim', `  · notifications paused until ${formatTimestamp(data.ledgerMutedUntil)}`));
   for (const item of items) {
     const glyph = item.activities > 0 ? '●' : style('dim', '○');
-    lines.push(`${glyph} ${listDisplay(item.path)}${style('dim', ` · ${formatRelativeTime(item.lastActiveAt, projection.now)} · ${item.participants.length} in the square · ${item.activities} ${item.activities === 1 ? 'activity' : 'activities'}`)}`);
+    const address = path.isAbsolute(item.path) ? item.path : listDisplay(item.path);
+    lines.push(`${glyph} ${address}${style('dim', ` · ${formatRelativeTime(item.lastActiveAt, projection.now)} · ${item.participants.length} in the square · ${item.activities} ${item.activities === 1 ? 'activity' : 'activities'}`)}`);
     const context = item.context.slice(0, 2);
     if (context.length === 0) lines.push(`  ${style('dim', 'context')} · (none)`);
     else {
@@ -55,7 +57,8 @@ export function renderSquareList(data: DiscoveryResult, projection: { now: numbe
   }
   if (remaining > 0) {
     lines.push(style('dim', stopped ? '  … more squares' : `  … ${remaining} more ${remaining === 1 ? 'square' : 'squares'}`));
-    if (next !== undefined) lines.push(spellAction({ operation: 'list', args: { depth: projection.depth, limit: projection.limit, after: next } }, projection.surface));
+    if (next !== undefined) lines.push(spellAction({ operation: 'list', owner: projection.ownerFlag,
+      args: { depth: projection.depth, limit: projection.limit, after: next } }, projection.surface));
   }
   if (stopped) lines.push(style('dim', '○ the walk stopped early — deeper squares may still be hiding'));
   return lines.join('\n') + '\n';

@@ -30,12 +30,17 @@ export interface DiscoveryResult {
 }
 const LIST_DISCOVERY_BUDGET = 10_000;
 const LIST_SKIP_DIRS = new Set(['.git', 'node_modules', 'dist']);
+const comparePath = (a: string, b: string) => a.localeCompare(b) || (a < b ? -1 : a === b ? 0 : 1);
 
-async function readSquareListItem(filePath: string, root: string, options: DiscoveryOptions, control?: OperationControl): Promise<SquareListItem | null> {
+async function readSquareListItem(filePath: string, relativeTo: string | undefined, seen: Set<string>,
+  options: DiscoveryOptions, control?: OperationControl): Promise<SquareListItem | null> {
   if (!filePath.endsWith('.square')) return null;
   try {
     control?.signal?.throwIfAborted();
-    const stat = await fs.promises.stat(filePath);
+    const stat = await fs.promises.lstat(filePath, { bigint: true });
+    const identity = `${stat.dev}:${stat.ino}`;
+    if (!stat.isFile() || seen.has(identity)) return null;
+    if (relativeTo === undefined && await fs.promises.realpath(filePath) !== filePath) return null;
     const artifact = createArtifactPort(filePath, undefined, control?.signal);
     try {
       const projection = (await artifact.read(facts => listPresentation(facts, options.owner), control?.signal)).value;
@@ -49,9 +54,10 @@ async function readSquareListItem(filePath: string, root: string, options: Disco
         current = (await artifact.read(facts => new Map(captured.map(seat =>
           [nameKey(seat.participant), facts.seat(seat.participant)] as const)), control?.signal)).value;
       }
+      seen.add(identity);
       return {
-        path: path.relative(root, filePath) || path.basename(filePath),
-        lastActiveAt: stat.mtimeMs,
+        path: relativeTo === undefined ? filePath : path.relative(relativeTo, filePath),
+        lastActiveAt: Number(stat.mtimeNs) / 1_000_000,
         context: [...projection.context].map((line) => line.trim()).filter(Boolean),
         participants: [...projection.participants],
         activities: projection.activities,
@@ -75,35 +81,52 @@ export async function discoverSquares(root: string, options: DiscoveryOptions = 
   const depth = options.depth ?? DEFAULT_LIST_DEPTH;
   const limit = options.limit ?? DEFAULT_LIST_LIMIT;
   const items: SquareListItem[] = [];
+  const seen = new Set<string>();
+  const projectDirs = new Set<string>();
+  if (options.worldRoot !== undefined) {
+    projectDirs.add(options.worldRoot);
+    if (depth > 0) {
+      projectDirs.add(path.join(options.worldRoot, '.square'));
+      projectDirs.add(path.join(options.worldRoot, '.keiyaku'));
+    }
+  }
   let examined = 0;
   let stopped = false;
+  control?.signal?.throwIfAborted();
   const ledgerMutedUntil = options.ledgerLocation === undefined ? undefined
     : await readLedgerMutedUntil(options.ledgerLocation, options.clock ?? Date.now, control?.signal);
 
-  async function walk(dir: string, level: number): Promise<void> {
+  async function walk(dir: string, level: number, projectOnly = false): Promise<void> {
     control?.signal?.throwIfAborted();
     if (stopped) return;
     let entries: fs.Dirent[];
-    try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); }
+    try {
+      if (projectOnly && await fs.promises.realpath(dir) !== dir) return;
+      entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    }
     catch { control?.signal?.throwIfAborted(); return; }
-    entries.sort((left, right) => left.name.localeCompare(right.name));
+    if (!projectOnly) projectDirs.delete(dir);
+    entries.sort((left, right) => comparePath(left.name, right.name));
     for (const entry of entries) {
       control?.signal?.throwIfAborted();
       if (stopped) return;
       if (++examined === LIST_DISCOVERY_BUDGET) stopped = true;
       const fullPath = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (!stopped && level < depth && !LIST_SKIP_DIRS.has(entry.name)) await walk(fullPath, level + 1);
+        if (!projectOnly && !stopped && level < depth && !LIST_SKIP_DIRS.has(entry.name)) await walk(fullPath, level + 1);
       } else if (entry.isFile()) {
-        const item = await readSquareListItem(fullPath, root, options, control);
+        const item = await readSquareListItem(fullPath, projectOnly ? undefined : root, seen, options, control);
         if (item !== null) items.push(item);
       }
     }
   }
 
-  await walk(root, 0);
-  const page = items.sort((a, b) => a.path.localeCompare(b.path))
-    .filter((item) => options.after === undefined || item.path.localeCompare(options.after) > 0);
+  // Keep the local spelling on overlap, and spend the same budget on both passes.
+  await walk(path.resolve(root), 0);
+  for (const dir of projectDirs) await walk(dir, 0, true);
+  control?.signal?.throwIfAborted();
+  const page = items.sort((a, b) => comparePath(a.path, b.path))
+    .filter((item) => options.after === undefined || comparePath(item.path, options.after) > 0);
   const selected = page.slice(0, limit);
   const remaining = page.length - selected.length;
   return { items: selected, total: items.length, stopped, remaining,

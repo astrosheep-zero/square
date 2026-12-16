@@ -33,10 +33,17 @@ at resource entry: explicit `ledgerLocation`, then `SQUARE_DELIVERY`, then the p
 Internal posting and session helpers require that resolved absolute path, including at runtime.
 File operations require an explicit `path`. MCP and Pi single-square calls supply `location` and open and close their own Square.
 
-`discover({cwd}, {owner?, depth?, limit?, after?})` finds nearby squares without selecting one. When
-`owner` is supplied, each item includes that owner's joined names and their pending directed activity
-counts; discovery does not consume them. The CLI `square list`, MCP `list`, and Pi `square_list` share
-this discovery and its rendered text.
+`discover({cwd}, {owner?, depth?, limit?, after?, worldRoot?})` finds nearby squares without selecting one. When
+`owner` is supplied, each item includes that owner's joined names and pending directed activity counts
+without consuming anything. The CLI `square list`, MCP `list`, and Pi `square_list` supply `worldRoot`
+only for a bound Keiyaku actor with a matching owner. An SDK host can pass that same canonical
+physical World root when it already knows the binding. Discovery adds direct `.square` files at that
+root (depth 0) and in its `.square/` and `.keiyaku/` directories (depth 1 or more), without following
+symlinks or descending further there. Matches from the cwd walk keep their relative paths;
+project-only matches have absolute paths. The two searches share one budget, and duplicate artifacts
+keep the local path. Pass the returned `next` unchanged as `after` for the next page. Without
+`worldRoot`, `after` must be relative; with it, project-only absolute paths are also accepted.
+`stopped` means the scan budget was reached.
 
 ## Activity and delivery
 

@@ -216,6 +216,9 @@ test('Pi list uses live owner and cwd, while single-square calls require locatio
   const subdir = path.join(cwd, 'empty');
   fs.mkdirSync(subdir);
   assert.match((await call('list', {}, context('pi-tools-first', subdir))).content[0].text, /no squares found/);
+  const invalid = await call('list', { after: path.join(cwd, 'test.square') });
+  assert.equal(invalid.isError, true);
+  assert.equal(invalid.content[0].text, 'after must be a relative path');
   assert.match((await call('perceive', { as: 'rei' })).content[0].text, /for rei/);
   assert.doesNotMatch((await call('list')).content[0].text, /waiting/);
 });

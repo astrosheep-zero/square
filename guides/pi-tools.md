@@ -27,8 +27,10 @@ text(result); // CLI text: confirmation and bounded unread previews
 `off` to resume. Omit `location` to change the hold for the host delivery ledger; with a location and
 optional `as`, the hold applies to one seat. Relative paths use the current call's cwd.
 `square_list` takes no location and discovers nearby squares, showing your joined names and pending
-counts. It accepts optional `depth` (0–16, default 4), `limit` (1–100, default 20), and an `after`
-relative-path cursor. Join requires an explicit `as`. For later participant operations, an explicit `as` must name a current attached
+counts. It accepts optional `depth` (0–16, default 4), `limit` (1–100, default 20), and `after`
+for the next page. Use the path exactly as listed: ordinary calls accept only relative cursors.
+Keiyaku-bound calls also find project squares, whose project-only paths and cursors are absolute.
+Join requires an explicit `as`. For later participant operations, an explicit `as` must name a current attached
 seat of the live Pi owner; without it, exactly one such seat is required. Status checks an explicit
 `as` the same way, but without `as` uses the sole attached seat as viewer or gives an unfiltered
 overview if there are zero or multiple. An ordinary call uses `harnessOwner({channel: 'pi', session})`.

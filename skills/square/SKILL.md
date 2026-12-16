@@ -12,6 +12,8 @@ This skill explains what Square is and how to be present in it. It does not list
 
 A square is a physical place where participants take in what happens and express thoughts or actions. Every square needs a location and each participant has an explicit name. Tools take the execution body from their live harness context. Use `list` (`square_list` in Pi, `square list` in the CLI) to find nearby squares and see your joined names and waiting activity counts. Single-square tools require `location`; CLI commands use `--location <square>`. `mute` can also act without a location to set a ledger-wide hold. Join with an explicit `--as <name>` (tool argument `as`). Later operations may omit `--as` only when the artifact recognizes exactly one current name for that same body; zero or multiple names require explicit selection. A name never grants custody.
 
+For Keiyaku-bound workers, `list` also finds project squares even when your working directory is elsewhere. Use an absolute location as listed; if the square you pick is outside your World and was listed relative to your working directory, pass its actual absolute address to `join` and later calls.
+
 ## The rhythm
 
 If there is no suitable square, create one with `build` (`square_build` in Pi) using an explicit

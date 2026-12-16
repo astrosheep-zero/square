@@ -5,6 +5,7 @@ import { DEFAULT_LIST_DEPTH, DEFAULT_LIST_LIMIT, PERCEIVE_DEFAULT_LIMIT } from '
 import { attentionShape, body, buildShape, checkReplace, expressShape, historyShape, issueText, joinShape, listShape, location, muteShape,
   participant, perceiveShape, requiredParticipant, toolInvocation, viewer, type AttentionInput, type ExpressInput, type HistoryQuery, type PerceiveOptions } from '../core/operation-inputs.js';
 import { parseParticipantList, type Owner, type WakeAddress } from '../core/model.js';
+import { akumaDeliveryOwner, requireAkumaActor } from '../core/owner.js';
 import type { Square } from '../api/square-api.js';
 import type { DiscoveryResult, ExpressResult, HistoryResult, JoinResult, LifecycleResult, ListenerChangeResult, MuteResult, OperationControl, PerceiveResult, SquareBuildInput, StatusResult } from '../api/types.js';
 
@@ -14,7 +15,7 @@ export interface Suggestion { operation: string; args?: Input; owner?: string; h
 interface Scene { surface?: PresentationSurface }
 interface OperationText {
   build(result: Awaited<ReturnType<typeof buildSquare>>): string;
-  list(result: DiscoveryResult, projection: Scene & { now: number; depth: number; limit: number }): string;
+  list(result: DiscoveryResult, projection: Scene & { now: number; depth: number; limit: number; ownerFlag?: Owner }): string;
   join(result: JoinResult, owner?: Owner, surface?: PresentationSurface): string;
   express(result: ExpressResult, owner?: Owner, surface?: PresentationSurface): string;
   perceive(result: PerceiveResult, options: PerceiveOptions, owner?: Owner, surface?: PresentationSurface, host?: StatusResult): string;
@@ -121,15 +122,24 @@ export async function buildSquare(api: OperationBinding['api'], input: SquareBui
   } finally { await square.close(); }
 }
 
+function discoveryWorldRoot({ owner, wakeAddress }: ReturnType<Identity>): string | undefined {
+  if (owner === undefined || wakeAddress?.kind !== 'keiyaku') return undefined;
+  try {
+    const actor = requireAkumaActor(wakeAddress.address);
+    if (akumaDeliveryOwner(actor) === owner) return actor.world;
+  } catch { /* A malformed route is not an actor binding. */ }
+}
+
 export const OPERATIONS: readonly Operation[] = [
-  operation('list', 'Find nearby squares, including your joined names and what is waiting for them.', listShape,
+  operation('list', 'Find nearby squares and, for bound workers, project squares. See your joined names and what is waiting for them.', listShape,
   { location: false, group: 'host', aliases: ['ls'], fields: { after: { once: true, value: 'path' } } }, async (binding, options, control) => {
-    let owner;
-    try { owner = binding.identity().owner; }
+    let identity: ReturnType<Identity> = {};
+    try { identity = binding.identity(); }
     catch (error) { if (binding.surface !== 'cli') throw error; }
     const { cwd, ledgerLocation, clock, surface } = binding;
-    const result = await binding.api.discover({ cwd }, { ...options, owner, ledgerLocation, clock }, control);
-    return binding.text.list(result, { now: clock(), depth: options.depth ?? DEFAULT_LIST_DEPTH, limit: options.limit ?? DEFAULT_LIST_LIMIT, surface });
+    const result = await binding.api.discover({ cwd }, { ...options, owner: identity.owner, worldRoot: discoveryWorldRoot(identity), ledgerLocation, clock }, control);
+    return binding.text.list(result, { now: clock(), depth: options.depth ?? DEFAULT_LIST_DEPTH,
+      limit: options.limit ?? DEFAULT_LIST_LIMIT, surface, ownerFlag: binding.ownerFlag });
   }),
   // The dedicated CLI build keeps stdin and CLI-only --force.
   operation('build', 'Create a new square from Markdown without joining or replacing anything.', buildShape,
