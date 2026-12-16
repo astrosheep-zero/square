@@ -18,7 +18,7 @@ import { toolInvocation } from '../core/operation-inputs.js';
 export type DispatchPostedCard = (ledger: DeliveryLedger, owner: Owner, key: DeliveryKey, options: {
   readonly signal?: AbortSignal;
   readonly track?: (result: HandoffResult) => void;
-  readonly squareMention?: boolean;
+  readonly squareDirected?: boolean;
 }) => Promise<void>;
 
 export interface SquareResource {
@@ -274,7 +274,7 @@ export async function flushSquarePosts(artifact: SquareArtifactPort, location: s
       const posts = (await artifact.read(facts => facts.postsAt(pending)
         .filter(post => post.owner === owner && !post.consumed && currentPost(facts, post)), signal)).value;
       for (const post of posts) await dispatch(ledger, owner, squarePostKey(location, post), {
-        signal, track: result => lifetime?.track(result), squareMention: post.kind === 'activity' && post.route === 'mention',
+        signal, track: result => lifetime?.track(result), squareDirected: post.kind === 'activity' && (post.route === 'mention' || post.route === 'reply'),
       });
     }
   } catch {

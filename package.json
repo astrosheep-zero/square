@@ -41,7 +41,10 @@
     "node": "^22.16.0 || >=24.0.0"
   },
   "devDependencies": {
+    "@astrosheep/keiyaku": "4.6.41",
+    "@earendil-works/pi-coding-agent": "1.5.2",
     "@getpaseo/client": "0.14.0",
+    "@getpaseo/plugin": "0.14.0",
     "@opencode/client": "2.0.20",
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^22",
@@ -100,11 +103,15 @@
     "zod": "^4.6.5"
   },
   "peerDependencies": {
+    "@astrosheep/keiyaku": "^4.6.41",
     "@earendil-works/pi-tui": "*",
     "@getpaseo/client": "0.14.0",
     "ws": "^8.21.3"
   },
   "peerDependenciesMeta": {
+    "@astrosheep/keiyaku": {
+      "optional": true
+    },
     "@getpaseo/client": {
       "optional": true
     },

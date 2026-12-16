@@ -15,8 +15,8 @@ async function createDefaultDeliveryTransports(): Promise<readonly DeliveryTrans
   return [new HttpWakeTransport(), new PaseoWakeTransport(), new KeiyakuWakeTransport()];
 }
 
-function canDispatch(route: DeliveryRoute, squareMention: boolean): boolean {
-  return isProducerDispatchRoute(route) && (route.kind !== 'keiyaku' || squareMention);
+function canDispatch(route: DeliveryRoute, squareDirected: boolean): boolean {
+  return isProducerDispatchRoute(route) && (route.kind !== 'keiyaku' || squareDirected);
 }
 
 /** Best-effort dispatch for currently eligible cards, including cards restored by release. */
@@ -49,7 +49,7 @@ export async function dispatchPostedCard(ledger: DeliveryLedger, owner: Owner, k
   readonly signal?: AbortSignal;
   readonly track?: (result: HandoffResult) => void;
   readonly transports?: readonly DeliveryTransport[];
-  readonly squareMention?: boolean;
+  readonly squareDirected?: boolean;
 }): Promise<void> {
   key = copyDeliveryKey(key);
   const signal = options.signal ?? AbortSignal.timeout(DEFAULT_DELIVERY_WAIT_MS);
@@ -58,7 +58,7 @@ export async function dispatchPostedCard(ledger: DeliveryLedger, owner: Owner, k
   if (!session || session.state !== 'attached') return;
   // Native receiver custody belongs to the receiver itself, including for
   // callers that supply transports explicitly to the producer API.
-  const routes = session.routes.filter(route => canDispatch(route, options.squareMention === true));
+  const routes = session.routes.filter(route => canDispatch(route, options.squareDirected === true));
   if (!routes.length) return;
   const transports = options.transports ?? await createDefaultDeliveryTransports();
   for (const route of routes) {

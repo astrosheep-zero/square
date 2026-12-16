@@ -1,79 +1,72 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { Akuma, AkumaTellResult } from '@astrosheep/keiyaku';
 import type { DeliveryCard, DeliveryTransport, DeliveryTransportContext, TransportOutcome } from '../ledger/delivery-ledger.js';
 import { akumaDeliveryOwner, requireAkumaActor } from '../core/owner.js';
 import { formatActivityId } from '../core/square-core.js';
 import { parseSquarePostKey } from '../core/delivery-key.js';
 import { toolInvocation } from '../core/operation-inputs.js';
 
-interface AkumaTarget {
-  readonly id: string;
-  tell(prompt: string, options: { wait: false; signal: AbortSignal }): Promise<unknown>;
-}
-interface KeiyakuSdk {
-  readonly World: { prove(path: string): Promise<string>; established(root: string): Promise<boolean> };
-  readonly Akuma: { select(root: string, id: string): AkumaTarget };
-  readonly AkumaNotBornError: typeof Error;
-}
+type KeiyakuSdk = typeof import('@astrosheep/keiyaku');
 
 /** Node resolves from this installed module, never the sender's working directory. */
 async function loadKeiyaku(): Promise<KeiyakuSdk> {
   const override = process.env.SQUARE_KEIYAKU_SDK;
   if (override !== undefined && !path.isAbsolute(override)) throw new Error('Expected an absolute Keiyaku SDK entry point');
-  const sdk: Partial<KeiyakuSdk> = await import(override === undefined ? '@astrosheep/keiyaku' : pathToFileURL(override).href);
-  if (typeof sdk.World?.prove !== 'function' || typeof sdk.World.established !== 'function'
-    || typeof sdk.Akuma?.select !== 'function' || typeof sdk.AkumaNotBornError !== 'function') {
-    throw new Error('Installed Keiyaku SDK does not expose native Tell');
-  }
-  return sdk as KeiyakuSdk;
+  return import(override === undefined ? '@astrosheep/keiyaku' : pathToFileURL(override).href);
 }
 
-function confirmsAdmission(value: unknown, akuId: string): boolean {
-  if (value === null || typeof value !== 'object') return false;
-  const { kind, tellId, akumaId } = value as Record<string, unknown>;
-  // A wake failure *with an admission receipt* is not permission to resubmit.
-  return (kind === 'admitted' || kind === 'failed') && akumaId === akuId && typeof tellId === 'string' && tellId.length > 0;
-}
-
-/** Only Square's producer loop authorizes this route, from its landed mention facts. */
+/** Only Square's producer loop authorizes this route, from landed mentions and replies. */
 export class KeiyakuWakeTransport implements DeliveryTransport {
   readonly kind = 'keiyaku';
   private sdk?: Promise<KeiyakuSdk>;
-  constructor(private readonly load = loadKeiyaku) {}
 
   async send(card: DeliveryCard, address: Readonly<Record<string, string>>, context: DeliveryTransportContext): Promise<TransportOutcome> {
     const location = card.key[1];
     const post = location && path.isAbsolute(location) ? parseSquarePostKey(location, card.key) : undefined;
     if (post?.kind !== 'activity') return 'not-capable';
     const ids = [formatActivityId(post.index)];
-    const prompt = ['A Square mention reached you. Take it in if unread:',
+    const prompt = ['Someone addressed you in Square. Take it in if unread:',
       toolInvocation('perceive', { location, as: post.recipientKey, ids }),
       'To reread the full activity:',
       toolInvocation('history', { location, ids, maxChars: Number.MAX_SAFE_INTEGER }),
     ].join('\n');
     const current = () => !context.signal.aborted && Date.now() < context.deadline;
-    let sdk: KeiyakuSdk, target: AkumaTarget, akuId: string;
+    let sdk: KeiyakuSdk, target: Akuma;
     try {
       const actor = requireAkumaActor(address);
       if (card.owner !== akumaDeliveryOwner(actor) || !current()) return 'not-capable';
-      sdk = await (this.sdk ??= this.load());
-      if (!current()) return 'not-capable';
+      sdk = await (this.sdk ??= loadKeiyaku());
+      if (!current() || typeof sdk.isKeiyakuError !== 'function') return 'not-capable';
       const world = await sdk.World.prove(actor.world);
       if (!current() || world !== actor.world || !await sdk.World.established(world) || !current()) return 'not-capable';
-      akuId = actor.akuId;
-      target = sdk.Akuma.select(world, akuId);
-      if (target.id !== akuId) return 'not-capable';
-      if (!await context.prepare({ payloadHash: createHash('sha256').update(prompt).digest('hex') }) || !current()
+      target = sdk.Akumas.of(world).akuma(actor.akuId);
+      if (target.id !== actor.akuId || typeof target.tell !== 'function') return 'not-capable';
+      // 4.6.41 can throw an untyped error for a missing Heart during tell().
+      // This read proves birth without observing (and acknowledging) an outcome as status() would.
+      try { await target.surveillants(); }
+      catch (error) {
+        if (sdk.isKeiyakuError(error, 'akuma-not-born'))
+          return current() && await context.beforeSend() && current() ? 'failed' : 'not-capable';
+        // Inconclusive: only native Tell can decide whether this target accepts input.
+      }
+      if (!current() || !await context.prepare({ payloadHash: createHash('sha256').update(prompt).digest('hex') }) || !current()
         || !await context.beforeSend() || !current()) return 'not-capable';
     } catch { return 'not-capable'; }
+    let receipt: AkumaTellResult;
     try {
-      const receipt = await target.tell(prompt, { wait: false, signal: context.signal });
-      return confirmsAdmission(receipt, akuId) ? 'accepted' : 'unknown';
+      receipt = await target.tell(prompt, { wait: false, signal: context.signal });
     } catch (error) {
-      if (error instanceof sdk.AkumaNotBornError) return 'failed';
-      const receipt = error instanceof Error ? (error as Error & { tell?: unknown }).tell : undefined;
-      return confirmsAdmission(receipt, akuId) ? 'accepted' : 'unknown';
+      if (!sdk.isKeiyakuError(error)) return 'unknown';
+      if (!error.tell) {
+        return sdk.isKeiyakuError(error, 'akuma-not-born') || sdk.isKeiyakuError(error, 'akuma-workdir-missing')
+          ? 'failed' : 'unknown';
+      }
+      receipt = error.tell;
     }
+    // Even an undelivered wake can have a durable Tell. Hold custody, never claim presentation.
+    return (receipt?.kind === 'told' || receipt?.kind === 'failed') && receipt.akumaId === target.id
+      && typeof receipt.tellId === 'string' && receipt.tellId.length > 0 ? 'accepted' : 'unknown';
   }
 }

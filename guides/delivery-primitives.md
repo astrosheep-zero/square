@@ -13,14 +13,16 @@ the typed `reach`, while producer `label` remains plain display text. Cards with
 details remain plain text.
 
 When Square lands an `act/N` in a file-backed square, it may dispatch a Tell only to seats whose
-stored audience reason for that activity is `mention`. One activity may address several named seats;
-each eligible seat has its own delivery key. The producer selects from those landed facts, never
-from card wording or presentation details. Replies, listens, notices and other producers' cards
-cannot start a Tell. The transport proves the target World and full AkuId, checks the route's stable
+stored audience reason for that activity is `mention` or `reply`. A reply alone can wake its
+author; naming that same person too still produces one delivery key. The producer selects from
+those landed facts, never from card wording or presentation details. Listening alone, notices
+and other producers' cards cannot start a Tell. The transport proves the target World and full AkuId, checks the route's stable
 owner, and sends only awareness with the square, recipient and `act/N` to perceive. Tell is not
 addressed back to the recipient as a Keiyaku initiator. A confirmed admission creates custody, not
-a presentation receipt; uncertain admission is held, not replayed. The route is optional. The producer resolves the public
-`@astrosheep/keiyaku` SDK from the installed Square package, or from an absolute SDK entry point
+a presentation receipt. A matching `told` or `failed` with a Tell ID means the input was admitted,
+even if wake failed or was undelivered. Never replay it. Uncertain custody is also held. A proved
+pre-admission refusal such as `akuma-not-born` leaves the card available. The route is optional. The producer resolves the public
+`@astrosheep/keiyaku` SDK (compatible with 4.6.41) from the installed Square package, or from an absolute SDK entry point
 chosen by the launcher in `SQUARE_KEIYAKU_SDK`. It never loads a module or executable named in a
 route or consults the sender's working directory for one. An absent SDK does not reject the activity
 or mark it seen. See [the paired witness](keiyaku-wake-witness.md) for native verification.
