@@ -9,18 +9,28 @@ import { parseSquarePostKey } from '../core/delivery-key.js';
 import { toolInvocation } from '../core/operation-inputs.js';
 
 type KeiyakuSdk = typeof import('@astrosheep/keiyaku');
+export type KeiyakuWakeProblem = 'unavailable' | 'undelivered';
 
 /** Node resolves from this installed module, never the sender's working directory. */
-async function loadKeiyaku(): Promise<KeiyakuSdk> {
+async function loadKeiyaku(): Promise<KeiyakuSdk | undefined> {
   const override = process.env.SQUARE_KEIYAKU_SDK;
   if (override !== undefined && !path.isAbsolute(override)) throw new Error('Expected an absolute Keiyaku SDK entry point');
-  return import(override === undefined ? '@astrosheep/keiyaku' : pathToFileURL(override).href);
+  let sdk: Partial<KeiyakuSdk>;
+  try { sdk = await import(override === undefined ? '@astrosheep/keiyaku' : pathToFileURL(override).href); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === 'ERR_MODULE_NOT_FOUND') return;
+    throw error;
+  }
+  if (typeof sdk.World?.prove !== 'function' || typeof sdk.World.established !== 'function'
+    || typeof sdk.Akumas?.of !== 'function' || typeof sdk.isKeiyakuError !== 'function') return;
+  return sdk as KeiyakuSdk;
 }
 
 /** Only Square's producer loop authorizes this route, from landed mentions and replies. */
 export class KeiyakuWakeTransport implements DeliveryTransport {
   readonly kind = 'keiyaku';
-  private sdk?: Promise<KeiyakuSdk>;
+  private sdk?: Promise<KeiyakuSdk | undefined>;
+  constructor(private readonly observeProblem?: (problem: KeiyakuWakeProblem) => void) {}
 
   async send(card: DeliveryCard, address: Readonly<Record<string, string>>, context: DeliveryTransportContext): Promise<TransportOutcome> {
     const location = card.key[1];
@@ -37,8 +47,13 @@ export class KeiyakuWakeTransport implements DeliveryTransport {
     try {
       const actor = requireAkumaActor(address);
       if (card.owner !== akumaDeliveryOwner(actor) || !current()) return 'not-capable';
-      sdk = await (this.sdk ??= loadKeiyaku());
-      if (!current() || typeof sdk.isKeiyakuError !== 'function') return 'not-capable';
+      const loaded = await (this.sdk ??= loadKeiyaku());
+      if (!loaded) {
+        if (this.observeProblem && current() && await context.beforeSend() && current()) this.observeProblem('unavailable');
+        return 'not-capable';
+      }
+      sdk = loaded;
+      if (!current()) return 'not-capable';
       const world = await sdk.World.prove(actor.world);
       if (!current() || world !== actor.world || !await sdk.World.established(world) || !current()) return 'not-capable';
       target = sdk.Akumas.of(world).akuma(actor.akuId);
@@ -65,8 +80,10 @@ export class KeiyakuWakeTransport implements DeliveryTransport {
       }
       receipt = error.tell;
     }
+    if ((receipt?.kind !== 'told' && receipt?.kind !== 'failed') || receipt.akumaId !== target.id
+      || typeof receipt.tellId !== 'string' || receipt.tellId.length === 0) return 'unknown';
     // Even an undelivered wake can have a durable Tell. Hold custody, never claim presentation.
-    return (receipt?.kind === 'told' || receipt?.kind === 'failed') && receipt.akumaId === target.id
-      && typeof receipt.tellId === 'string' && receipt.tellId.length > 0 ? 'accepted' : 'unknown';
+    if (receipt.kind === 'failed' && receipt.undelivered === true) this.observeProblem?.('undelivered');
+    return 'accepted';
   }
 }

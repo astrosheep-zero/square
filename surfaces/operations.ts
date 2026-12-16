@@ -15,7 +15,7 @@ interface Scene { surface?: PresentationSurface }
 interface OperationText {
   build(result: Awaited<ReturnType<typeof buildSquare>>): string;
   list(result: DiscoveryResult, projection: Scene & { now: number; depth: number; limit: number }): string;
-  join(result: JoinResult, owner?: Owner, surface?: PresentationSurface, deliveryAvailable?: boolean): string;
+  join(result: JoinResult, owner?: Owner, surface?: PresentationSurface): string;
   express(result: ExpressResult, owner?: Owner, surface?: PresentationSurface): string;
   perceive(result: PerceiveResult, options: PerceiveOptions, owner?: Owner, surface?: PresentationSurface, host?: StatusResult): string;
   history(location: string, result: HistoryResult, options: Scene & { query: HistoryQuery }): string | undefined;
@@ -143,9 +143,7 @@ export const OPERATIONS: readonly Operation[] = [
     inSquare(binding, { location }, control, async square => {
       const identity = binding.identity();
       const result = await square.join(binding.api.requireJoinName(as), { ...identity, owner: binding.api.requireOwner(identity.owner), ...options }, control);
-      const host = await square.status({}, control).catch(() => undefined);
-      const available = host?.participants.find(person => person.name === result.participant.name)?.deliveryAvailable;
-      return binding.text.join(result, binding.ownerFlag, binding.surface, available);
+      return binding.text.join(result, binding.ownerFlag, binding.surface);
     })),
   operation('express', 'Speak or act in the square. Plain words, half-formed ideas and *actions* all belong here. Said to no one in particular, your words reach those who listen to you.', expressShape,
   { as: participant, fields: { body: bodyHint, mentions: { flag: '--mention', repeat: true, value: 'name', split: name => name === '' ? [] : [name] }, reply: { value: 'activity-id' }, force: { short: '-f' }, metadata: { value: 'json' } },

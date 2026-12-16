@@ -31,6 +31,9 @@ export class PaseoWakeTransport implements DeliveryTransport {
       await (this.opts.sendWake ?? sendPaseoWake)({ agentId, prompt: renderDeliveryReminder([card.text], { tagged: true }), messageId: context.token },
         { timeoutMs: remaining(), beforeSend: context.beforeSend, signal: context.signal });
       return 'accepted';
-    } catch (error) { return error instanceof DeliveryError && !error.maybeDelivered ? 'failed' : 'unknown'; }
+    } catch (error) {
+      if (!(error instanceof DeliveryError) || error.maybeDelivered) return 'unknown';
+      return error.code === 'aborted' ? 'not-capable' : 'failed';
+    }
   }
 }

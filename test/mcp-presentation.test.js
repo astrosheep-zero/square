@@ -121,6 +121,7 @@ test('join and perceive keep their receipts when the surface status read fails',
   const joined = await call('join', { as: 'Bob' });
   assert.equal(joined.isError, undefined);
   assert.match(joined.content[0].text, /you stepped into the square/);
+  assert.match(joined.content[0].text, /perceive \{/);
   await seed(squarePath, async (square, owner) => {
     const { participant } = await square.join('Alice', { owner });
     await participant.express('for Bob', { mentions: ['Bob'] });
@@ -128,7 +129,7 @@ test('join and perceive keep their receipts when the surface status read fails',
   const perceived = await call('perceive', { as: 'Bob' });
   assert.equal(perceived.isError, undefined);
   assert.match(perceived.content[0].text, /for Bob/);
-  assert.equal(status.mock.callCount(), 2);
+  assert.equal(status.mock.callCount(), 1);
   await seed(squarePath, async (square, owner) => {
     const bob = await square.participant('Bob', { owner });
     assert.deepEqual((await bob.pending()).activities, []);

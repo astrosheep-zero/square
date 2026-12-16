@@ -13,13 +13,23 @@ import { readSquareHostObservations, seatMuteKey, deliverySessionsForSeats } fro
 import type { OperationControl } from '../core/neutral.js';
 import { formatActivityId } from '../core/square-core.js';
 import { toolInvocation } from '../core/operation-inputs.js';
+import { isWakeRouteKind } from '../core/square-values.js';
+
+export type JoinNotificationMode = 'manual' | 'configured' | 'directed-wake';
+
+/** A route registration is configuration, not proof of a working adapter or a live receiver. */
+function notificationMode(routes: readonly DeliveryRoute[]): JoinNotificationMode {
+  if (routes.some(route => route.kind === 'keiyaku')) return 'directed-wake';
+  return routes.some(route => isWakeRouteKind(route.kind) || !isProducerDispatchRoute(route)) ? 'configured' : 'manual';
+}
 
 /** Host dispatch capability bound once at the API composition root. */
 export type DispatchPostedCard = (ledger: DeliveryLedger, owner: Owner, key: DeliveryKey, options: {
   readonly signal?: AbortSignal;
   readonly track?: (result: HandoffResult) => void;
   readonly squareDirected?: boolean;
-}) => Promise<void>;
+  readonly observeFailure?: boolean;
+}) => Promise<'failed' | void>;
 
 export interface SquareResource {
   readonly location: string;
@@ -33,8 +43,9 @@ export interface SquareResource {
 export const reconcile = (resource: SquareResource, signal?: AbortSignal): Promise<readonly Seat[]> =>
   reconcileSquareDelivery(resource.artifact, resource.canonicalLocation, resource.clock, signal, resource.ledgerLocation);
 // Posting is retryable after commit; a delivery failure cannot make a landed write unsent.
-export const flush = async (resource: SquareResource, signal?: AbortSignal): Promise<void> =>
-  await flushSquarePosts(resource.artifact, resource.canonicalLocation, resource.clock, signal, resource.ledgerLocation, resource.dispatch).catch(() => undefined);
+export const flush = (resource: SquareResource, signal?: AbortSignal, observeDirectedIndex?: number): Promise<readonly string[] | undefined> =>
+  flushSquarePosts(resource.artifact, resource.canonicalLocation, resource.clock, signal, resource.ledgerLocation, resource.dispatch, observeDirectedIndex)
+    .catch(() => undefined);
 /** Host liveness and mute deadlines are read-only overlays fenced by captured seats. */
 export async function withHostPresence<T>(resource: SquareResource, select: (facts: SquareRead, deliveryAvailable: (name: string) => boolean,
   mutes: { readonly ledgerMutedUntil?: number; readonly seat: (name: string) => number | undefined }) => T,
@@ -122,18 +133,19 @@ function renderPost(location: string, post: SquarePost, replyTo?: string): { tex
     body: rawBody, at: post.at, reach: route, recipient: post.recipient, ...(replyTo === undefined ? {} : { replyTo }) } };
 }
 /** A first producer join may register an absent owner, never resume or revive one. */
-export async function ensureInitialDeliverySession(owner: Seat['owner'], route: DeliveryRoute | undefined, signal: AbortSignal | undefined, ledgerLocation: string, clock: () => number = Date.now): Promise<boolean> {
+export async function ensureInitialDeliverySession(owner: Seat['owner'], route: DeliveryRoute | undefined, signal: AbortSignal | undefined, ledgerLocation: string, clock: () => number = Date.now): Promise<JoinNotificationMode | false> {
   requireFiniteClock(clock);
   const ledger = await openLedger(ledgerLocation, clock, signal);
   try {
     const current = await ledger.session(owner, signal);
     if (!current) {
-      return !!await ledger.attach({ owner, expectedGeneration: null, routes: route ? [route] : [] }, signal);
+      const attached = await ledger.attach({ owner, expectedGeneration: null, routes: route ? [route] : [] }, signal);
+      return attached && notificationMode(attached.routes);
     }
     if (current.state !== 'attached') return false;
-    if (route) return await ledger.updateRoutes({ owner, generation: current.generation,
-      routes: [...current.routes.filter(candidate => candidate.kind !== route.kind), route] }, signal);
-    return true;
+    if (!route) return notificationMode(current.routes);
+    const routes = [...current.routes.filter(candidate => candidate.kind !== route.kind), route];
+    return await ledger.updateRoutes({ owner, generation: current.generation, routes }, signal) && notificationMode(routes);
   } finally { await ledger.close(); }
 }
 /** Called only by privileged mutations. Sandbox lease/ACK/selection never enters here. */
@@ -223,11 +235,12 @@ async function suppressWithdrawn(artifact: SquareArtifactPort, ledger: DeliveryL
   }, signal);
 }
 /** One export path for Square activities and Square-owned notices. No transaction spans I/O. */
-export async function flushSquarePosts(artifact: SquareArtifactPort, location: string, clock: () => number, signal: AbortSignal | undefined, ledgerLocation: string, dispatch: DispatchPostedCard): Promise<void> {
+export async function flushSquarePosts(artifact: SquareArtifactPort, location: string, clock: () => number, signal: AbortSignal | undefined, ledgerLocation: string, dispatch: DispatchPostedCard, observeDirectedIndex?: number): Promise<readonly string[] | undefined> {
   requireLedgerLocation(ledgerLocation);
   signal ??= AbortSignal.timeout(5000);
   // Delivery enrichment cannot turn a committed producer mutation into a retry of that mutation.
   let lifetime: ReturnType<typeof retainDeliveryLedger> | undefined;
+  let failedPosts: SquarePost[] | undefined;
   try {
     requireFiniteClock(clock);
     const snapshot = (await artifact.read(facts => ({
@@ -273,12 +286,22 @@ export async function flushSquarePosts(artifact: SquareArtifactPort, location: s
         .flatMap(card => { const id = parseSquarePostKey(location, card.key); return id ? [id] : []; });
       const posts = (await artifact.read(facts => facts.postsAt(pending)
         .filter(post => post.owner === owner && !post.consumed && currentPost(facts, post)), signal)).value;
-      for (const post of posts) await dispatch(ledger, owner, squarePostKey(location, post), {
-        signal, track: result => lifetime?.track(result), squareDirected: post.kind === 'activity' && (post.route === 'mention' || post.route === 'reply'),
-      });
+      for (const post of posts) {
+        // The persisted audience supplies the exact recipient and join generation, not body text or pending status.
+        const squareDirected = post.kind === 'activity' && (post.route === 'mention' || post.route === 'reply');
+        const observeFailure = squareDirected && post.index === observeDirectedIndex;
+        const result = await dispatch(ledger, owner, squarePostKey(location, post), {
+          signal, track: result => lifetime?.track(result), squareDirected, observeFailure,
+        });
+        if (observeFailure && result === 'failed') (failedPosts ??= []).push(post);
+      }
     }
   } catch {
     // Unsettled/uncertain producer work is retried with its stable key at the next mutation.
     // Missing ledger evidence never proves that an external card was not inserted or delivered.
   } finally { await lifetime?.close(); }
+  if (!failedPosts || signal.aborted) return;
+  const names = (await artifact.read(facts => failedPosts.filter(post => currentPost(facts, post)
+    && facts.seat(post.recipient)?.attachment === 'attached').map(post => post.recipient), signal)).value;
+  if (names.length && !signal.aborted) return names;
 }

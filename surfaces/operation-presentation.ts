@@ -64,16 +64,17 @@ export function renderSquareList(data: DiscoveryResult, projection: { now: numbe
 const STATUS_PARTICIPANT_PREVIEW_LIMIT = 10;
 
 /** A join receipt, rendered from the observer's own participant name. */
-export function renderJoinResult(data: JoinResult, owner?: string, surface: PresentationSurface = 'cli', deliveryAvailable?: boolean): string {
+export function renderJoinResult(data: JoinResult, owner?: string, surface: PresentationSurface = 'cli'): string {
   const { entry } = data;
   const name = data.participant.name;
   const activities = entry.recentActivities.map((event) => renderAmbientEventFacts(event, {
     now: data.now, preview: 200, perception: event.perception,
   }).text).filter(Boolean).join('\n\n');
-  const fallback = deliveryAvailable === undefined ? [] : deliveryAvailable ? ['', '· when someone calls you, you’ll hear them here'] : [
-    '', spellAction({ operation: 'perceive', owner, args: { location: data.location, as: name, wait: '30m' } }, surface),
-    '  · stay within earshot — keep this perceive open for new activity',
-  ];
+  const notificationGuidance = data.notificationMode === 'directed-wake'
+    ? '· mentions and replies can request a Keiyaku wake. Use perceive for activity you listen for or when no notification arrives.'
+    : data.notificationMode === 'configured'
+      ? '· automatic notifications may arrive. Use perceive for anything you haven’t taken in.'
+      : '· keep a perceive open to take in new activity.';
   const entryLine = data.kind === 'joined' ? '● you stepped into the square'
     : data.kind === 'reconnected' ? '● you are already in the square'
       : `✓ you banished the original ${participantIdentity(name)} — the name is yours`;
@@ -85,7 +86,8 @@ export function renderJoinResult(data: JoinResult, owner?: string, surface: Pres
     ...(entryScene === '' ? [] : ['', entryScene]),
     ...(isRejoin || !entry.joinContext ? [] : ['', style('dim', 'context'), entry.joinContext]),
     ...(isRejoin || activities === '' ? [] : ['', style('dim', 'recent activity'), activities]),
-    ...fallback,
+    '', notificationGuidance,
+    spellAction({ operation: 'perceive', owner, args: { location: data.location, as: name, wait: '30m' } }, surface),
   ].join('\n'), { participantCount: data.standingCount });
 }
 
@@ -109,8 +111,9 @@ export function renderExpression(data: ExpressResult, owner?: string, surface: P
     .filter((name, index, names) => names.findIndex((other) => sameName(name, other)) === index);
   const reachNotice = notReached.map(name => `\n⚠ ${participantIdentity(name)} is not in this square.`).join('');
   const awayNotice = (data.awayRecipients ?? []).map(name => `\n⚠ ${participantIdentity(name)} is away.`).join('');
+  const notificationNotice = (data.notificationFailures ?? []).map(name => `\n⚠ Automatic notification attempt failed for ${participantIdentity(name)}.`).join('');
   return withPathOutput(data.location,
-    confirmation + (data.hint ? `\n${style('dim', `· ${data.hint}`)}` : '') + reachNotice + awayNotice + pending,
+    confirmation + (data.hint ? `\n${style('dim', `· ${data.hint}`)}` : '') + reachNotice + awayNotice + notificationNotice + pending,
     { participantCount: data.standingCount });
 }
 

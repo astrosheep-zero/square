@@ -13,7 +13,7 @@ import { entryPresentation, queryParticipants, queryStatus,
 import { deliveryLedgerLocation } from '../ledger/delivery-ledger.js';
 import { canonicalPath } from '../storage/canonical-path.js';
 import { SeatedParticipant, type Participant } from './participant.js';
-import { ensureInitialDeliverySession, flush, reconcile, withHostPresence, type DispatchPostedCard, type SquareResource } from './square-posting.js';
+import { ensureInitialDeliverySession, flush, reconcile, withHostPresence, type DispatchPostedCard, type JoinNotificationMode, type SquareResource } from './square-posting.js';
 import { streamSquare, type StreamOptions, type StreamRecord } from './stream.js';
 import { parseOperation, type HistoryQuery, type JoinOptions, type StatusOptions } from '../core/operation-inputs.js';
 
@@ -38,6 +38,8 @@ export interface JoinResult {
   readonly now: number;
   readonly standingCount: number;
   readonly entry: EntryPresentation;
+  /** Registered notification configuration at entry, not proof of working delivery. */
+  readonly notificationMode: JoinNotificationMode;
 }
 export interface RecoveryResult {
   readonly participant?: string;
@@ -98,7 +100,7 @@ export class Square {
     return new Square({ location, artifact: createArtifactPort(':memory:', prepareSquareBuild(input, input.markdown)), clock, canonicalLocation: location, ledgerLocation, dispatch });
   }
   /** Join establishes membership and local producer custody in one transaction. */
-  private async joinSeat(name: string, options: JoinOptions, control?: OperationControl): Promise<JoinResult> {
+  private async joinSeat(name: string, options: JoinOptions, control?: OperationControl): Promise<Omit<JoinResult, 'notificationMode'>> {
     checkControl(control);
     const owner = requireOwner(options?.owner), now = this.resource.clock();
     const initial = !options.takeover ? undefined : (await this.resource.artifact.read(facts => facts.participant(name)?.joined ? facts.seat(name) : undefined, control?.signal)).value;
@@ -162,12 +164,13 @@ export class Square {
       checkControl(control);
       name = requireJoinName(requested);
       options = parseOperation('join', options);
-      if (!await ensureInitialDeliverySession(requireOwner(options.owner), options.wakeAddress, control?.signal, this.resource.ledgerLocation, this.resource.clock))
+      const notificationMode = await ensureInitialDeliverySession(requireOwner(options.owner), options.wakeAddress, control?.signal, this.resource.ledgerLocation, this.resource.clock);
+      if (notificationMode === false)
         throw new SquareError('already_joined', `${participantIdentity(name)} is away; resume the host session first`, { reason: 'needs_seat' });
       await reconcile(this.resource, control?.signal);
       const committed = await this.joinSeat(name, options, control);
       await flush(this.resource, control?.signal);
-      return committed;
+      return { ...committed, notificationMode };
     } catch (error) {
       throw failure(error, { operation: 'join', subject: 'caller', participant: name });
     }

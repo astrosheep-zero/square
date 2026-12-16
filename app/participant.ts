@@ -29,6 +29,8 @@ export interface ExpressResult {
   readonly unmatchedMentions?: readonly string[];
   /** Directed joined targets observed detached before landing, fenced to the same owner/join generation; not delivery or unread evidence. */
   readonly awayRecipients?: readonly string[];
+  /** Mention or reply recipients with a proven automatic handoff problem for this landed activity. Not a perception result. */
+  readonly notificationFailures?: readonly string[];
   /** Occasional participant-facing nudge; not part of the activity. */
   readonly hint?: string;
   readonly location: string;
@@ -180,8 +182,10 @@ export class SeatedParticipant implements Participant {
           const { stored, ...result } = committed;
           landedId = formatActivityId(stored.index);
           effect = 'landed';
-          await flush(this.resource, control?.signal);
-          return { ...result, activity: toPublicActivity(stored), location: this.resource.location };
+          const activity = toPublicActivity(stored);
+          const notificationFailures = await flush(this.resource, control?.signal, activity.mentions.length || activity.reply !== undefined ? stored.index : undefined);
+          return { ...result, activity, location: this.resource.location,
+            ...(notificationFailures === undefined ? {} : { notificationFailures }) };
         } catch (error) {
           if (effect !== 'landed' && isSquareError(error) && error.facts?.activityUnsent === true) effect = 'unsent';
           if (effect === 'landed' || !isSquareError(error) || options.noWait || error.code !== 'throttled') throw error;

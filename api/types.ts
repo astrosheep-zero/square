@@ -13,6 +13,7 @@ export type { AttentionInput, DiscoveryOptions, ExpressOptions, ExpressInput, Hi
 export type { AckResult, ExpressResult, ListenerChangeResult, ListeningResult, MuteResult, LifecycleResult,
   PendingOptions, PendingResult, PerceiveResult, Participant, ExpressContext } from '../app/participant.js';
 export type { HeldSeat, OpenOptions, SquareAtInput, SquareBuildInput, JoinResult, RecoveryResult, HistoryResult } from '../app/square.js';
+export type { JoinNotificationMode } from '../app/square-posting.js';
 export type { StreamStart, StreamOptions, StreamRecord } from '../app/stream.js';
 export type { SquareListItem, DiscoveryResult } from '../app/list.js';
 export type { InboxOptions, InboxMembershipSummary, InboxResult } from '../app/inbox.js';

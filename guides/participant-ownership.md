@@ -24,6 +24,11 @@ claim about physical or network availability, delivery or current unread state. 
 lands, and addressed joined recipients keep their audience and pending activity until consumption.
 Ignore continues to control audience independently.
 
+`notificationFailures` is supplementary feedback from the same dispatch as the landed express. It names only
+recipients with a proven automatic handoff problem for that exact mention or reply and seat generation.
+Its absence is not a delivery receipt; unknown custody, silence and pending activity do not show failure.
+A warning does not withdraw the activity or call for resending it.
+
 Participant handles capture owner and join generation; stale, departed or replaced custody refuses.
 Sandbox selection and exact ACK authorize against locally known World custody alone,
 without requiring access to the user ledger. This is not proof of current host attachment: a ledger-only
@@ -37,6 +42,8 @@ not. The owner remains attached across native Body exits: the exiting host detac
 physical owner. `done` and takeover still affect only the captured seat. Confirmed Akuma retirement
 can mark an existing generation deleted through the ledger; the next privileged operation in each
 square reconciles the usual fenced `done`. Exit, kill, a missing World or failed wake is not that proof.
+A registered route at join is configuration, not proof of working delivery. Keiyaku wakes can be requested
+by landed mentions and replies, not by listen-only activity. Manual `perceive` works without a wake.
 
 Exact future ACK is producer-owned and recipient-scoped; see [square-api.md](square-api.md).
 Proactive delivery suppression belongs in the host delivery ledger; see
