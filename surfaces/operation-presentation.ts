@@ -1,5 +1,5 @@
 // Human-facing scenes for settled operations, with surface-specific next actions.
-import { sameName } from '../core/model.js';
+import { formatHardCap, sameName } from '../core/model.js';
 import { truncateChars } from '../core/neutral.js';
 import { participantIdentity } from '../core/square-values.js';
 import type {
@@ -305,7 +305,15 @@ export function renderFailureLines(failure: FailureReport, options: FailureOptio
   return lines;
 }
 
+export const renderBuildResult: OperationBinding['text']['build'] = ({ location, hardCap, throttlePerMinute }) => [
+  style('dim', `· ${location} — 0 in the square`), '', '· the square stands ready',
+  `  · cap ${hardCap === null ? 'unlimited' : formatHardCap(hardCap)}`,
+  ...(throttlePerMinute === undefined ? [] : [`  · throttle ${throttlePerMinute}/min`]),
+  '',
+].join('\n');
+
 export const operationText: OperationBinding['text'] = {
+  build: renderBuildResult,
   list: renderSquareList, join: renderJoinResult, express: renderExpression, perceive: renderPerceiveOutcome,
   history: renderHistoryResult, attention: renderListenerChange, done: renderLifecycleResult, status: renderStatusResult,
   mute: renderMuteResult,

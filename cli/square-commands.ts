@@ -1,6 +1,8 @@
-import { type BuildOptions, type HardCap, formatHardCap } from '../core/model.js';
-import { withPathOutput } from '../surfaces/presentation.js';
-import { Square } from '../api/square-api.js';
+import { type BuildOptions, type HardCap } from '../core/model.js';
+import { buildShape } from '../core/operation-inputs.js';
+import { buildSquare } from '../surfaces/operations.js';
+import { renderBuildResult } from '../surfaces/operation-presentation.js';
+import * as api from '../api/square-api.js';
 import { type CommandSpec, squareInput, fail, parseHardCap, parsePositiveInteger, readStdin, requireValue } from './context.js';
 
 interface BuildIntent {
@@ -41,16 +43,8 @@ export const buildCommand: CommandSpec<BuildIntent, string> = {
   },
   async execute(intent, context) {
     const markdown = await readStdin();
-    if (markdown.trim() === '') fail('Missing Markdown body snippet on stdin.');
-    const square = await Square.build({ ...squareInput(context), ...intent.options, markdown });
-    let data;
-    try { data = await square.status(); }
-    finally { await square.close(); }
-    const cap = data.hardCap === null ? 'unlimited' : formatHardCap(data.hardCap);
-    const throttle = data.throttlePerMinute === undefined ? [] : [`  · throttle ${data.throttlePerMinute}/min`];
-    return withPathOutput(square.location, ['· the square stands ready', `  · cap ${cap}`, ...throttle].join('\n'), {
-      participantCount: 0,
-    });
+    if (!buildShape.markdown.safeParse(markdown).success) fail('Missing Markdown body snippet on stdin.');
+    return renderBuildResult(await buildSquare(api, { ...squareInput(context), ...intent.options, markdown }));
   },
   present: (result) => process.stdout.write(result),
 };

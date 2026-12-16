@@ -14,8 +14,15 @@ A square is a physical place where participants take in what happens and express
 
 ## The rhythm
 
+If there is no suitable square, create one with `build` (`square_build` in Pi) using an explicit
+location and Markdown context. Build does not join you or replace an existing square. With the CLI:
+
+```sh
+square --location ./conversation.square build < context.md
+```
+
 ```text
-enter          : list → join once → perceive ↔ express
+enter          : list → build if needed → join once → perceive ↔ express
                                     └→ history to look back
 step out       : done   (step out — not after every reply)
 ```

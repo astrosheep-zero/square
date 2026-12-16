@@ -91,7 +91,7 @@ test('MCP tools validate JSON arguments and return only CLI text', async () => {
     assert.deepEqual(client.getServerVersion(), { name: 'square', version: packageVersion });
     const tools = (await client.listTools()).tools;
     assert.deepEqual(tools.map((tool) => tool.name), [
-      'list', 'join', 'express', 'perceive', 'history', 'attention', 'done', 'status', 'mute',
+      'list', 'build', 'join', 'express', 'perceive', 'history', 'attention', 'done', 'status', 'mute',
     ]);
     for (const tool of tools) {
       assert.equal(tool.outputSchema, undefined);
@@ -130,6 +130,50 @@ test('MCP tools validate JSON arguments and return only CLI text', async () => {
       assert.equal(result.content[0].type, 'text');
       assert.equal(typeof result.content[0].text, 'string');
     }
+  } finally { await close(); }
+});
+
+test('MCP build is explicit and cannot replace context, activities, or seats', async t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'square-mcp-build-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const ledgerLocation = path.join(cwd, 'delivery.sqlite');
+  const { client, close } = await connectedClient(createSquareMcpServer({ cwd, ledgerLocation, owner: 'test:mcp-build' }));
+  const call = (name, args) => client.callTool({ name, arguments: args });
+  const location = 'fresh.square';
+  const fullPath = path.join(cwd, location);
+  const markdown = 'Original build context';
+  try {
+    for (const args of [
+      { location: undefined }, { markdown: ' \n' }, { hardCap: 0 }, { throttlePerMinute: 1.5 },
+      { template: 'not-a-guide' }, { force: true }, { as: 'rei' }, { takeover: true },
+    ]) {
+      const refused = await call('build', { location, markdown, ...args });
+      assert.equal(refused.isError, true, JSON.stringify(args));
+    }
+    assert.equal((await call('join', { location, as: 'rei' })).isError, true);
+    assert.equal(fs.existsSync(fullPath), false);
+
+    const built = await call('build', { location, markdown, hardCap: 3 });
+    assert.equal(built.isError, undefined, built.content[0].text);
+    assert.ok(built.content[0].text.includes(fullPath));
+    assert.match(built.content[0].text, /0 in the square[\s\S]*cap 3/);
+    assert.equal(fs.existsSync(ledgerLocation), false);
+    const listed = await call('list', {});
+    assert.equal(listed.isError, undefined, listed.content[0].text);
+    assert.match(listed.content[0].text, /fresh\.square[\s\S]*Original build context/);
+    const joined = await call('join', { location, as: 'rei' });
+    assert.match(joined.content[0].text, /you stepped into the square[\s\S]*Original build context/);
+    const sent = await call('express', { location, as: 'rei', body: 'Keep this activity' });
+    assert.equal(sent.isError, undefined, sent.content[0].text);
+    const before = fs.readFileSync(fullPath);
+    const conflict = await call('build', { location, markdown: 'Replacement context' });
+    assert.equal(conflict.isError, true);
+    assert.match(conflict.content[0].text, /Refusing to overwrite existing square/);
+    assert.deepEqual(fs.readFileSync(fullPath), before);
+    const heard = await call('history', { location });
+    assert.match(heard.content[0].text, /Keep this activity/);
+    const rejoined = await call('join', { location, as: 'rei' });
+    assert.match(rejoined.content[0].text, /already in the square/);
   } finally { await close(); }
 });
 

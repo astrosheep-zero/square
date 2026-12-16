@@ -13,7 +13,7 @@ interface CommandHelp {
 const COMMANDS: readonly CommandHelp[] = [
   { names: ['help'], usage: 'help [command]', summary: 'Show the command index or help for one command.' },
   { names: ['version'], usage: 'version', summary: 'Print the installed version.', hiddenFromIndex: true },
-  { names: ['mcp-server'], usage: 'mcp-server', summary: 'Start the MCP stdio server.', hiddenFromIndex: true, details: ['Use list to find nearby squares; single-square tools require location on each call.', 'Participant tools accept as on each call; join requires an explicit name.', 'Session identity comes from request _meta.threadId (Codex) or _meta["ai.opencode/sessionID"] (OpenCode), falling back to the startup environment.'] },
+  { names: ['mcp-server'], usage: 'mcp-server', summary: 'Start the MCP stdio server.', hiddenFromIndex: true, details: ['Use list to find nearby squares, or build to create one from Markdown without joining. Single-square tools require location on each call.', 'Participant tools accept as on each call; join requires an explicit name.', 'Session identity comes from request _meta.threadId (Codex) or _meta["ai.opencode/sessionID"] (OpenCode), falling back to the startup environment.'] },
   {
     names: ['build'], usage: 'build [--cap <N|unlimited>] [--template <name>] [--throttle N] [-f] < body.md', usesSquare: true, group: 'host',
     summary: 'Create a square from Markdown on stdin.',

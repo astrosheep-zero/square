@@ -69,6 +69,29 @@ test('Pi registers the shared contract as namespaced codemode tools', () => {
   assert.equal(express.mentions.type, 'array');
 });
 
+test('Pi build creates at the live cwd without joining', async t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'square-pi-build-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const tools = registeredTools();
+  const context = { cwd, sessionManager: { getSessionId: () => 'pi-build' } };
+  const call = (name, args, signal, ctx = context) => tools.get(`square_${name}`).execute('test', args, signal, undefined, ctx);
+  const location = 'fresh.square';
+  const fullPath = path.join(cwd, location);
+  const build = { location, markdown: 'Pi build context' };
+
+  assert.equal((await call('build', build, AbortSignal.abort())).isError, true);
+  assert.equal(fs.existsSync(fullPath), false);
+  const built = await call('build', { ...build, hardCap: null, throttlePerMinute: 4, template: 'brainstorm' });
+  assert.equal(built.isError, undefined, built.content[0].text);
+  assert.ok(built.content[0].text.includes(fullPath));
+  assert.match(built.content[0].text, /0 in the square[\s\S]*cap unlimited\s+· throttle 4\/min/);
+  const listed = await call('list', {});
+  assert.match(listed.content[0].text, /fresh\.square[\s\S]*Pi build context/);
+  const joined = await call('join', { location: fullPath, as: 'rei' }, undefined, { ...context, cwd: path.dirname(cwd) });
+  assert.equal(joined.isError, undefined, joined.content[0].text);
+  assert.match(joined.content[0].text, /you stepped into the square[\s\S]*Pi build context/);
+});
+
 test('Pi calls use live context, preserve environment, and return human text and failures', async (t) => {
   const { cwd, squarePath, context, call } = await fixture(t);
   const before = { ...process.env };

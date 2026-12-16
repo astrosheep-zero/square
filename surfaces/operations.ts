@@ -2,17 +2,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod/v4';
 import { DEFAULT_LIST_DEPTH, DEFAULT_LIST_LIMIT, PERCEIVE_DEFAULT_LIMIT } from '../core/square-core.js';
-import { attentionShape, body, checkReplace, expressShape, historyShape, issueText, joinShape, listShape, location, muteShape,
+import { attentionShape, body, buildShape, checkReplace, expressShape, historyShape, issueText, joinShape, listShape, location, muteShape,
   participant, perceiveShape, requiredParticipant, toolInvocation, viewer, type AttentionInput, type ExpressInput, type HistoryQuery, type PerceiveOptions } from '../core/operation-inputs.js';
 import { parseParticipantList, type Owner, type WakeAddress } from '../core/model.js';
 import type { Square } from '../api/square-api.js';
-import type { DiscoveryResult, ExpressResult, HistoryResult, JoinResult, LifecycleResult, ListenerChangeResult, MuteResult, OperationControl, PerceiveResult, StatusResult } from '../api/types.js';
+import type { DiscoveryResult, ExpressResult, HistoryResult, JoinResult, LifecycleResult, ListenerChangeResult, MuteResult, OperationControl, PerceiveResult, SquareBuildInput, StatusResult } from '../api/types.js';
 
 export type PresentationSurface = 'cli' | 'tool';
 export type Input = Record<string, unknown>;
 export interface Suggestion { operation: string; args?: Input; owner?: string; help?: true; absoluteLocation?: true }
 interface Scene { surface?: PresentationSurface }
 interface OperationText {
+  build(result: Awaited<ReturnType<typeof buildSquare>>): string;
   list(result: DiscoveryResult, projection: Scene & { now: number; depth: number; limit: number }): string;
   join(result: JoinResult, owner?: Owner, surface?: PresentationSurface, deliveryAvailable?: boolean): string;
   express(result: ExpressResult, owner?: Owner, surface?: PresentationSurface): string;
@@ -112,6 +113,14 @@ function cliExpression(binding: OperationBinding, input: ExpressionInput, invali
   return binding.expressFromCli!(control => open(binding, input.location, control), input, binding.identity, binding.ownerFlag, invalidReply);
 }
 
+export async function buildSquare(api: OperationBinding['api'], input: SquareBuildInput, control?: OperationControl) {
+  const square = await api.Square.build(input, control);
+  try {
+    // These settings were validated and committed by build. No status read is needed.
+    return { location: square.location, hardCap: input.hardCap ?? null, throttlePerMinute: input.throttlePerMinute };
+  } finally { await square.close(); }
+}
+
 export const OPERATIONS: readonly Operation[] = [
   operation('list', 'Find nearby squares, including your joined names and what is waiting for them.', listShape,
   { location: false, group: 'host', aliases: ['ls'], fields: { after: { once: true, value: 'path' } } }, async (binding, options, control) => {
@@ -122,6 +131,13 @@ export const OPERATIONS: readonly Operation[] = [
     const result = await binding.api.discover({ cwd }, { ...options, owner, ledgerLocation, clock }, control);
     return binding.text.list(result, { now: clock(), depth: options.depth ?? DEFAULT_LIST_DEPTH, limit: options.limit ?? DEFAULT_LIST_LIMIT, surface });
   }),
+  // The dedicated CLI build keeps stdin and CLI-only --force.
+  operation('build', 'Create a new square from Markdown without joining or replacing anything.', buildShape,
+  { group: 'host', projections: [] }, async (binding, { location, markdown, hardCap, throttlePerMinute, template }, control) =>
+    binding.text.build(await buildSquare(binding.api, {
+      cwd: binding.cwd, path: location, ledgerLocation: binding.ledgerLocation, clock: binding.clock,
+      markdown, hardCap, throttlePerMinute, template,
+    }, control))),
   operation('join', 'Step into the square under your name and see what was said most recently.', joinShape,
   { as: requiredParticipant }, (binding, { as, location, ...options }, control) =>
     inSquare(binding, { location }, control, async square => {

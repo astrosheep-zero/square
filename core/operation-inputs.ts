@@ -12,6 +12,12 @@ const activityId = z.string().regex(ACTIVITY_ID_PATTERN, { error: 'must be an ac
   .refine(id => parseActivityId(id) !== undefined, 'must be a representable activity id') as z.ZodType<ActivityId>;
 const from = z.array(z.string()).optional().describe('Only what these participants said.');
 export const body = z.string().describe('What you say or do. Markdown works; *asterisks* mark an action.');
+export const buildShape = {
+  markdown: z.string().refine(text => text.trim() !== '', 'must not be blank').describe('Markdown context for the new square.'),
+  hardCap: z.int().positive().nullable().optional().describe('Activities per participant. Omit or pass null for unlimited.'),
+  throttlePerMinute: z.int().positive().optional().describe('Maximum public activities per minute.'),
+  template: z.string().optional().describe('Packaged guide to append to the warmup.'),
+};
 const ids = z.array(activityId).optional().describe('Only these activity IDs, like ["act/12"].');
 const pageLimit = z.number().int().min(1).max(PAGE_CAP).optional();
 const duration = z.string().refine(value => parseDurationMs(value) !== undefined, 'must be a positive duration like 30s');

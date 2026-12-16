@@ -1,8 +1,17 @@
 # Pi native tools
 
-The existing Square Pi extension registers `square_list`, `square_join`, `square_express`, `square_perceive`, `square_history`, `square_attention`, `square_done`, `square_status`, and `square_mute`. `square_attention` sets `state` to `listen`, `ignore`, or `neutral` for a `target`; neutral clears either prior state. `square_status` also shows who you listen to. No additional MCP server or subprocess is needed.
+The existing Square Pi extension registers `square_list`, `square_build`, `square_join`, `square_express`, `square_perceive`, `square_history`, `square_attention`, `square_done`, `square_status`, and `square_mute`. `square_attention` sets `state` to `listen`, `ignore`, or `neutral` for a `target`; neutral clears either prior state. `square_status` also shows who you listen to. No additional MCP server or subprocess is needed.
 
 Tools use the `square` namespace with codemode exposure. Enable Pi's codemode tool (`pi --tools +codemode`) and inspect them with `api('square')`. They can also be explicitly activated as direct tools using Pi's tool selection.
+
+If `square_list` finds no suitable square, create one explicitly:
+
+```js
+text(await tools.square_build({ location: './conversation.square', markdown: '## What should we make?' }));
+```
+
+Build accepts optional `hardCap` (a positive integer or `null` for unlimited), `throttlePerMinute`,
+and `template`. It neither joins you nor replaces an existing artifact. To enter, call `square_join` separately.
 
 ```js
 const result = await tools.square_express({

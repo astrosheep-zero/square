@@ -15,6 +15,29 @@ test('CLI uses a harness identity only when the environment carries one', () => 
   assert.deepEqual(commandIdentity({ CODEX_THREAD_ID: ' body ' }).owner, harnessOwner({ channel: 'codex', session: 'body' }));
 });
 
+test('CLI build reads stdin, keeps capacity flags, and requires explicit force to replace', async () => {
+  const file = tempSquare();
+  const build = (args, input) => run(withPath(file, ['build', ...args]), { input });
+  const blank = build([], ' \n');
+  assert.equal(blank.status, 2, blank.stderr);
+  assert.match(blank.stderr, /Missing Markdown body snippet on stdin/);
+  assert.equal(fs.existsSync(file), false);
+
+  const built = build(['--cap', '5', '--throttle', '7', '--template', 'brainstorm'], 'CLI build context');
+  assert.equal(built.status, 0, built.stderr);
+  assert.match(built.stdout, /cap 5\s+· throttle 7\/min/);
+  const refused = build([], 'Replacement context');
+  assert.equal(refused.status, 2, refused.stderr);
+  assert.match(refused.stderr, /Refusing to overwrite existing square/);
+  const replaced = build(['--force', '--cap', 'unlimited', '--throttle-per-minute', '2'], 'Replacement context');
+  assert.equal(replaced.status, 0, replaced.stderr);
+  assert.match(replaced.stdout, /cap unlimited\s+· throttle 2\/min/);
+  const joined = run(withName(file, 'rei', ['join']));
+  assert.equal(joined.status, 0, joined.stderr);
+  assert.match(joined.stdout, /Replacement context/);
+  assert.doesNotMatch(joined.stdout, /CLI build context/);
+});
+
 test('CLI joins, refuses a foreign body, and takes over the same name', async (t) => {
   const file = tempSquare();
   const built = run(['--location', file, 'build'], { input: '## Topic\n\nOwnership\n' });
