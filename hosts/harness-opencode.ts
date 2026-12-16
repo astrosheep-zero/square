@@ -7,6 +7,7 @@ import { applyEdits, createScanner, findNodeAtLocation, modify, parse, parseTree
 
 import { SQUARE_IDENTITY } from './identity.js';
 import { truncateExternalDiagnostic } from './boundary-presentation.js';
+import { requireSuccess } from './harness-command.js';
 
 export type OpenCodeCommandRunner = (homeDir: string, args: string[]) => { status: number; stdout: string; stderr: string };
 
@@ -83,7 +84,7 @@ export function installOpenCodePlugin(homeDir: string, force = false, run: OpenC
 
 function openCodeCommand(homeDir: string, args: string[], run: OpenCodeCommandRunner, operation: string): string {
   const result = run(homeDir, args);
-  if (result.status !== 0) throw new Error(`OpenCode ${operation} failed: ${result.stderr.trim() || result.stdout.trim() || `exit ${result.status}`}`);
+  requireSuccess('OpenCode', result, operation);
   return result.stdout;
 }
 

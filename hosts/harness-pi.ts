@@ -3,6 +3,7 @@ import path from 'node:path';
 import crossSpawn from 'cross-spawn';
 
 import { SQUARE_IDENTITY } from './identity.js';
+import { requireSuccess } from './harness-command.js';
 
 export interface PiCommandResult { status: number; stdout: string; stderr: string; }
 export type PiCommandRunner = (homeDir: string, args: string[]) => PiCommandResult;
@@ -25,10 +26,6 @@ function runPi(homeDir: string, args: string[]): PiCommandResult {
   return { status: result.status ?? 1, stdout: result.stdout || '', stderr: result.stderr || '' };
 }
 
-function requireSuccess(result: PiCommandResult, action: string): void {
-  if (result.status === 0) return;
-  throw new Error(`Pi ${action} failed: ${result.stderr.trim() || result.stdout.trim() || `exit ${result.status}`}`);
-}
 
 function localSquareRoot(homeDir: string): string | undefined {
   const agentDir = path.join(homeDir, '.pi', 'agent');
@@ -50,12 +47,12 @@ export function installPiPackage(homeDir: string, run: PiCommandRunner = runPi):
   // Pi treats local paths and npm names as distinct sources, even for the same package.
   const local = localSquareRoot(homeDir);
   if (local !== undefined) return [local];
-  requireSuccess(run(homeDir, ['install', piPackageSource()]), 'package install');
+  requireSuccess('Pi', run(homeDir, ['install', piPackageSource()]), 'package install');
   return [piPackageRoot(homeDir)];
 }
 
 export function uninstallPiPackage(homeDir: string, run: PiCommandRunner = runPi): string[] {
-  requireSuccess(run(homeDir, ['remove', piPackageSource()]), 'package removal');
+  requireSuccess('Pi', run(homeDir, ['remove', piPackageSource()]), 'package removal');
   return [piPackageRoot(homeDir)];
 }
 

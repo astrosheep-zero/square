@@ -5,6 +5,7 @@ import crossSpawn from 'cross-spawn';
 
 import { SQUARE_IDENTITY } from './identity.js';
 import { stageReplacement } from './harness-stage.js';
+import { requireSuccess } from './harness-command.js';
 
 export const CLAUDE_PLUGIN_ID = SQUARE_IDENTITY.pluginId;
 export const CLAUDE_MARKETPLACE_NAME = SQUARE_IDENTITY.marketplaceName;
@@ -30,10 +31,6 @@ function runClaude(homeDir: string, args: string[]): ClaudeCommandResult {
   return { status: result.status ?? 1, stdout: result.stdout || '', stderr: result.stderr || '' };
 }
 
-function requireSuccess(result: ClaudeCommandResult, operation: string, allowMissing = false): void {
-  if (result.status === 0 || (allowMissing && /not configured|not installed|not found/i.test(result.stderr))) return;
-  throw new Error(`Claude ${operation} failed: ${result.stderr.trim() || result.stdout.trim() || `exit ${result.status}`}`);
-}
 
 export async function installClaudePlugin(homeDir: string, run: ClaudeCommandRunner = runClaude): Promise<ClaudeInstallResult> {
   const marketplaceRoot = claudeMarketplaceRoot(homeDir);
@@ -53,9 +50,9 @@ export async function installClaudePlugin(homeDir: string, run: ClaudeCommandRun
   });
   try {
     const add = run(homeDir, ['plugin', 'marketplace', 'add', marketplaceRoot]);
-    requireSuccess(add, 'marketplace install', true);
-    requireSuccess(run(homeDir, ['plugin', 'install', CLAUDE_PLUGIN_ID]), 'plugin install');
-    requireSuccess(run(homeDir, ['plugin', 'update', CLAUDE_PLUGIN_ID]), 'plugin update');
+    requireSuccess('Claude', add, 'marketplace install', true);
+    requireSuccess('Claude', run(homeDir, ['plugin', 'install', CLAUDE_PLUGIN_ID]), 'plugin install');
+    requireSuccess('Claude', run(homeDir, ['plugin', 'update', CLAUDE_PLUGIN_ID]), 'plugin update');
     staged.finalize();
   } catch (error) {
     staged.rollback();
@@ -66,8 +63,8 @@ export async function installClaudePlugin(homeDir: string, run: ClaudeCommandRun
 
 export async function uninstallClaudePlugin(homeDir: string, run: ClaudeCommandRunner = runClaude): Promise<{ paths: string[]; notes: string[] }> {
   const root = claudeMarketplaceRoot(homeDir);
-  requireSuccess(run(homeDir, ['plugin', 'remove', CLAUDE_PLUGIN_ID]), 'plugin removal', true);
-  requireSuccess(run(homeDir, ['plugin', 'marketplace', 'remove', CLAUDE_MARKETPLACE_NAME]), 'marketplace removal', true);
+  requireSuccess('Claude', run(homeDir, ['plugin', 'remove', CLAUDE_PLUGIN_ID]), 'plugin removal', true);
+  requireSuccess('Claude', run(homeDir, ['plugin', 'marketplace', 'remove', CLAUDE_MARKETPLACE_NAME]), 'marketplace removal', true);
   fs.rmSync(root, { recursive: true, force: true });
   return { paths: [root], notes: [] };
 }

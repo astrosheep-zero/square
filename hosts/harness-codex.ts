@@ -5,6 +5,7 @@ import crossSpawn from 'cross-spawn';
 
 import { SQUARE_IDENTITY } from './identity.js';
 import { stageReplacement } from './harness-stage.js';
+import { requireSuccess as checkCommand } from './harness-command.js';
 
 export const CODEX_PLUGIN_ID = SQUARE_IDENTITY.pluginId;
 export const CODEX_MARKETPLACE_NAME = SQUARE_IDENTITY.marketplaceName;
@@ -55,10 +56,7 @@ function runCodex(homeDir: string, args: string[], codexHomeDir?: string): Codex
   return { status: result.status ?? 1, stdout: result.stdout || '', stderr: result.stderr || '' };
 }
 
-function requireSuccess(result: CodexCommandResult, operation: string, allowMissing = false): void {
-  if (result.status === 0 || (allowMissing && /not configured|not installed|not found/i.test(result.stderr))) return;
-  throw new Error(`Codex ${operation} failed: ${result.stderr.trim() || result.stdout.trim() || `exit ${result.status}`}`);
-}
+const requireSuccess = checkCommand.bind(null, 'Codex');
 
 export function upsertTomlSectionKey(text: string, section: string, key: string, value: string): string {
   const lines = text.replace(/\n$/, '').split('\n').filter((line, i) => line !== '' || i < text.length);
