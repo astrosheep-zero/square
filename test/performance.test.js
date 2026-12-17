@@ -161,7 +161,7 @@ test('perceive fences selection and captures the page facts in its receipt trans
     return result;
   };
   const perceived = await bob.perceive({ limit: 1 });
-  assert.equal(typeof perceived.hint, 'string', 'the first perceive carries a hint');
+  assert.equal(perceived.hint, undefined, 'the first ordinary perceive stays quiet without a hint');
   assert.deepEqual(perceived.activities, [{ id: 'act/2', kind: 'say', actor: 'Alice', body: 'first for Bob', mentions: ['Bob'], at: 100, perception: 'full', via: 'mention' }]);
   assert.equal(perceived.reason, 'drained');
   assert.equal(perceived.remaining, 1);

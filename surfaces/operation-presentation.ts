@@ -1,6 +1,7 @@
 // Human-facing scenes for settled operations, with surface-specific next actions.
 import path from 'node:path';
 import { formatHardCap, sameName } from '../core/model.js';
+import { EMPTY_LIST_HINT, EXPRESS_NO_AUDIENCE_HINT } from '../core/hints.js';
 import { truncateChars } from '../core/neutral.js';
 import { participantIdentity } from '../core/square-values.js';
 import type {
@@ -28,6 +29,7 @@ export function renderSquareList(data: DiscoveryResult, projection: { now: numbe
   const { items, stopped, remaining, next } = data;
   if (data.total === 0) {
     return ['(no squares found)',
+      style('dim', `· ${EMPTY_LIST_HINT}`),
       ...(data.ledgerMutedUntil === undefined ? [] : [style('dim', `  · notifications paused until ${formatTimestamp(data.ledgerMutedUntil)}`)]),
       ...(stopped ? [style('dim', '○ the walk stopped early — deeper squares may still be hiding')] : [])].join('\n') + '\n';
   }
@@ -91,6 +93,7 @@ export function renderJoinResult(data: JoinResult, owner?: string, surface: Pres
     ...(isRejoin || activities === '' ? [] : ['', style('dim', 'recent activity'), activities]),
     '', notificationGuidance,
     spellAction({ operation: 'perceive', owner, args: { location: data.location, as: name, wait: '30m' } }, surface),
+    ...(data.hint === undefined ? [] : ['', style('dim', `· ${data.hint}`)]),
   ].join('\n'), { participantCount: data.standingCount });
 }
 
@@ -117,8 +120,9 @@ export function renderExpression(data: ExpressResult, owner?: string, surface: P
   const reachNotice = notReached.map(name => `\n⚠ ${participantIdentity(name)} is not in this square.`).join('');
   const awayNotice = (data.awayRecipients ?? []).map(name => `\n⚠ ${participantIdentity(name)} is away.`).join('');
   const notificationNotice = (data.notificationFailures ?? []).map(name => `\n⚠ Automatic notification attempt failed for ${participantIdentity(name)}.`).join('');
+  const noAudienceNotice = data.noAudience ? `\n${style('dim', `· ${EXPRESS_NO_AUDIENCE_HINT}`)}` : '';
   return withPathOutput(data.location,
-    confirmation + (data.hint ? `\n${style('dim', `· ${data.hint}`)}` : '') + reachNotice + awayNotice + notificationNotice + pending,
+    confirmation + noAudienceNotice + (data.hint ? `\n${style('dim', `· ${data.hint}`)}` : '') + reachNotice + awayNotice + notificationNotice + pending,
     { participantCount: data.standingCount });
 }
 
@@ -211,7 +215,8 @@ export function renderListenerChange(squarePath: string, state: AttentionInput['
     : state === 'listen' ? `${actor} already turns an ear toward ${target}`
       : state === 'ignore' ? `${actor} already ignores ${target}`
         : `${actor} already hears only direct attention from ${target}`;
-  return withPathOutput(squarePath, `${data.activity === null ? '○' : '·'} ${action}`, {
+  const body = `${data.activity === null ? '○' : '·'} ${action}${data.hint === undefined ? '' : `\n${style('dim', `· ${data.hint}`)}`}`;
+  return withPathOutput(squarePath, body, {
     participantCount: data.standingCount,
   });
 }
@@ -313,11 +318,12 @@ export function renderFailureLines(failure: FailureReport, options: FailureOptio
   return lines;
 }
 
-export const renderBuildResult: OperationBinding['text']['build'] = ({ location, hardCap, throttlePerMinute, discoverable }) => [
+export const renderBuildResult: OperationBinding['text']['build'] = ({ location, hardCap, throttlePerMinute, discoverable, hint }) => [
   style('dim', `· ${location} — 0 in the square`), '', '· the square stands ready',
   `  · cap ${hardCap === null ? 'unlimited' : formatHardCap(hardCap)}`,
   ...(throttlePerMinute === undefined ? [] : [`  · throttle ${throttlePerMinute}/min`]),
   ...(discoverable ? [] : ['', `⚠ built outside .square/ — list will not discover it; pass ${location} explicitly`]),
+  ...(hint === undefined ? [] : ['', style('dim', `· ${hint}`)]),
   '',
 ].join('\n');
 

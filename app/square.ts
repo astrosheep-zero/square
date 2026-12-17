@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { createArtifactPort, createSquare, diagnoseSquareFile, prepareSquareBuild } from '../artifact/artifact.js';
 import { coreDone, decideJoin } from '../core/decisions.js';
+import { JOIN_HINT } from '../core/hints.js';
 import { InternalSquareError, SquareError, validateName, type Owner, type Seat } from '../core/model.js';
 import { checkControl, failure, squareLocation, type OperationControl, type SquareLocation, type UnreadActivitySummary } from '../core/neutral.js';
 import type { SendInput, SendResult } from '../core/ports.js';
@@ -40,6 +41,8 @@ export interface JoinResult {
   readonly entry: EntryPresentation;
   /** Registered notification configuration at entry, not proof of working delivery. */
   readonly notificationMode: JoinNotificationMode;
+  /** Entry framing nudge; omitted on no-op reconnect. */
+  readonly hint?: string;
 }
 export interface RecoveryResult {
   readonly participant?: string;
@@ -128,7 +131,8 @@ export class Square {
       const seat = facts.seat(participant);
       if (seat === undefined) throw new SquareError('invalid_args', 'The join activity did not establish participant custody.');
       return { participant: new SeatedParticipant(seat, this.resource), activity, kind,
-        location: this.location, now, standingCount: inSquareCount(facts), entry: entryPresentation(facts, seat.participant) };
+        location: this.location, now, standingCount: inSquareCount(facts), entry: entryPresentation(facts, seat.participant),
+        ...(kind === 'reconnected' ? {} : { hint: JOIN_HINT }) };
     }, control?.signal)).value;
   }
   async participant(name: string, { owner }: { readonly owner: Owner }): Promise<Participant> {

@@ -45,17 +45,25 @@ test('capped and throttled output keeps their next actions', () => {
   assert.match(throttled, /· a lull opens in 1m/);
 });
 
-test('express hints surface on the first activity and every fifth, rotating distinct ideas', () => {
-  const hints = [1, 5, 10].map((count) => expressHint(count));
-  assert.ok(hints.every((hint) => typeof hint === 'string' && hint.length > 0));
-  assert.equal(new Set(hints).size, 3);
-  assert.equal(expressHint(2), undefined);
+test('express style hints rotate deterministically every fifth say and across 20-minute gaps without linting asterisks', () => {
+  const base = { now: 100_000, noAudience: false, mentionCount: 1, bodyLength: 20, recentCrowdMention: false, recentLongBody: false };
+  assert.equal(expressHint({ ...base, ownActivityCount: 1 }), undefined);
+  assert.equal(expressHint({ ...base, ownActivityCount: 2 }), undefined);
+  const cadence = [5, 10, 15, 20].map((ownActivityCount) => expressHint({ ...base, ownActivityCount }));
+  assert.ok(cadence.every((hint) => typeof hint === 'string' && hint.length > 0));
+  assert.equal(new Set(cadence).size, 4);
+  assert.equal(expressHint({ ...base, ownActivityCount: 25 }), cadence[0]);
+  assert.ok(typeof expressHint({ ...base, ownActivityCount: 2, previousSayAt: 100_000 - 20 * 60_000 }) === 'string');
 });
 
-test('perceive hints surface on the first perceive and then once per ten perceived', () => {
-  assert.equal(typeof perceiveHint(0, 3), 'string');
-  assert.equal(perceiveHint(3, 9), undefined);
-  assert.equal(typeof perceiveHint(9, 12), 'string');
-  assert.notEqual(perceiveHint(0, 3), perceiveHint(9, 12));
-  assert.equal(perceiveHint(12, 12), undefined);
+test('perceive hints stay quiet on the first ordinary message and rotate from 3, 8, 13, 18', () => {
+  const base = { standingCount: 3, now: 100_000, hasCrowdMention: false, recentCrowdMention: false };
+  assert.equal(perceiveHint({ ...base, perceivedBefore: 0, perceivedAfter: 1 }), undefined);
+  assert.equal(perceiveHint({ ...base, perceivedBefore: 1, perceivedAfter: 2 }), undefined);
+  const at3 = perceiveHint({ ...base, perceivedBefore: 2, perceivedAfter: 3 });
+  const at8 = perceiveHint({ ...base, perceivedBefore: 7, perceivedAfter: 8 });
+  const at13 = perceiveHint({ ...base, perceivedBefore: 12, perceivedAfter: 13 });
+  assert.equal(new Set([at3, at8, at13]).size, 3);
+  assert.equal(perceiveHint({ ...base, perceivedBefore: 3, perceivedAfter: 7 }), undefined);
+  assert.equal(perceiveHint({ ...base, perceivedBefore: 12, perceivedAfter: 12 }), undefined);
 });

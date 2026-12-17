@@ -170,7 +170,7 @@ test('short-window duplicate suppression deduplicates identical express across p
     force: true,
   });
   assert.equal(first.deduplicated, undefined);
-  assert.ok(first.hint !== undefined, 'first activity emits the initial hint');
+  assert.equal(first.noAudience, undefined);
   const revisionAfterFirst = await square.resource.artifact.revision();
 
   // At delta = 0, delta = 14999, with mixed-case mention spelling and force: false / true -> deduplicated.

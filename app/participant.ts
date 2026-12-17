@@ -3,7 +3,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { activityQueryFilter, type ActivityQuery } from '../core/activity-query.js';
 import { attentionChange, coreDone, coreListening, decideAct, resolveKnownName } from '../core/decisions.js';
 import { validateMetadataMatch } from '../core/delivery-deferral.js';
-import { expressHint } from '../core/hints.js';
+import {
+  CROWD_MENTION_MIN, EXPRESS_LONG_BODY_CHARS, HINT_COOLDOWN_COUNT, HINT_COOLDOWN_MS, LISTEN_HINT, expressHint,
+} from '../core/hints.js';
 import { SquareError, isSquareError, nameKey, validateName, type Seat, type WatchOptions } from '../core/model.js';
 import { checkControl, failure, type OperationControl } from '../core/neutral.js';
 import { decidePerceive, observePerceiveSelection, perceiveFilter, selectPerceivePage, type PerceiveReason, type PerceiveSelection } from '../core/perceive-decisions.js';
@@ -33,6 +35,8 @@ export interface ExpressResult {
   readonly awayRecipients?: readonly string[];
   /** Mention or reply recipients with a proven automatic handoff problem for this landed activity. Not a perception result. */
   readonly notificationFailures?: readonly string[];
+  /** True when the landed activity had an empty audience (bare say with no listeners). */
+  readonly noAudience?: true;
   /** Occasional participant-facing nudge; not part of the activity. */
   readonly hint?: string;
   readonly location: string;
@@ -46,6 +50,8 @@ export interface ListenerChangeResult {
   readonly standingCount: number;
   readonly participant: string;
   readonly target: string;
+  /** Mechanism note when enabling listen. */
+  readonly hint?: string;
 }
 export interface ListeningResult {
   readonly listening: readonly string[];
@@ -165,6 +171,24 @@ export class SeatedParticipant implements Participant {
               return { stored: decision.existing, deduplicated: true as const, standingCount: inSquareCount(facts),
                 ownActivityCount: facts.participant(name)!.sayCount, hardCap: facts.header().hardCap, context };
             }
+            const priorHeads = facts.participant(name)!.sayCount === 0 ? [] : facts.activityHeads(
+              { actors: [name], kinds: ['say'] },
+              { edge: 'newest', limit: HINT_COOLDOWN_COUNT },
+            ).items;
+            const previousSayAt = priorHeads.at(-1)?.at;
+            const mentionCount = decision.act.mentions?.length ?? 0;
+            const bodyLength = decision.act.body?.length ?? 0;
+            let recentCrowdMention = false;
+            let recentLongBody = false;
+            if ((mentionCount >= CROWD_MENTION_MIN || bodyLength > EXPRESS_LONG_BODY_CHARS) && priorHeads.length > 0) {
+              for (const head of priorHeads) {
+                if (now - head.at < 0 || now - head.at >= HINT_COOLDOWN_MS) continue;
+                const prior = facts.activity(head.index);
+                if (prior?.kind !== 'say') continue;
+                if ((prior.mentions?.length ?? 0) >= CROWD_MENTION_MIN) recentCrowdMention = true;
+                if ((prior.body?.length ?? 0) > EXPRESS_LONG_BODY_CHARS) recentLongBody = true;
+              }
+            }
             const stored = facts.land(decision.act);
             const awayRecipients: string[] = [];
             const replyAuthor = decision.act.reply === undefined ? undefined : facts.activity(decision.act.reply)?.actor;
@@ -178,9 +202,14 @@ export class SeatedParticipant implements Participant {
                 awayRecipients.push(current.participant);
             }
             const ownActivityCount = facts.participant(name)!.sayCount;
-            const hint = expressHint(ownActivityCount);
+            const noAudience = facts.audience(stored.index).length === 0;
+            const hint = expressHint({
+              ownActivityCount, now, previousSayAt, noAudience, mentionCount, bodyLength,
+              recentCrowdMention, recentLongBody,
+            });
             return { stored, standingCount: inSquareCount(facts),
               ownActivityCount, hardCap: facts.header().hardCap, context,
+              ...(noAudience ? { noAudience: true as const } : {}),
               ...(hint === undefined ? {} : { hint }), ...(awayRecipients.length === 0 ? {} : { awayRecipients }),
               ...(decision.unmatchedMentions === undefined ? {} : { unmatchedMentions: decision.unmatchedMentions }),
               ...(decision.replyAuthorNotHere === undefined ? {} : { replyAuthorNotHere: decision.replyAuthorNotHere }) };
@@ -216,7 +245,8 @@ export class SeatedParticipant implements Participant {
     const result = (await this.resource.artifact.transactAs(participantAuthority(seat), facts => {
       const act = attentionChange(facts, state === 'neutral' ? 'unlisten' : state, name, target, now);
       const activity = act === undefined ? null : toPublicActivity(facts.land(act));
-      return { activity, standingCount: inSquareCount(facts), participant: name, target: activity?.target ?? target };
+      return { activity, standingCount: inSquareCount(facts), participant: name, target: activity?.target ?? target,
+        ...(state === 'listen' && activity !== null ? { hint: LISTEN_HINT } : {}) };
     }, control?.signal)).value;
     await flush(this.resource, control?.signal);
     return result;

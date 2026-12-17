@@ -5,6 +5,7 @@ import { DEFAULT_LIST_DEPTH, DEFAULT_LIST_LIMIT, PERCEIVE_DEFAULT_LIMIT } from '
 import { attentionShape, body, buildShape, checkReplace, expressShape, historyShape, issueText, joinShape, listShape, location, muteShape,
   participant, perceiveShape, requiredParticipant, toolInvocation, viewer, type AttentionInput, type ExpressInput, type HistoryQuery, type PerceiveOptions } from '../core/operation-inputs.js';
 import { parseParticipantList, type Owner, type WakeAddress } from '../core/model.js';
+import { BUILD_HINT } from '../core/hints.js';
 import { enclosingSquareDir } from '../core/neutral.js';
 import { akumaDeliveryOwner, requireAkumaActor } from '../core/owner.js';
 import type { Square } from '../api/square-api.js';
@@ -124,6 +125,7 @@ export async function buildSquare(api: OperationBinding['api'], input: SquareBui
       hardCap: input.hardCap ?? null,
       throttlePerMinute: input.throttlePerMinute,
       discoverable: enclosingSquareDir(square.location) !== undefined,
+      hint: BUILD_HINT,
     };
   } finally { await square.close(); }
 }
