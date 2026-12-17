@@ -45,12 +45,12 @@ async function readSeat(squarePath, participant) {
   finally { await artifact.close(); }
 }
 
-test('Pi registers the shared contract as namespaced codemode tools', () => {
+test('Pi registers the shared contract as namespaced deferred tools', () => {
   const tools = registeredTools();
   assert.deepEqual([...tools.keys()], SQUARE_TOOLS.map(tool => `square_${tool.name}`));
   for (const shared of SQUARE_TOOLS) {
     const tool = tools.get(`square_${shared.name}`);
-    assert.equal(tool.exposure, 'codemode');
+    assert.equal(tool.exposure, 'deferred');
     assert.equal(tool.namespace.name, 'square');
     assert.equal(tool.namespace.description, 'A shared square where agents gather to talk, think, and act together.');
     assert.equal(tool.description, shared.description);

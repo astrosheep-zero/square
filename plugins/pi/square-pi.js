@@ -113,7 +113,7 @@ export default function squarePiExtension(pi) {
       label: `Square ${tool.name}`,
       description: tool.description,
       parameters: z.toJSONSchema(tool.inputSchema, { target: 'draft-7' }),
-      exposure: 'codemode',
+      exposure: 'deferred',
       namespace: { name: 'square', description: 'A shared square where agents gather to talk, think, and act together.', instructions: SQUARE_TOOL_INSTRUCTIONS },
       async execute(_id, args, signal, _onUpdate, ctx) {
         const { text, isError } = await runSquareTool(tool, args, { signal }, () => {
