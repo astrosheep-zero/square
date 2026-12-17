@@ -24,7 +24,7 @@ const packageVersion = JSON.parse(fs.readFileSync(new URL('../package.json', imp
 
 async function fixture(participant = 'rei', options = {}) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'square-mcp-'));
-  const squarePath = path.join(cwd, 'square.square');
+  const squarePath = path.join(cwd, '.square', 'square.square');
   const square = await Square.build({ path: squarePath, markdown: 'MCP scene', ...options });
   await square.close();
   const env = { ...process.env, SQUARE_INDEX: path.join(cwd, 'index.ndjsonl'), CODEX_THREAD_ID: `mcp-${participant}` };
@@ -139,7 +139,7 @@ test('MCP build is explicit and cannot replace context, activities, or seats', a
   const ledgerLocation = path.join(cwd, 'delivery.sqlite');
   const { client, close } = await connectedClient(createSquareMcpServer({ cwd, ledgerLocation, owner: 'test:mcp-build' }));
   const call = (name, args) => client.callTool({ name, arguments: args });
-  const location = 'fresh.square';
+  const location = '.square/fresh.square';
   const fullPath = path.join(cwd, location);
   const markdown = 'Original build context';
   try {
@@ -206,7 +206,7 @@ test('MCP list discovers without location and shows only the caller’s joined s
     await rei.perceive();
     const perceived = await client.callTool({ name: 'list', arguments: { depth: 0, limit: 1 } });
     assert.doesNotMatch(perceived.content[0].text, /waiting/);
-    const after = await client.callTool({ name: 'list', arguments: { after: 'square.square' } });
+    const after = await client.callTool({ name: 'list', arguments: { after: '.square/square.square' } });
     assert.doesNotMatch(after.content[0].text, /@rei/);
     for (const arguments_ of [{ location: squarePath }, { depth: 17 }, { limit: 0 }, { after: '' }]) {
       assert.equal((await client.callTool({ name: 'list', arguments: arguments_ })).isError, true);

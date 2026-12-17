@@ -114,6 +114,17 @@ export function squareLocation(input: SquareLocation): string {
   return path.resolve(input.cwd ?? process.cwd(), selected);
 }
 
+/** Return the nearest enclosing `.square` directory for a resolved artifact path, if any. */
+export function enclosingSquareDir(location: string): string | undefined {
+  let dir = path.dirname(path.resolve(location));
+  while (true) {
+    if (path.basename(dir) === '.square') return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+}
+
 export function checkControl(control?: OperationControl): void {
   if (control?.signal?.aborted) throw control.signal.reason ?? new Error('Square operation was cancelled');
 }

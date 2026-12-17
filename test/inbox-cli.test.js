@@ -8,7 +8,7 @@ import { Square } from '../dist/api/square-api.js';
 import { run, testEnv } from './square-cli-helpers.js';
 
 async function makeMembership(root, name) {
-  const file = path.join(root, `${name}.square`);
+  const file = path.join(root, '.square', `${name}.square`);
   const body = 'codex:inbox-snapshot';
   const square = await Square.build({ path: file, markdown: 'inbox context', hardCap: null });
   try {

@@ -22,7 +22,7 @@ const ids = z.array(activityId).optional().describe('Only these activity IDs, li
 const pageLimit = z.number().int().min(1).max(PAGE_CAP).optional();
 const duration = z.string().refine(value => parseDurationMs(value) !== undefined, 'must be a positive duration like 30s');
 export const listShape = {
-  depth: z.number().int().min(0).max(MAX_LIST_DEPTH).optional().describe('How many directory levels to explore (default 4).'),
+  depth: z.number().int().min(0).max(MAX_LIST_DEPTH).optional().describe('How many directory levels inside .square/ to explore (default 4).'),
   limit: pageLimit.describe('How many squares per page (default 20).'),
   after: z.string().min(1).optional().describe('Continue after this square path, as listed.'),
 };
@@ -72,10 +72,7 @@ export const muteShape = {
 const sdkSchemas = {
   list: z.strictObject({ ...listShape, owner: z.custom<Owner>().optional(), ledgerLocation: z.string().optional(), clock: z.custom<() => number>().optional(),
     worldRoot: z.string().refine(value => path.isAbsolute(value) && path.resolve(value) === value && !value.includes('\0'),
-      'must be a canonical absolute path').optional() }).superRefine(({ after, worldRoot }, ctx) => {
-    if (worldRoot === undefined && after !== undefined && path.isAbsolute(after))
-      ctx.addIssue({ code: 'custom', path: ['after'], message: 'must be a relative path' });
-  }),
+      'must be a canonical absolute path').optional() }),
   status: z.strictObject({ viewer }),
   done: z.strictObject({ body: doneBody }),
   join: z.strictObject({ ...joinShape, owner: z.custom<Owner>(), wakeAddress: z.custom<WakeAddress>().optional() }),

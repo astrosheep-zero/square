@@ -17,14 +17,14 @@ test('Windows drive paths are local, not URI schemes', () => {
 test('a relative local location stays local after resolving and reopening through SDK and CLI', async t => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'square-local-location-'));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
-  const relative = './conversation.square';
+  const relative = './.square/studio.square';
   const absolute = path.resolve(cwd, relative);
   assert.equal(squareLocation({ cwd, path: relative }), absolute);
   assert.equal(squareLocation({ cwd, path: absolute }), absolute);
   const created = await Square.build({ cwd, path: relative, markdown: 'A local conversation' });
   await created.close();
   const found = await discover({ cwd });
-  assert.deepEqual(found.items.map(item => item.path), ['conversation.square']);
+  assert.deepEqual(found.items.map(item => item.path), [path.join('.square', 'studio.square')]);
   assert.equal('joined' in found.items[0], false);
   const reopened = await Square.at({ cwd, path: absolute });
   try {

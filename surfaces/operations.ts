@@ -5,6 +5,7 @@ import { DEFAULT_LIST_DEPTH, DEFAULT_LIST_LIMIT, PERCEIVE_DEFAULT_LIMIT } from '
 import { attentionShape, body, buildShape, checkReplace, expressShape, historyShape, issueText, joinShape, listShape, location, muteShape,
   participant, perceiveShape, requiredParticipant, toolInvocation, viewer, type AttentionInput, type ExpressInput, type HistoryQuery, type PerceiveOptions } from '../core/operation-inputs.js';
 import { parseParticipantList, type Owner, type WakeAddress } from '../core/model.js';
+import { enclosingSquareDir } from '../core/neutral.js';
 import { akumaDeliveryOwner, requireAkumaActor } from '../core/owner.js';
 import type { Square } from '../api/square-api.js';
 import type { DiscoveryResult, ExpressResult, HistoryResult, JoinResult, LifecycleResult, ListenerChangeResult, MuteResult, OperationControl, PerceiveResult, SquareBuildInput, StatusResult } from '../api/types.js';
@@ -118,7 +119,12 @@ export async function buildSquare(api: OperationBinding['api'], input: SquareBui
   const square = await api.Square.build(input, control);
   try {
     // These settings were validated and committed by build. No status read is needed.
-    return { location: square.location, hardCap: input.hardCap ?? null, throttlePerMinute: input.throttlePerMinute };
+    return {
+      location: square.location,
+      hardCap: input.hardCap ?? null,
+      throttlePerMinute: input.throttlePerMinute,
+      discoverable: enclosingSquareDir(square.location) !== undefined,
+    };
   } finally { await square.close(); }
 }
 
@@ -131,7 +137,7 @@ function discoveryWorldRoot({ owner, wakeAddress }: ReturnType<Identity>): strin
 }
 
 export const OPERATIONS: readonly Operation[] = [
-  operation('list', 'Find nearby squares and, for bound workers, project squares. See your joined names and what is waiting for them.', listShape,
+  operation('list', 'Find squares in .square/ (including the enclosing git repo or Keiyaku world). See your joined names and what is waiting for them.', listShape,
   { location: false, group: 'host', aliases: ['ls'], fields: { after: { once: true, value: 'path' } } }, async (binding, options, control) => {
     let identity: ReturnType<Identity> = {};
     try { identity = binding.identity(); }
@@ -142,7 +148,7 @@ export const OPERATIONS: readonly Operation[] = [
       limit: options.limit ?? DEFAULT_LIST_LIMIT, surface, ownerFlag: binding.ownerFlag });
   }),
   // The dedicated CLI build keeps stdin and CLI-only --force.
-  operation('build', 'Create a new square from Markdown without joining or replacing anything.', buildShape,
+  operation('build', 'Create a new square from Markdown without joining or replacing anything. Prefer .square/<name>.square so list discovers it.', buildShape,
   { group: 'host', projections: [] }, async (binding, { location, markdown, hardCap, throttlePerMinute, template }, control) =>
     binding.text.build(await buildSquare(binding.api, {
       cwd: binding.cwd, path: location, ledgerLocation: binding.ledgerLocation, clock: binding.clock,

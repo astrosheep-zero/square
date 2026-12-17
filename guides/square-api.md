@@ -11,7 +11,7 @@ exports the SDK types. See
 ```ts
 import { Square } from '@astrosheep/square';
 
-const square = await Square.at({ path: './discussion.square' });
+const square = await Square.at({ path: './.square/studio.square' });
 try {
   const { participant: alice } = await square.join('Alice', { owner: 'example:alice' });
   const sent = await alice.express('Hello @Bob', { force: true });
@@ -33,17 +33,24 @@ at resource entry: explicit `ledgerLocation`, then `SQUARE_DELIVERY`, then the p
 Internal posting and session helpers require that resolved absolute path, including at runtime.
 File operations require an explicit `path`. MCP and Pi single-square calls supply `location` and open and close their own Square.
 
-`discover({cwd}, {owner?, depth?, limit?, after?, worldRoot?})` finds nearby squares without selecting one. When
-`owner` is supplied, each item includes that owner's joined names and pending directed activity counts
-without consuming anything. The CLI `square list`, MCP `list`, and Pi `square_list` supply `worldRoot`
-only for a bound Keiyaku actor with a matching owner. An SDK host can pass that same canonical
-physical World root when it already knows the binding. Discovery adds direct `.square` files at that
-root (depth 0) and in its `.square/` and `.keiyaku/` directories (depth 1 or more), without following
-symlinks or descending further there. Matches from the cwd walk keep their relative paths;
-project-only matches have absolute paths. The two searches share one budget, and duplicate artifacts
-keep the local path. Pass the returned `next` unchanged as `after` for the next page. Without
-`worldRoot`, `after` must be relative; with it, project-only absolute paths are also accepted.
-`stopped` means the scan budget was reached.
+`discover({cwd}, {owner?, depth?, limit?, after?, worldRoot?})` finds squares inside `.square/`
+directories without selecting one. When `owner` is supplied, each item includes that owner's joined
+names and pending directed activity counts without consuming anything. Discovery scans `<cwd>/.square/`
+recursively up to `depth` (keeping local relative paths like `.square/studio.square`). To bridge
+subdirectories and worktrees, it also scans one supplementary `.square/` directory (returning absolute
+paths and keeping the local relative path when both refer to the same physical file): `<worldRoot>/.square/`
+when `worldRoot` is supplied (as CLI `square list`, MCP `list`, and Pi `square_list` do for a bound
+Keiyaku actor), or `<gitMainRoot>/.square/` when `worldRoot` is omitted and `cwd` lies inside a git
+repository or git worktree (resolved purely via filesystem `.git` / `commondir`, never guessing parent
+directories outside git). Symlinked `.square/` directories and symlinked entries are never followed.
+The two passes share one scan budget. Pass the returned `next` unchanged as `after` for the next page;
+absolute `after` cursors are accepted when `worldRoot` or a distinct git main root is in scope, and
+rejected otherwise. `stopped` means the scan budget was reached.
+
+Building a square inside any `.square/` directory automatically creates that `.square/.gitignore`
+(containing `*`) if absent, without overwriting an existing file. Building outside `.square/` still
+succeeds when addressed explicitly, and CLI/MCP/Pi build output warns that `list` will not discover it
+automatically.
 
 ## Activity and delivery
 

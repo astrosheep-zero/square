@@ -313,10 +313,11 @@ export function renderFailureLines(failure: FailureReport, options: FailureOptio
   return lines;
 }
 
-export const renderBuildResult: OperationBinding['text']['build'] = ({ location, hardCap, throttlePerMinute }) => [
+export const renderBuildResult: OperationBinding['text']['build'] = ({ location, hardCap, throttlePerMinute, discoverable }) => [
   style('dim', `· ${location} — 0 in the square`), '', '· the square stands ready',
   `  · cap ${hardCap === null ? 'unlimited' : formatHardCap(hardCap)}`,
   ...(throttlePerMinute === undefined ? [] : [`  · throttle ${throttlePerMinute}/min`]),
+  ...(discoverable ? [] : ['', `⚠ built outside .square/ — list will not discover it; pass ${location} explicitly`]),
   '',
 ].join('\n');
 

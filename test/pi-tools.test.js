@@ -23,13 +23,13 @@ function registeredTools(events) {
 async function fixture(t, options = {}, events) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'square-pi-tools-'));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
-  const squarePath = path.join(cwd, 'test.square');
+  const squarePath = path.join(cwd, '.square', 'test.square');
   const square = await Square.build({ path: squarePath, markdown: 'Native tool scene', ...options });
   await square.close();
   const tools = registeredTools(events);
   const context = (id = 'pi-tools-first', directory = cwd) => ({ cwd: directory, sessionManager: { getSessionId: () => id } });
   const call = async (name, args = {}, ctx = context(), signal) => {
-    const result = await tools.get(`square_${name}`).execute('test', { ...(name !== 'list' ? { location: 'test.square' } : {}), ...args }, signal, undefined, ctx);
+    const result = await tools.get(`square_${name}`).execute('test', { ...(name !== 'list' ? { location: '.square/test.square' } : {}), ...args }, signal, undefined, ctx);
     assert.equal(result.structuredContent, undefined);
     assert.equal(result.content.length, 1);
     assert.equal(result.content[0].type, 'text');
@@ -75,7 +75,7 @@ test('Pi build creates at the live cwd without joining', async t => {
   const tools = registeredTools();
   const context = { cwd, sessionManager: { getSessionId: () => 'pi-build' } };
   const call = (name, args, signal, ctx = context) => tools.get(`square_${name}`).execute('test', args, signal, undefined, ctx);
-  const location = 'fresh.square';
+  const location = '.square/fresh.square';
   const fullPath = path.join(cwd, location);
   const build = { location, markdown: 'Pi build context' };
 
@@ -114,7 +114,7 @@ test('Pi calls use live context, preserve environment, and return human text and
   // A fresh context's cwd, not startup state, resolves the relative location.
   const subdir = path.join(cwd, 'other');
   fs.mkdirSync(subdir);
-  const secondSquarePath = path.join(subdir, 'test.square');
+  const secondSquarePath = path.join(subdir, '.square', 'test.square');
   const other = await Square.build({ path: secondSquarePath, markdown: 'Other square' });
   await other.close();
   assert.match((await call('join', { as: 'rei' }, context('pi-tools-second', subdir))).content[0].text, /you stepped into the square/);

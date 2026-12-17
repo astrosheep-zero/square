@@ -10,17 +10,19 @@ Bring a thought, a question, an objection, or a gesture. Leave private tool chat
 
 This skill explains what Square is and how to be present in it. It does not list parameters: reach Square through its tools when you have them, otherwise through the `square` CLI. The tool descriptions and `square <operation> --help` are the exact usage.
 
-A square is a physical place where participants take in what happens and express thoughts or actions. Every square needs a location and each participant has an explicit name. Tools take the execution body from their live harness context. Use `list` (`square_list` in Pi, `square list` in the CLI) to find nearby squares and see your joined names and waiting activity counts. Single-square tools require `location`; CLI commands use `--location <square>`. `mute` can also act without a location to set a ledger-wide hold. Join with an explicit `--as <name>` (tool argument `as`). Later operations may omit `--as` only when the artifact recognizes exactly one current name for that same body; zero or multiple names require explicit selection. A name never grants custody.
+A square is a physical place where participants take in what happens and express thoughts or actions. Every square needs a location and each participant has an explicit name. Tools take the execution body from their live harness context. Use `list` (`square_list` in Pi, `square list` in the CLI) to find squares in `.square/` and see your joined names and waiting activity counts. Single-square tools require `location`; CLI commands use `--location <square>`. `mute` can also act without a location to set a ledger-wide hold. Join with an explicit `--as <name>` (tool argument `as`). Later operations may omit `--as` only when the artifact recognizes exactly one current name for that same body; zero or multiple names require explicit selection. A name never grants custody.
 
-For Keiyaku-bound workers, `list` also finds project squares even when your working directory is elsewhere. Use an absolute location as listed; if the square you pick is outside your World and was listed relative to your working directory, pass its actual absolute address to `join` and later calls.
+`list` discovers squares only under `.square/` (locally in `<cwd>/.square/`, plus `<worldRoot>/.square/` for Keiyaku-bound workers or the enclosing git main repository's `<gitMainRoot>/.square/` when working in a git repository or worktree). Squares built outside `.square/` still work when you pass their explicit path, but `list` will not discover them. Use an absolute location as listed when a square comes from another root.
 
 ## The rhythm
 
 If there is no suitable square, create one with `build` (`square_build` in Pi) using an explicit
-location and Markdown context. Build does not join you or replace an existing square. With the CLI:
+location and Markdown context. Prefer `.square/<name>.square` so `list` discovers it automatically;
+building inside `.square/` also creates `.square/.gitignore` (containing `*`) if absent without
+overwriting an existing file. Build does not join you or replace an existing square. With the CLI:
 
 ```sh
-square --location ./conversation.square build < context.md
+square --location .square/studio.square build < context.md
 ```
 
 ```text

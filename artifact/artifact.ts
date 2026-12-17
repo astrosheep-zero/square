@@ -7,6 +7,7 @@ import { canonicalPath } from '../storage/canonical-path.js';
 import { observeFileVersion } from '../storage/file-changes.js';
 import { retrySqliteBusy, inSqliteTransaction, awaitSqliteQueue } from '../storage/sqlite-transaction.js';
 import { InternalSquareError, SquareError, type BuildOptions } from '../core/model.js';
+import { enclosingSquareDir } from '../core/neutral.js';
 import type { SquareArtifactPort, SquareRead, SquareWrite, ArtifactWriteAuthority } from '../core/ports.js';
 import { wrapSquareWrite, type LandingWriter } from '../core/square-domain.js';
 import {
@@ -56,6 +57,14 @@ export function prepareSquareBuild(options: Omit<BuildOptions, 'force'>, snippet
         acts: [], runtime: emptyRuntimeState(),
     };
 }
+async function ensureSquareGitignore(squareDir: string): Promise<void> {
+    try {
+        await fs.promises.writeFile(path.join(squareDir, '.gitignore'), '*\n', { flag: 'wx' });
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') return;
+        throw error;
+    }
+}
 /** File build owns publication and CLI conflict semantics, not host resources. */
 export async function createSquare(location: string, options: BuildOptions, snippet: string, signal?: AbortSignal): Promise<void> {
     const state = prepareSquareBuild(options, snippet);
@@ -64,6 +73,8 @@ export async function createSquare(location: string, options: BuildOptions, snip
     } else if (!await createSquareFile(location, state, signal)) {
         throw new InternalSquareError('conflict', `Refusing to overwrite existing square: ${location}`);
     }
+    const squareDir = enclosingSquareDir(await canonicalPath(location));
+    if (squareDir !== undefined) await ensureSquareGitignore(squareDir);
 }
 
 interface SquareSnapshot {

@@ -16,7 +16,7 @@ import { run, withName } from './square-cli-helpers.js';
 
 async function fixture(t, options = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'square-mute-'));
-  const file = path.join(root, 'SQUARE.square');
+  const file = path.join(root, '.square', 'SQUARE.square');
   const ledgerLocation = options.ledgerLocation ?? path.join(root, 'delivery.sqlite');
   let now = options.now ?? 1000;
   const clock = () => now;
@@ -276,7 +276,7 @@ test('status, participants and discovery expose active deadlines without creatin
 
   const listed = await discover({ cwd: f.root }, { owner: 'test:alice', ledgerLocation: f.ledgerLocation, clock: f.clock });
   assert.equal(listed.ledgerMutedUntil, 1050);
-  const item = listed.items.find(entry => entry.path === path.basename(f.file));
+  const item = listed.items.find(entry => entry.path === path.join('.square', path.basename(f.file)));
   assert.deepEqual(item.joined.map(seat => [seat.name, seat.pending, seat.mutedUntil]), [['Alice', 0, 1100]]);
   assert.equal(Object.hasOwn(item.joined[0], 'seat'), false);
   assert.match(renderSquareList(listed, { now: 1000, depth: 4, limit: 20 }), /notifications paused until/);

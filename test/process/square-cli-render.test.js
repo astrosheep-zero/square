@@ -145,44 +145,45 @@ test('list orders depth and cursor paging, then reports a bounded uncertain walk
     const square = await Square.build({ path: file, markdown, hardCap: 3 });
     await square.close();
   };
-  await build('alpha.square', 'alpha');
-  await build('dir/beta.square', 'beta');
-  await build('d1/d2/d3/d4/d5/deep.square', 'deep');
+  await build('.square/alpha.square', 'alpha');
+  await build('.square/dir/beta.square', 'beta');
+  await build('.square/d1/d2/d3/d4/d5/deep.square', 'deep');
 
-  assert.deepEqual((await discover({ cwd })).items.map((item) => item.path), ['alpha.square', 'dir/beta.square']);
-  assert.ok((await discover({ cwd }, { depth: 5 })).items.some((item) => item.path === 'd1/d2/d3/d4/d5/deep.square'));
+  assert.deepEqual((await discover({ cwd })).items.map((item) => item.path), ['.square/alpha.square', '.square/dir/beta.square']);
+  assert.ok((await discover({ cwd }, { depth: 5 })).items.some((item) => item.path === '.square/d1/d2/d3/d4/d5/deep.square'));
 
   const first = run(['list', '--limit', '1'], { cwd });
   assert.equal(first.status, 0, first.stderr);
-  assert.match(first.stdout, /alpha\.square/);
+  assert.match(first.stdout, /\.square\/alpha\.square/);
   assert.doesNotMatch(first.stdout, /beta\.square/);
-  assert.match(first.stdout, /square list --depth 4 --limit 1 --after 'alpha\.square'/);
-  const second = run(['list', '--limit', '1', '--after', 'alpha.square'], { cwd });
+  assert.match(first.stdout, /square list --depth 4 --limit 1 --after '\.square\/alpha\.square'/);
+  const second = run(['list', '--limit', '1', '--after', '.square/alpha.square'], { cwd });
   assert.equal(second.status, 0, second.stderr);
-  assert.match(second.stdout, /dir\/beta\.square/);
+  assert.match(second.stdout, /\.square\/dir\/beta\.square/);
   assert.doesNotMatch(second.stdout, /alpha\.square/);
 
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'square-list-budget-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const squareDir = path.join(root, '.square');
   for (const name of ['a-left.square', 'b-right.square']) {
-    const square = await Square.build({ path: path.join(root, name), markdown: name, hardCap: 3 });
+    const square = await Square.build({ path: path.join(squareDir, name), markdown: name, hardCap: 3 });
     await square.close();
   }
-  const actual = await fs.promises.readdir(root, { withFileTypes: true });
+  const actual = await fs.promises.readdir(squareDir, { withFileTypes: true });
   const entries = [...actual, ...Array.from({ length: 10_000 - actual.length }, (_value, index) => ({
     name: `z-fake-${String(index).padStart(5, '0')}`,
     isDirectory: () => false,
     isFile: () => false,
   }))];
   const originalReaddir = fs.promises.readdir;
-  t.mock.method(fs.promises, 'readdir', (directory, ...args) => directory === root ? entries : originalReaddir(directory, ...args));
+  t.mock.method(fs.promises, 'readdir', (directory, ...args) => directory === squareDir ? entries : originalReaddir(directory, ...args));
   const discovered = await discover({ cwd: root }, { limit: 1 });
   assert.deepEqual({ stopped: discovered.stopped, remaining: discovered.remaining, next: discovered.next },
-    { stopped: true, remaining: 1, next: 'a-left.square' });
+    { stopped: true, remaining: 1, next: '.square/a-left.square' });
   const rendered = renderSquareList(discovered, { now: 1000, depth: 4, limit: 1 });
   assert.match(rendered, /more squares/);
   assert.match(rendered, /the walk stopped early/);
-  assert.match(rendered, /square list --depth 4 --limit 1 --after 'a-left\.square'/);
+  assert.match(rendered, /square list --depth 4 --limit 1 --after '\.square\/a-left\.square'/);
 });
 
 test('history names a historical read only when IDs are supplied', async (t) => {

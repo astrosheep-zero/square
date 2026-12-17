@@ -13,11 +13,11 @@ interface CommandHelp {
 const COMMANDS: readonly CommandHelp[] = [
   { names: ['help'], usage: 'help [command]', summary: 'Show the command index or help for one command.' },
   { names: ['version'], usage: 'version', summary: 'Print the installed version.', hiddenFromIndex: true },
-  { names: ['mcp-server'], usage: 'mcp-server', summary: 'Start the MCP stdio server.', hiddenFromIndex: true, details: ['Use list to find nearby squares, or build to create one from Markdown without joining. Single-square tools require location on each call.', 'Participant tools accept as on each call; join requires an explicit name.', 'Session identity comes from request _meta.threadId (Codex) or _meta["ai.opencode/sessionID"] (OpenCode), falling back to the startup environment.'] },
+  { names: ['mcp-server'], usage: 'mcp-server', summary: 'Start the MCP stdio server.', hiddenFromIndex: true, details: ['Use list to find squares in .square/, or build to create one from Markdown without joining (prefer .square/<name>.square). Single-square tools require location on each call.', 'Participant tools accept as on each call; join requires an explicit name.', 'Session identity comes from request _meta.threadId (Codex) or _meta["ai.opencode/sessionID"] (OpenCode), falling back to the startup environment.'] },
   {
     names: ['build'], usage: 'build [--cap <N|unlimited>] [--template <name>] [--throttle N] [-f] < body.md', usesSquare: true, group: 'host',
-    summary: 'Create a square from Markdown on stdin.',
-    details: ['Options:', '  --cap <N|unlimited>  Set a per-participant activity cap (default unlimited).', '  --template <name>    Append a packaged activity guide.', '  --throttle <N>       Allow at most N public activities per minute.', '  -f, --force          Replace an existing artifact.'],
+    summary: 'Create a square from Markdown on stdin (prefer .square/<name>.square so list discovers it).',
+    details: ['Squares under .square/ are discovered by list and auto-create .square/.gitignore.', '', 'Options:', '  --cap <N|unlimited>  Set a per-participant activity cap (default unlimited).', '  --template <name>    Append a packaged activity guide.', '  --throttle <N>       Allow at most N public activities per minute.', '  -f, --force          Replace an existing artifact.'],
   },
   {
     names: ['stream'], usage: 'stream [--ndjson [--for <name>] [--last <N> | --after <id>]]', usesSquare: true, hiddenFromIndex: true,
@@ -78,7 +78,7 @@ export function renderGlobalHelp(): string {
   const groups = { participant: 'In the square:', host: 'Prepare and manage:', maintenance: 'Setup:' } as const;
   return [
     'Usage: square [--location <square>] [--as <name>] [--owner <id>] <command> [args...]',
-    'Location: square-accessing commands require --location <square>. Use square list to find nearby squares and your joined names; use --as to select a participant.',
+    'Location: square-accessing commands require --location <square>. Use square list to find squares in .square/ and your joined names; use --as to select a participant.',
     '', ...Object.entries(groups).flatMap(([group, title]) => [title, ...COMMANDS
       .filter(item => item.group === group && !item.hiddenFromIndex)
       .map(item => `  ${item.names[0]}\n      ${item.summary}`), '']),

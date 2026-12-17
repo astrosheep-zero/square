@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { squareLocation, type OperationControl, type SquareLocation } from '../core/neutral.js';
+import { SquareError, squareLocation, type OperationControl, type SquareLocation } from '../core/neutral.js';
 import { deliveryLedgerLocation } from '../ledger/delivery-ledger.js';
 
 import { createArtifactPort } from '../artifact/artifact.js';
@@ -29,10 +29,71 @@ export interface DiscoveryResult {
   readonly ledgerMutedUntil?: number;
 }
 const LIST_DISCOVERY_BUDGET = 10_000;
-const LIST_SKIP_DIRS = new Set(['.git', 'node_modules', 'dist']);
+const SQUARE_DIR_NAME = '.square';
 const comparePath = (a: string, b: string) => a.localeCompare(b) || (a < b ? -1 : a === b ? 0 : 1);
 
-async function readSquareListItem(filePath: string, relativeTo: string | undefined, seen: Set<string>,
+/** Locate the enclosing git main repository root using pure filesystem inspection. */
+async function findGitMainRoot(startDir: string, signal?: AbortSignal): Promise<string | undefined> {
+  let dir: string;
+  try {
+    signal?.throwIfAborted();
+    dir = await fs.promises.realpath(path.resolve(startDir));
+  } catch {
+    signal?.throwIfAborted();
+    return undefined;
+  }
+  while (true) {
+    signal?.throwIfAborted();
+    const gitEntry = path.join(dir, '.git');
+    try {
+      const stat = await fs.promises.lstat(gitEntry);
+      if (stat.isDirectory()) return await fs.promises.realpath(dir);
+      if (stat.isFile()) {
+        const content = await fs.promises.readFile(gitEntry, 'utf8');
+        const match = /^gitdir:\s*(.+)$/m.exec(content);
+        if (match === null) return undefined;
+        const gitDir = path.resolve(dir, match[1].trim());
+        try {
+          const commonRaw = (await fs.promises.readFile(path.join(gitDir, 'commondir'), 'utf8')).trim();
+          if (commonRaw !== '') {
+            const commonDir = path.resolve(gitDir, commonRaw);
+            if (path.basename(commonDir) === '.git') return await fs.promises.realpath(path.dirname(commonDir));
+          }
+        } catch (error) {
+          signal?.throwIfAborted();
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return undefined;
+        }
+        return await fs.promises.realpath(dir);
+      }
+      return undefined;
+    } catch (error) {
+      signal?.throwIfAborted();
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'EPERM') return undefined;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+}
+
+async function resolveSquareDir(baseDir: string, signal?: AbortSignal): Promise<{ readonly dir: string; readonly realDir: string } | undefined> {
+  try {
+    signal?.throwIfAborted();
+    const realBase = await fs.promises.realpath(baseDir);
+    const dir = path.join(baseDir, SQUARE_DIR_NAME);
+    const stat = await fs.promises.lstat(dir);
+    if (!stat.isDirectory()) return undefined;
+    const realDir = await fs.promises.realpath(dir);
+    if (realDir !== path.join(realBase, SQUARE_DIR_NAME)) return undefined;
+    return { dir, realDir };
+  } catch {
+    signal?.throwIfAborted();
+    return undefined;
+  }
+}
+
+async function readSquareListItem(filePath: string, expectedRealPath: string, relativeTo: string | undefined, seen: Set<string>,
   options: DiscoveryOptions, control?: OperationControl): Promise<SquareListItem | null> {
   if (!filePath.endsWith('.square')) return null;
   try {
@@ -40,7 +101,7 @@ async function readSquareListItem(filePath: string, relativeTo: string | undefin
     const stat = await fs.promises.lstat(filePath, { bigint: true });
     const identity = `${stat.dev}:${stat.ino}`;
     if (!stat.isFile() || seen.has(identity)) return null;
-    if (relativeTo === undefined && await fs.promises.realpath(filePath) !== filePath) return null;
+    if (await fs.promises.realpath(filePath) !== expectedRealPath) return null;
     const artifact = createArtifactPort(filePath, undefined, control?.signal);
     try {
       const projection = (await artifact.read(facts => listPresentation(facts, options.owner), control?.signal)).value;
@@ -76,36 +137,52 @@ async function readSquareListItem(filePath: string, relativeTo: string | undefin
   }
 }
 
-/** Bounded deterministic discovery for the public resource API. */
+/** Bounded deterministic discovery restricted to `.square/` directories. */
 export async function discoverSquares(root: string, options: DiscoveryOptions = {}, control?: OperationControl): Promise<DiscoveryResult> {
   const depth = options.depth ?? DEFAULT_LIST_DEPTH;
   const limit = options.limit ?? DEFAULT_LIST_LIMIT;
+  const resolvedRoot = path.resolve(root);
+  const realRoot = await fs.promises.realpath(resolvedRoot).catch(() => undefined);
+  control?.signal?.throwIfAborted();
+
+  const supplementaryBase = options.worldRoot !== undefined
+    ? options.worldRoot
+    : await findGitMainRoot(resolvedRoot, control?.signal);
+  const supplementaryRealBase = supplementaryBase === undefined
+    ? undefined
+    : await fs.promises.realpath(supplementaryBase).catch(() => undefined);
+  const hasDistinctSupplementaryBase = supplementaryBase !== undefined
+    && (realRoot === undefined || supplementaryRealBase !== realRoot);
+
+  if (options.worldRoot === undefined && !hasDistinctSupplementaryBase
+    && options.after !== undefined && path.isAbsolute(options.after)) {
+    throw new SquareError('invalid_args', 'after must be a relative path');
+  }
+
+  const localSquare = await resolveSquareDir(resolvedRoot, control?.signal);
+  const supplementarySquare = supplementaryBase === undefined
+    ? undefined
+    : await resolveSquareDir(supplementaryBase, control?.signal);
+  const distinctSupplementary = supplementarySquare !== undefined && supplementarySquare.realDir !== localSquare?.realDir
+    ? supplementarySquare : undefined;
+
   const items: SquareListItem[] = [];
   const seen = new Set<string>();
-  const projectDirs = new Set<string>();
-  if (options.worldRoot !== undefined) {
-    projectDirs.add(options.worldRoot);
-    if (depth > 0) {
-      projectDirs.add(path.join(options.worldRoot, '.square'));
-      projectDirs.add(path.join(options.worldRoot, '.keiyaku'));
-    }
-  }
   let examined = 0;
   let stopped = false;
   control?.signal?.throwIfAborted();
   const ledgerMutedUntil = options.ledgerLocation === undefined ? undefined
     : await readLedgerMutedUntil(options.ledgerLocation, options.clock ?? Date.now, control?.signal);
 
-  async function walk(dir: string, level: number, projectOnly = false): Promise<void> {
+  async function walk(dir: string, expectedRealDir: string, level: number, relativeTo: string | undefined): Promise<void> {
     control?.signal?.throwIfAborted();
     if (stopped) return;
     let entries: fs.Dirent[];
     try {
-      if (projectOnly && await fs.promises.realpath(dir) !== dir) return;
+      if (await fs.promises.realpath(dir) !== expectedRealDir) return;
       entries = await fs.promises.readdir(dir, { withFileTypes: true });
     }
     catch { control?.signal?.throwIfAborted(); return; }
-    if (!projectOnly) projectDirs.delete(dir);
     entries.sort((left, right) => comparePath(left.name, right.name));
     for (const entry of entries) {
       control?.signal?.throwIfAborted();
@@ -113,17 +190,17 @@ export async function discoverSquares(root: string, options: DiscoveryOptions = 
       if (++examined === LIST_DISCOVERY_BUDGET) stopped = true;
       const fullPath = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (!projectOnly && !stopped && level < depth && !LIST_SKIP_DIRS.has(entry.name)) await walk(fullPath, level + 1);
+        if (!stopped && level < depth) await walk(fullPath, path.join(expectedRealDir, entry.name), level + 1, relativeTo);
       } else if (entry.isFile()) {
-        const item = await readSquareListItem(fullPath, projectOnly ? undefined : root, seen, options, control);
+        const item = await readSquareListItem(fullPath, path.join(expectedRealDir, entry.name), relativeTo, seen, options, control);
         if (item !== null) items.push(item);
       }
     }
   }
 
   // Keep the local spelling on overlap, and spend the same budget on both passes.
-  await walk(path.resolve(root), 0);
-  for (const dir of projectDirs) await walk(dir, 0, true);
+  if (localSquare !== undefined) await walk(localSquare.dir, localSquare.realDir, 0, resolvedRoot);
+  if (distinctSupplementary !== undefined) await walk(distinctSupplementary.dir, distinctSupplementary.realDir, 0, undefined);
   control?.signal?.throwIfAborted();
   const page = items.sort((a, b) => comparePath(a.path, b.path))
     .filter((item) => options.after === undefined || comparePath(item.path, options.after) > 0);

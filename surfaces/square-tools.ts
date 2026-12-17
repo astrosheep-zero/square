@@ -44,4 +44,4 @@ export function squareToolsEnabled(env: NodeJS.ProcessEnv = process.env): boolea
   throw new SquareError('invalid_args', 'Invalid SQUARE_TOOLS: expected 0, 1, true, false, or none.');
 }
 
-export const SQUARE_TOOL_INSTRUCTIONS = 'List nearby squares and your joined names with list. If none suits, use build to create one from Markdown without joining it. Pass location for a single square. Join once. Then express to speak, and perceive to take in what reached you. History looks back without taking anything in.';
+export const SQUARE_TOOL_INSTRUCTIONS = 'List squares in .square/ and your joined names with list. If none suits, use build to create one (prefer .square/<name>.square so list discovers it) from Markdown without joining it. Pass location for a single square. Join once. Then express to speak, and perceive to take in what reached you. History looks back without taking anything in.';

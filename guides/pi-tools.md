@@ -7,15 +7,18 @@ Tools use the `square` namespace with codemode exposure. Enable Pi's codemode to
 If `square_list` finds no suitable square, create one explicitly:
 
 ```js
-text(await tools.square_build({ location: './conversation.square', markdown: '## What should we make?' }));
+text(await tools.square_build({ location: '.square/studio.square', markdown: '## What should we make?' }));
 ```
 
 Build accepts optional `hardCap` (a positive integer or `null` for unlimited), `throttlePerMinute`,
-and `template`. It neither joins you nor replaces an existing artifact. To enter, call `square_join` separately.
+and `template`. It neither joins you nor replaces an existing artifact. Building inside `.square/`
+ensures `.square/.gitignore` exists (containing `*`) without overwriting an existing file; building
+outside `.square/` still works with an explicit path and prints a warning that `square_list` will
+not discover it. To enter, call `square_join` separately.
 
 ```js
 const result = await tools.square_express({
-  location: '/path/to/conversation.square',
+  location: '/path/to/.square/studio.square',
   as: 'rei',
   body: 'A different angle on this.',
   mentions: ['aoi'],
@@ -26,10 +29,12 @@ text(result); // CLI text: confirmation and bounded unread previews
 `location` is required except on `square_list` and `square_mute`. Mute takes a `duration` like `30m`, or
 `off` to resume. Omit `location` to change the hold for the host delivery ledger; with a location and
 optional `as`, the hold applies to one seat. Relative paths use the current call's cwd.
-`square_list` takes no location and discovers nearby squares, showing your joined names and pending
-counts. It accepts optional `depth` (0–16, default 4), `limit` (1–100, default 20), and `after`
-for the next page. Use the path exactly as listed: ordinary calls accept only relative cursors.
-Keiyaku-bound calls also find project squares, whose project-only paths and cursors are absolute.
+`square_list` takes no location and discovers squares inside `.square/` (locally in `<cwd>/.square/`,
+plus `<worldRoot>/.square/` for Keiyaku-bound calls or `<gitMainRoot>/.square/` inside a git repository
+or worktree), showing your joined names and pending counts. It accepts optional `depth` (0–16 inside
+`.square/`, default 4), `limit` (1–100, default 20), and `after` for the next page. Use the path
+exactly as listed: local matches use relative paths under `.square/`, and supplementary matches from a
+Keiyaku world or enclosing git main repository use absolute paths.
 Join requires an explicit `as`. For later participant operations, an explicit `as` must name a current attached
 seat of the live Pi owner; without it, exactly one such seat is required. Status checks an explicit
 `as` the same way, but without `as` uses the sole attached seat as viewer or gives an unfiltered

@@ -37,14 +37,15 @@ test('bound CLI list works from an unrelated cwd, and its absolute path can be u
   const root = tempRoot(t);
   const cwd = path.join(root, 'isolated-cwd');
   const world = path.join(root, `World's ${'long-'.repeat(20)}`);
-  const worker = path.join(world, '.keiyaku', 'worker-v2.square');
+  const project = path.join(world, '.square', 'studio.square');
   const env = { KEIYAKU_ACTOR_WORLD: world, KEIYAKU_ACTOR_ID: 'aku/list/1234abcd' };
-  await build(worker);
-  await build(path.join(cwd, 'local.square'));
+  await build(project);
+  await build(path.join(cwd, '.square', 'local.square'));
 
   const listed = cli(['list'], cwd, env);
   const all = pathsIn(listed);
-  assert.deepEqual(new Set(all), new Set(['local.square', worker]));
+  const localRel = path.join('.square', 'local.square');
+  assert.deepEqual(new Set(all), new Set([localRel, project]));
   assert.doesNotMatch(listed, /joined ·/);
   const selected = all.find(file => path.isAbsolute(file));
   assert.match(cli(['--location', selected, '--as', 'Explorer', 'join'], cwd, env), /you stepped into the square/);
@@ -63,69 +64,78 @@ test('bound CLI list works from an unrelated cwd, and its absolute path can be u
     assert.equal(replay.status, 0, replay.stderr);
     assert.deepEqual(pathsIn(replay.stdout), pathsIn(second));
   }
-  assert.deepEqual(pathsIn(cli(['list', '--after', worker], cwd, env)), all.slice(all.indexOf(worker) + 1));
+  assert.deepEqual(pathsIn(cli(['list', '--after', project], cwd, env)), all.slice(all.indexOf(project) + 1));
 
   const local = cli(['list'], world, env);
-  assert.deepEqual(pathsIn(local), [path.join('.keiyaku', 'worker-v2.square')]);
+  assert.deepEqual(pathsIn(local), [path.join('.square', 'studio.square')]);
   const inside = path.join(world, '.keiyaku', 'wt', 'unbound');
-  await build(path.join(inside, 'local.square'));
-  assert.deepEqual(pathsIn(cli(['list'], inside, { CODEX_THREAD_ID: '' })), ['local.square']);
-  await build(path.join(inside, 'other.square'));
+  await build(path.join(inside, '.square', 'local.square'));
+  assert.deepEqual(pathsIn(cli(['list'], inside, { CODEX_THREAD_ID: '' })), [localRel]);
+  await build(path.join(inside, '.square', 'other.square'));
   const explicit = cli(['--owner', 'unbound:explicit', 'list', '--limit', '1'], inside, env);
-  assert.deepEqual(pathsIn(explicit), ['local.square']);
+  assert.deepEqual(pathsIn(explicit), [localRel]);
   assert.ok(explicit.includes("square --owner 'unbound:explicit' list"), explicit);
 });
 
 test('CLI continuation leaves a Windows drive, spaces, and backslashes intact in --after', () => {
-  const cursor = String.raw`C:\Work Trees\Project\.keiyaku\worker-v2.square`;
+  const cursor = String.raw`C:\Work Trees\Project\.square\studio.square`;
   assert.equal(spellAction({ operation: 'list', args: { after: cursor } }), `square list --after '${cursor}'`);
 });
 
-test('World lookup respects depth and physical boundaries, and uses the existing list reader', async t => {
+test('World lookup scans only .square/, respects depth and physical boundaries, and uses the existing list reader', async t => {
   const root = tempRoot(t);
   const cwd = path.join(root, 'cwd');
   const worldRoot = path.join(root, 'world');
-  const top = path.join(worldRoot, 'top.square');
-  const worker = path.join(worldRoot, '.keiyaku', 'worker-v2.square');
+  const bareTop = path.join(worldRoot, 'top.square');
+  const legacyKeiyaku = path.join(worldRoot, '.keiyaku', 'worker-v2.square');
   const outside = path.join(root, 'elsewhere', 'outside.square');
   const owner = akumaDeliveryOwner({ world: worldRoot, akuId: 'aku/reader/1234abcd' });
   const list = options => discover({ cwd }, { worldRoot, owner, ...options });
+  const localRel = path.join('.square', 'local.square');
 
-  await build(path.join(cwd, 'local.square'));
-  await build(top);
-  await build(worker, async square => {
+  await build(path.join(cwd, localRel));
+  await build(bareTop);
+  await build(legacyKeiyaku);
+  await build(outside);
+  // A symlinked .square directory must be rejected.
+  fs.symlinkSync(path.dirname(outside), path.join(worldRoot, '.square'), 'dir');
+  assert.deepEqual(pathsOf(await list({ depth: 4 })), [localRel]);
+
+  // Replace symlink with a real .square/ directory containing direct + nested squares and symlink escapes.
+  fs.unlinkSync(path.join(worldRoot, '.square'));
+  const direct = path.join(worldRoot, '.square', 'direct.square');
+  const nested = path.join(worldRoot, '.square', 'sub', 'nested.square');
+  await build(direct, async square => {
     await square.join('Reader', { owner }); // intentionally no wake route in this fixture
     const author = (await square.join('Author', { owner: 'test:author' })).participant;
     await author.express('For Reader', { mentions: ['Reader'], force: true });
   });
-  await build(path.join(worldRoot, '.keiyaku', 'wt', 'hidden.square'));
-  await build(outside);
-  fs.symlinkSync(outside, path.join(worldRoot, 'linked.square'));
-  fs.symlinkSync(path.dirname(outside), path.join(worldRoot, '.square'), 'dir');
+  await build(nested);
+  fs.symlinkSync(outside, path.join(worldRoot, '.square', 'linked.square'));
+  fs.symlinkSync(path.dirname(outside), path.join(worldRoot, '.square', 'linked-dir'), 'dir');
 
-  assert.deepEqual(new Set(pathsOf(await list({ depth: 0 }))), new Set(['local.square', top]));
+  // depth 0 finds direct children of .square/, excluding nested subdirs, bare top, .keiyaku/, and symlinks.
+  assert.deepEqual(new Set(pathsOf(await list({ depth: 0 }))), new Set([localRel, direct]));
   const result = await list({ depth: 4 });
-  assert.deepEqual(new Set(pathsOf(result)), new Set(['local.square', top, worker]));
-  const item = result.items.find(item => item.path === worker);
-  assert.deepEqual(item.context, ['Context for worker-v2.square']);
+  assert.deepEqual(new Set(pathsOf(result)), new Set([localRel, direct, nested]));
+  const item = result.items.find(entry => entry.path === direct);
+  assert.deepEqual(item.context, ['Context for direct.square']);
   assert.deepEqual(item.joined, [{ name: 'Reader', pending: 1 }]);
 
+  // Symlinked cwd pointing to worldRoot deduplicates to local relative path.
   const alias = path.join(root, 'world-alias');
   fs.symlinkSync(worldRoot, alias, 'dir');
-  assert.deepEqual(pathsOf(await discover({ cwd: alias }, { worldRoot, depth: 0 })), ['top.square']);
+  assert.deepEqual(pathsOf(await discover({ cwd: alias }, { worldRoot, depth: 0 })), [path.join('.square', 'direct.square')]);
 
-  fs.unlinkSync(path.join(worldRoot, '.square'));
-  const hidden = path.join(worldRoot, '.square', 'direct.square');
-  await build(hidden);
   const first = await list({ limit: 1 });
-  assert.equal(first.total, 4);
-  assert.equal(first.remaining, 3);
+  assert.equal(first.total, 3);
+  assert.equal(first.remaining, 2);
   const second = await list({ after: first.next });
   assert.equal(first.next, first.items[0].path);
-  assert.deepEqual(new Set([...pathsOf(first), ...pathsOf(second)]), new Set(['local.square', top, worker, hidden]));
+  assert.deepEqual(new Set([...pathsOf(first), ...pathsOf(second)]), new Set([localRel, direct, nested]));
   assert.equal(second.remaining, 0);
 
-  assert.deepEqual(pathsOf(await list({ worldRoot: path.join(root, 'missing') })), ['local.square']);
+  assert.deepEqual(pathsOf(await list({ worldRoot: path.join(root, 'missing') })), [localRel]);
   const reason = new Error('stop discovery');
   await assert.rejects(discover({ cwd }, { worldRoot }, { signal: AbortSignal.abort(reason) }), error => error === reason);
 });
@@ -133,10 +143,11 @@ test('World lookup respects depth and physical boundaries, and uses the existing
 test('concurrent dedicated MCP bindings list only their own World, not the inherited or client-supplied one', async t => {
   const root = tempRoot(t);
   const cwd = path.join(root, 'shared-cwd');
-  await build(path.join(cwd, 'local.square'));
+  const localRel = path.join('.square', 'local.square');
+  await build(path.join(cwd, localRel));
   const actors = ['alpha', 'beta'].map(name => ({ world: path.join(root, name), akuId: `aku/${name}/1234abcd` }));
-  const worker = actor => path.join(actor.world, '.keiyaku', 'worker-v2.square');
-  for (const actor of actors) await build(worker(actor));
+  const project = actor => path.join(actor.world, '.square', 'studio.square');
+  for (const actor of actors) await build(project(actor));
 
   async function connect(options) {
     const server = createSquareMcpServer({ cwd, ...options });
@@ -153,7 +164,7 @@ test('concurrent dedicated MCP bindings list only their own World, not the inher
   for (const [index, result] of results.entries()) {
     assert.equal(result.isError, undefined, result.content[0].text);
     assert.deepEqual(new Set(pathsIn(result.content[0].text)),
-      new Set(index < actors.length ? ['local.square', worker(actors[index])] : ['local.square']));
+      new Set(index < actors.length ? [localRel, project(actors[index])] : [localRel]));
   }
   assert.equal((await shared({ worldRoot: actors[0].world })).isError, true);
 });
@@ -162,12 +173,14 @@ test('local and World discovery share one scan budget and report a partial resul
   const root = tempRoot(t);
   const cwd = path.join(root, 'cwd');
   const worldRoot = path.join(root, 'world');
-  await build(path.join(cwd, 'local.square'));
-  for (let index = 0; index < 9_998; index++) fs.writeFileSync(path.join(cwd, `${index}.tmp`), '');
-  const first = path.join(worldRoot, 'a.square');
+  const localRel = path.join('.square', 'local.square');
+  await build(path.join(cwd, localRel));
+  // Local .square/ already holds .gitignore + local.square (2 entries); fill up to 9,998 so worldRoot reads .gitignore + a.square = 10,000.
+  for (let index = 0; index < 9_996; index++) fs.writeFileSync(path.join(cwd, '.square', `${index}.tmp`), '');
+  const first = path.join(worldRoot, '.square', 'a.square');
   await build(first);
-  await build(path.join(worldRoot, 'b.square'));
+  await build(path.join(worldRoot, '.square', 'b.square'));
   const result = await discover({ cwd }, { worldRoot, depth: 0 });
   assert.equal(result.stopped, true);
-  assert.deepEqual(new Set(pathsOf(result)), new Set(['local.square', first]));
+  assert.deepEqual(new Set(pathsOf(result)), new Set([localRel, first]));
 });
