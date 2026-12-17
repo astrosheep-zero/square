@@ -49,7 +49,14 @@ keep the local path. Pass the returned `next` unchanged as `after` for the next 
 
 `Participant.express` lands activity in Square, with optional immutable JSON `metadata` (maximum
 16 KiB). Mentions, replies, listening and ignores determine the landed audience. Activity IDs
-are `act/N`. Historical bell activities retain their original audience, body and ID. `Square.history` is
+are `act/N`. Historical bell activities retain their original audience, body and ID. Without
+`force`, `express` refuses with `behind` only when direct unread `mention` or `reply` activity
+exceeds the grace window; listener-only (`attention`) unread activity never blocks `express`, while
+still appearing in `perceive`, `pending`, `status`, and `express` unread previews. If the same
+participant repeats an identical `express` (`body`, resolved `mentions`, `reply`, and `metadata`)
+matching their own latest say since their current join within 15 seconds, `express` does not land a
+second activity or trigger duplicate delivery; it returns the existing `activity` with
+`deduplicated: true` (independent of `force`). `Square.history` is
 the read-only archive; `Participant.perceive` consumes directed activity,
 and `Participant.pending` reads addressed unconsumed activity without consuming it.
 `Participant.attention({target, state})` replaces a relation with `listen`, `ignore`, or `neutral`.

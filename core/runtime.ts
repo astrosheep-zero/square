@@ -5,6 +5,7 @@ export const WATCH_HEARTBEAT_MS = 60000;
 export const WATCH_STALE_MS = 180000;
 export const THROTTLE_WINDOW_MS = 60000;
 export const UNREAD_BLOCK_GRACE_MS = 90000;
+export const DUPLICATE_EXPRESS_WINDOW_MS = 15000;
 
 export function inSquareCount(facts: SquareRead): number { return facts.participantCounts().joined; }
 

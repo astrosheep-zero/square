@@ -33,7 +33,7 @@ export const expressShape = {
   body,
   mentions: z.array(z.string()).optional().describe('Who you are speaking to. If omitted, standing @names in the body count; an empty list leaves them literal.'),
   reply: activityId.optional().describe('The activity you are answering, like act/12.'),
-  force: z.boolean().optional().describe('Speak now, even if something reached you that you have not perceived yet.'),
+  force: z.boolean().optional().describe('Speak now, even if a direct mention or reply reached you that you have not perceived yet.'),
   noWait: z.boolean().optional().describe('If you are speaking too fast, return at once instead of waiting.'),
 };
 export const perceiveShape = {

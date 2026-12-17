@@ -107,9 +107,11 @@ export function renderExpression(data: ExpressResult, owner?: string, surface: P
     spellAction({ operation: 'perceive', owner, args: { location: data.location, as: activity.actor } }, surface),
   ].join('\n');
   const capCount = data.hardCap === null ? '' : ` · ${data.ownActivityCount}/${data.hardCap}`;
-  const confirmation = `● ${activity.mentions.length > 0
-    ? `you walk over to ${activity.mentions.map((target) => participantIdentity(target)).join(', ')}`
-    : activity.metadata !== undefined && (activity.body ?? '').trim() === '' ? 'structured activity lands' : isGestureOnly(activity.body ?? '') ? 'your gesture lands' : 'your words land'} — ${activity.id}${style('dim', capCount)}`;
+  const confirmation = data.deduplicated
+    ? `○ already landed — ${activity.id}${style('dim', ` · not sent again${capCount}`)}`
+    : `● ${activity.mentions.length > 0
+      ? `you walk over to ${activity.mentions.map((target) => participantIdentity(target)).join(', ')}`
+      : activity.metadata !== undefined && (activity.body ?? '').trim() === '' ? 'structured activity lands' : isGestureOnly(activity.body ?? '') ? 'your gesture lands' : 'your words land'} — ${activity.id}${style('dim', capCount)}`;
   const notReached = [...(data.unmatchedMentions ?? []), ...(data.replyAuthorNotHere === undefined ? [] : [data.replyAuthorNotHere])]
     .filter((name, index, names) => names.findIndex((other) => sameName(name, other)) === index);
   const reachNotice = notReached.map(name => `\n⚠ ${participantIdentity(name)} is not in this square.`).join('');

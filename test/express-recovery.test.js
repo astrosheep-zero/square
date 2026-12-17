@@ -68,7 +68,7 @@ test('missing and malformed replies are dropped from runnable recovery while rec
     await square.join('Bob', { owner: body, wakeAddress });
   });
   for (const reply of ['act/999', 'not-an-id']) {
-    const body = `reply body \r\nwith 'quotes'\r\n`;
+    const body = `reply body for ${reply}\r\nwith 'quotes'\r\n`;
     const before = (await says(file)).length;
     const result = run(withName(file, 'Alice', ['express', '--no-wait', '--mention', 'Bob', '--reply', reply, '-']), { input: body });
     assert.equal(result.status, 2, result.stderr);
@@ -103,7 +103,7 @@ test('invalid reply recovery retains body candidates without forcing a bare sele
   }, { hardCap: null });
   const cases = [
     ['act/999', '@Bob\n'],
-    ['not-an-id', '@Bob\n'],
+    ['not-an-id', '@Bob again\n'],
     ['act/999', '@Eve\n'],
     ['act/999', 'reply only\n'],
     ['not-an-id', '`@Bob` user@Bob.com https://example.com/@Bob\n'],
@@ -114,7 +114,7 @@ test('invalid reply recovery retains body candidates without forcing a bare sele
     assert.doesNotMatch(saved.commands[0], /--reply/);
     const retry = executeRecovery(saved.commands[0]);
     assert.equal(retry.status, 0, retry.stdout + retry.stderr);
-    assert.deepEqual((await says(file)).at(-1).mentions, body === '@Bob\n' ? ['Bob'] : []);
+    assert.deepEqual((await says(file)).at(-1).mentions, body.startsWith('@Bob') ? ['Bob'] : []);
   }
 });
 

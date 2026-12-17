@@ -47,6 +47,9 @@ codemode rejects with the readable error and recovery commands rather than retur
 an error object. For machine-readable domain results, use the [SDK](square-api.md).
 
 `express` confirms landing and reach warnings without echoing the sent body. Unread
+blocking applies only to direct mentions and replies (not listener-only activity), and repeating an
+identical expression within 15 seconds returns the already-landed activity (`○ already landed`)
+without posting a second copy. Unread
 context shows at most the latest five directed activities, in chronological order,
 with at most 400 Unicode characters per preview. Already consumed activities are
 excluded, including those beyond an earlier unread hole. Previews never consume

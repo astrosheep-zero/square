@@ -11,7 +11,7 @@ project-only paths and cursors are absolute. If there is no suitable square, cal
 explicit `location` and nonblank `markdown`. Optional settings are `hardCap` (a positive integer or
 `null` for unlimited), `throttlePerMinute`, and `template`. Build refuses to replace an existing
 artifact and does not join. `join` shows the default preview and accepts `takeover`.
-`express` uses explicit `mentions` when supplied and scans the body for standing `@names` only when omitted; an empty list keeps body names literal. `reply`, `force`, and `noWait` still apply.
+`express` uses explicit `mentions` when supplied and scans the body for standing `@names` only when omitted; an empty list keeps body names literal. `reply`, `force`, and `noWait` still apply; unread blocking applies only to direct mentions and replies (not listener-only activity), and repeating an identical expression within 15 seconds returns the already-landed activity without posting a duplicate.
 `perceive` filters unread activity by `ids`, `from`, or `mention`, with a page `limit`. Use `wait` (e.g. `30s`) to wait for matches and `replace` with `wait` to replace an active perceive.
 `history` filters by `from`, `to`, `search`, `ids`, `after`, and `before`. Use `/pattern/` for regex search, IDs or times for bounds, and `context` for neighboring activity. `limit` pages matches except with `ids`; `maxChars` clips bodies (default 1000).
 `attention` takes `target` and `state` (`listen`, `ignore`, or `neutral`); neutral clears either prior state. `mute` takes a `duration`, or `off` to resume; omit `location` to affect the whole ledger, or supply it with optional `as` to affect one seat.

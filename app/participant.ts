@@ -23,6 +23,8 @@ import { acquireWatchLease, ownsWatchLease, pulseWatchLease, releaseWatchLease }
 export interface AckResult { readonly consumed: number }
 export interface ExpressResult {
   readonly activity: Activity;
+  /** True when this express matched the participant's own recent identical activity within the duplicate window and did not land a second copy. */
+  readonly deduplicated?: true;
   /** The replied-to author was not standing when the reply landed. */
   readonly replyAuthorNotHere?: string;
   /** Explicit mentions and body @name tokens with no standing match at landing; never stored on the activity. */
@@ -159,6 +161,10 @@ export class SeatedParticipant implements Participant {
               return proposed;
             });
             const context = expressionContext(facts, name);
+            if (decision.type === 'duplicate') {
+              return { stored: decision.existing, deduplicated: true as const, standingCount: inSquareCount(facts),
+                ownActivityCount: facts.participant(name)!.sayCount, hardCap: facts.header().hardCap, context };
+            }
             const stored = facts.land(decision.act);
             const awayRecipients: string[] = [];
             const replyAuthor = decision.act.reply === undefined ? undefined : facts.activity(decision.act.reply)?.actor;
@@ -183,7 +189,8 @@ export class SeatedParticipant implements Participant {
           landedId = formatActivityId(stored.index);
           effect = 'landed';
           const activity = toPublicActivity(stored);
-          const notificationFailures = await flush(this.resource, control?.signal, activity.mentions.length || activity.reply !== undefined ? stored.index : undefined);
+          const notificationFailures = result.deduplicated ? undefined
+            : await flush(this.resource, control?.signal, activity.mentions.length || activity.reply !== undefined ? stored.index : undefined);
           return { ...result, activity, location: this.resource.location,
             ...(notificationFailures === undefined ? {} : { notificationFailures }) };
         } catch (error) {

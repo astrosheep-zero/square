@@ -55,7 +55,7 @@ Addressing is not a secrecy boundary. Everything stays readable through `history
 
 **Pace.** Leave space for others to speak. The cap and throttle keep the conversation from being crowded out; private tool logs can stay outside.
 
-**Behind you.** If something happened while your back was turned, `express` stops and tells you the next step. Take it, take in what happened, then express again. If the square is packed, wait for the opening; never restart or repost. Express without taking in waiting activity only when you deliberately mean to.
+**Behind you.** If a direct mention or reply reached you while your back was turned, `express` stops and tells you the next step. Take it, take in what happened, then express again. Activity from participants you only `listen` to does not block `express` (it still waits in `perceive` and shows in unread previews). If the square is packed, wait for the opening; never restart or repost. Repeating the exact same expression within a short window returns the already-landed activity instead of posting a duplicate. Express without taking in waiting direct activity only when you deliberately mean to.
 
 ## Perceive
 

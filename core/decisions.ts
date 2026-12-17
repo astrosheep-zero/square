@@ -1,10 +1,10 @@
 import {
-  SquareError, isSquareError, type SquareErrorCode, type SquareErrorFacts, type ActDraft, type StoredAct, type ActivityMetadata, sameName, nameKey, validateName, validateActivityMetadata, activityMetadataHasContent,
+  SquareError, isSquareError, type SquareErrorCode, type SquareErrorFacts, type ActDraft, type StoredAct, type ActivityMetadata, type JsonValue, sameName, nameKey, validateName, validateActivityMetadata, activityMetadataHasContent,
 } from './model.js';
 import type { UnreadActivitySummary } from './neutral.js';
 import type { ParticipantFact, SquareRead } from './ports.js';
 import { participantIdentity } from './square-values.js';
-import { UNREAD_BLOCK_GRACE_MS, freshWatchLease, readCursor, THROTTLE_WINDOW_MS } from './runtime.js';
+import { DUPLICATE_EXPRESS_WINDOW_MS, UNREAD_BLOCK_GRACE_MS, freshWatchLease, readCursor, THROTTLE_WINDOW_MS } from './runtime.js';
 import { formatActivityId, MAX_IDENTITY_SET_SIZE, PAGE_CAP } from './square-core.js';
 import { scanMentionCandidates, resolveMention } from './mention-parse.js';
 
@@ -60,17 +60,50 @@ function requireStanding(current: ParticipantFact): void {
 }
 export type ActDecision =
   | ({ type: 'sent'; act: TimedAct<'say'> } & { replyAuthorNotHere?: string; unmatchedMentions?: readonly string[] })
+  | { type: 'duplicate'; existing: Extract<StoredAct, { kind: 'say' }> }
   | { type: 'blocked'; activitySummaries: UnreadActivitySummary[] }
   | { type: 'capped' }
   | { type: 'throttled'; delayMs: number };
 
+function sameJsonValue(a: JsonValue | undefined, b: JsonValue | undefined): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined || a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => sameJsonValue(item, b[index]));
+  }
+  const aObj = a as Readonly<Record<string, JsonValue>>, bObj = b as Readonly<Record<string, JsonValue>>;
+  const aKeys = Object.keys(aObj), bKeys = Object.keys(bObj);
+  return aKeys.length === bKeys.length && aKeys.every((key) => Object.hasOwn(bObj, key) && sameJsonValue(aObj[key], bObj[key]));
+}
+function sameExpressPayload(
+  existing: Extract<StoredAct, { kind: 'say' }>,
+  candidate: { readonly body?: string; readonly mentions: readonly string[]; readonly reply?: number; readonly metadata?: ActivityMetadata },
+): boolean {
+  if (existing.reach !== undefined) return false;
+  if (existing.body !== candidate.body || existing.reply !== candidate.reply) return false;
+  const existingMentions = existing.mentions ?? [];
+  if (existingMentions.length !== candidate.mentions.length || existingMentions.some((mention, index) => !sameName(mention, candidate.mentions[index]))) return false;
+  return sameJsonValue(existing.metadata, candidate.metadata);
+}
+
 /** Count the directed suffix and hydrate only its last activity by index per spelling. */
-export function unreadActivitySummaries(facts: SquareRead, name: string, now: number): UnreadActivitySummary[] {
+export function unreadActivitySummaries(
+  facts: SquareRead,
+  name: string,
+  now: number,
+  options: { readonly directOnly?: boolean } = {},
+): UnreadActivitySummary[] {
+  const directOnly = options.directOnly ?? false;
   let afterIndex = readCursor(facts, name);
   const summaries = new Map<string, { count: number; latestAt: number; lastIndex: number }>();
   while (true) {
-    const page = facts.directed(name, { afterIndex, kinds: ['say'], unseenOnly: true }, { edge: 'oldest', limit: PAGE_CAP });
+    const page = facts.directed(
+      name,
+      { afterIndex, kinds: ['say'], unseenOnly: true, ...(directOnly ? { attentionOnly: true as const } : {}) },
+      { edge: 'oldest', limit: PAGE_CAP },
+    );
     for (const item of page.items) {
+      if (directOnly && item.route !== 'mention' && item.route !== 'reply') continue;
       const summary = summaries.get(item.actor) ?? { count: 0, latestAt: -Infinity, lastIndex: item.index };
       summary.count++;
       summary.latestAt = Math.max(summary.latestAt, item.at);
@@ -129,13 +162,25 @@ export function decideAct(facts: SquareRead, input: { name: string; body?: strin
   // Preserve admission priority after metadata validation.
   if (current.done) throw activityRefusal('already_done', `${name} is already done`);
   if (!current.joined) throw activityRefusal('not_joined', `${name} has not joined this square`);
+  if (current.sayCount > 0) {
+    const latestHead = facts.activityHeads(
+      { afterIndex: current.lastJoinIndex ?? -1, actors: [name], kinds: ['say'] },
+      { edge: 'newest', limit: 1 },
+    ).items[0];
+    if (latestHead !== undefined && now - latestHead.at >= 0 && now - latestHead.at < DUPLICATE_EXPRESS_WINDOW_MS) {
+      const existing = facts.activity(latestHead.index);
+      if (existing?.kind === 'say' && sameExpressPayload(existing, { body, mentions: mentionNames, reply, metadata })) {
+        return { type: 'duplicate', existing };
+      }
+    }
+  }
   if (header.hardCap !== null && current.sayCount >= header.hardCap) return { type: 'capped' };
   if (header.throttlePerMinute !== undefined) {
     const recent = facts.recentSayTimes(now - THROTTLE_WINDOW_MS, header.throttlePerMinute);
     if (recent.length >= header.throttlePerMinute) return { type: 'throttled', delayMs: Math.max(1, recent[0] + THROTTLE_WINDOW_MS - now) };
   }
   if (!force) {
-    const activitySummaries = unreadActivitySummaries(facts, name, now);
+    const activitySummaries = unreadActivitySummaries(facts, name, now, { directOnly: true });
     if (activitySummaries.length > 0 && activitySummaries[0].latestActivityAgeMs > UNREAD_BLOCK_GRACE_MS) return { type: 'blocked', activitySummaries };
   }
   return { type: 'sent', act: { kind: 'say', actor: name, at: now, ...(body === undefined ? {} : { body }), ...(metadata === undefined ? {} : { metadata }), mentions: mentionNames,
