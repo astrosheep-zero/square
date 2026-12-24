@@ -14,13 +14,15 @@ export interface PaseoDaemonTarget {
   readonly socketPath?: string
   /** A password spelled into a tcp:// endpoint, when that endpoint carries one. */
   readonly password?: string
+  /** True when resolved from the local daemon's OS-authenticated ownerEndpoint. */
+  readonly ownerEndpoint?: boolean
 }
 
 /** Authentication for one daemon connection; the daemon client claims at most one. */
 export interface PaseoCredential {
   readonly authHeader?: string
   readonly password?: string
-  readonly localCredential?: () => string | undefined
+  readonly legacyLocalCredential?: string
 }
 
 /** One projected timeline entry, as far as a wake boundary check reads it. */
@@ -87,11 +89,18 @@ export function resolvePaseoDaemon(
   // The caller's own endpoint wins; only an absent one falls through to `PASEO_HOST`
   // and then to the daemon's own state files.
   let host = endpoint !== undefined ? normalizedHost(endpoint) : normalizedHost(env.PASEO_HOST)
+  let ownerEndpoint = false
   if (endpoint === undefined && host === undefined) {
     for (const file of ['paseo.pid', 'config.json']) {
       try {
         const state = JSON.parse(readFileSync(join(home, file), 'utf8')) as {
-          listen?: unknown; sockPath?: unknown; daemon?: { listen?: unknown }
+          ownerEndpoint?: unknown; listen?: unknown; sockPath?: unknown; daemon?: { listen?: unknown }
+        }
+        const owner = normalizedHost(state.ownerEndpoint)
+        if (owner !== undefined) {
+          host = owner
+          ownerEndpoint = true
+          break
         }
         host = normalizedHost(state.daemon?.listen ?? state.listen ?? state.sockPath)
         if (host !== undefined) break
@@ -106,7 +115,11 @@ export function resolvePaseoDaemon(
     if (unix && process.platform === 'win32') return undefined
     const socketPath = expandHome(host.slice(unix ? 'unix://'.length : 'pipe://'.length).trim())
     if (socketPath === '') return undefined
-    return { url: unix ? `ws+unix://${socketPath}:/ws` : 'ws://localhost/ws', socketPath }
+    return {
+      url: unix ? `ws+unix://${socketPath}:/ws` : 'ws://localhost/ws',
+      socketPath,
+      ...(ownerEndpoint ? { ownerEndpoint: true } : {}),
+    }
   }
   if (host.startsWith('tcp://')) {
     let uri: URL
@@ -123,7 +136,7 @@ export function resolvePaseoDaemon(
   return { url: `ws://${host.replace(/\/$/, '')}/ws` }
 }
 
-/** Explicit credential first, then the endpoint's own password, then the daemon's local credential, then `PASEO_PASSWORD`. */
+/** Explicit credential first, then the endpoint's own password, then owner-socket OS auth, then legacy local credential or `PASEO_PASSWORD`. */
 export function daemonCredential(
   options: {
     readonly authHeader?: string
@@ -131,17 +144,20 @@ export function daemonCredential(
     readonly localCredential?: string
     /** The password spelled into the resolved endpoint, when it carries one. */
     readonly endpointPassword?: string
+    /** True when connecting to the local daemon's OS-authenticated ownerEndpoint. */
+    readonly ownerEndpoint?: boolean
   },
   env: NodeJS.ProcessEnv = process.env,
   home = paseoHome(undefined, env),
 ): PaseoCredential {
   if (isIdentity(options.authHeader)) return { authHeader: options.authHeader }
   if (isIdentity(options.password)) return { password: options.password }
-  if (isIdentity(options.localCredential)) return { localCredential: () => options.localCredential }
+  if (isIdentity(options.localCredential)) return { legacyLocalCredential: options.localCredential }
   if (isIdentity(options.endpointPassword)) return { password: options.endpointPassword }
+  if (options.ownerEndpoint) return {}
   try {
     const token = readFileSync(join(home, 'local-credential'), 'utf8').trim()
-    if (LOCAL_CREDENTIAL.test(token)) return { localCredential: () => token }
+    if (LOCAL_CREDENTIAL.test(token)) return { legacyLocalCredential: token }
   } catch { /* no readable local credential is not an error */ }
   const password = env.PASEO_PASSWORD
   return isIdentity(password) ? { password: password.trim() } : {}

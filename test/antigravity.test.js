@@ -9,6 +9,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { Square } from '../dist/api/square-api.js';
 import { runAntigravityHook } from '../dist/hosts/antigravity-hook.js';
+import { dispatchPostedCard } from '../dist/hosts/notifications.js';
+import { PaseoWakeTransport } from '../dist/hosts/paseo-delivery.js';
 import { DeliveryLedger } from '../dist/ledger/delivery-ledger.js';
 
 const cli = fileURLToPath(new URL('../dist/square.js', import.meta.url));
@@ -16,6 +18,7 @@ const config = JSON.parse(fs.readFileSync(new URL('../plugins/antigravity/mcp_co
 const alice = 'A1000000-0000-4000-8000-000000000001';
 const bob = 'b2000000-0000-4000-8000-000000000002';
 const metaKey = 'antigravity.google/conversation_id';
+const rootMetaKey = 'antigravity.google/root_conversation_id';
 
 function sandbox(t) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'square-antigravity-'));
@@ -115,4 +118,71 @@ test('an uncertain Antigravity stdout attempt is neither retried nor recorded as
     assert.equal(JSON.parse(writes[0]).decision, 'continue');
     assert.equal((await ledger.receipts(owner)).length, 0);
   } finally { await ledger.close(); }
+});
+
+test('Paseo-hosted Antigravity registers Paseo wake only for its root conversation and coordinates cleanly with hooks', async t => {
+  const fixture = sandbox(t);
+  const { cwd, env } = fixture;
+  const location = 'paseo.square';
+  const square = await Square.build({ path: path.join(cwd, location), markdown: 'Paseo Antigravity', ledgerLocation: env.SQUARE_DELIVERY });
+  await square.close();
+
+  const client = new Client({ name: 'square-antigravity-paseo-test', version: '1.0.0' });
+  t.after(() => client.close());
+  await client.connect(new StdioClientTransport({
+    command: process.execPath,
+    args: [cli, ...config.args],
+    cwd,
+    env: { ...env, ...config.env, PASEO_AGENT_ID: 'paseo-agy-root' },
+  }));
+  const call = (name, args, _meta) => client.callTool({ name, arguments: { location, ...args }, _meta });
+
+  const rootJoin = await call('join', { as: 'Root' }, { [metaKey]: alice, [rootMetaKey]: alice });
+  assert.equal(rootJoin.isError, undefined, rootJoin.content[0].text);
+  const childJoin = await call('join', { as: 'Child' }, { [metaKey]: bob, [rootMetaKey]: alice });
+  assert.equal(childJoin.isError, undefined, childJoin.content[0].text);
+  const noRootId = 'c3000000-0000-4000-8000-000000000003';
+  const missingRootJoin = await call('join', { as: 'NoRoot' }, { [metaKey]: noRootId });
+  assert.equal(missingRootJoin.isError, undefined, missingRootJoin.content[0].text);
+
+  const ledger = await DeliveryLedger.open({ location: env.SQUARE_DELIVERY });
+  t.after(() => ledger.close());
+  const rootOwner = `antigravity:${alice}`;
+  assert.deepEqual((await ledger.session(rootOwner)).routes, [{ kind: 'paseo', address: { agentId: 'paseo-agy-root' } }]);
+  assert.deepEqual((await ledger.session(`antigravity:${bob}`)).routes, []);
+  assert.deepEqual((await ledger.session(`antigravity:${noRootId}`)).routes, []);
+
+  // While running, Paseo yields without reporting failure so Stop hook presents the card.
+  let status = 'running';
+  const sent = [];
+  const transport = new PaseoWakeTransport({
+    discover: async () => ({ agents: [{ id: 'paseo-agy-root', status }] }),
+    waitForBoundary: async () => true,
+    sendWake: async request => { sent.push(request); },
+  });
+  await ledger.post({ owner: rootOwner, key: ['fixture', 'running'], text: 'While running' });
+  assert.equal(await dispatchPostedCard(ledger, rootOwner, ['fixture', 'running'], {
+    transports: [transport], squareDirected: true, observeFailure: true,
+  }), undefined);
+  assert.equal(sent.length, 0);
+  const stopResult = hook(fixture, 'stop', { conversationId: alice, fullyIdle: true, terminationReason: 'NO_TOOL_CALL' }).output;
+  assert.equal(stopResult.decision, 'continue');
+  assert.match(stopResult.reason, /While running/);
+
+  // While idle, Paseo wakes and claims custody so PreInvocation does not double-deliver.
+  status = 'idle';
+  await ledger.post({ owner: rootOwner, key: ['fixture', 'idle'], text: 'While idle' });
+  assert.equal(await dispatchPostedCard(ledger, rootOwner, ['fixture', 'idle'], {
+    transports: [transport], squareDirected: true, observeFailure: true,
+  }), undefined);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].prompt, /While idle/);
+  assert.deepEqual(hook(fixture, 'pre-invocation', { conversationId: alice }).output, {});
+
+  // When the Paseo agent is closed, failure is reported truthfully.
+  status = 'closed';
+  await ledger.post({ owner: rootOwner, key: ['fixture', 'closed'], text: 'While closed' });
+  assert.equal(await dispatchPostedCard(ledger, rootOwner, ['fixture', 'closed'], {
+    transports: [transport], squareDirected: true, observeFailure: true,
+  }), 'failed');
 });

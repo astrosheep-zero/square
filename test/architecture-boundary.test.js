@@ -74,7 +74,7 @@ function requireScope(identifier) {
 const sql = /^\s*(?:(?:CREATE|DROP|ALTER)\s+TABLE\b|INSERT(?:\s+OR\s+\w+)?\s+INTO\b|SELECT\s+[\s\S]+?\s+FROM\b|UPDATE\s+[\s\S]+?\s+SET\b|DELETE\s+FROM\b|PRAGMA\s+\w|BEGIN\s+(?:EXCLUSIVE|IMMEDIATE)\b)/i;
 const sqlite = /^(?:node:|bun:)sqlite$/;
 const sqlOwner = (file) => ['storage', 'artifact'].includes(layer(file)) || sqliteOwners.has(file);
-const ambient = /^(?:SQUARE_DELIVERY|SQUARE_NOW_MS|squareClock|CLAUDE_CODE_SESSION_ID|CODEX_THREAD_ID|OPENCODE_SESSION_ID|PI_SESSION_ID|PASEO_AGENT_ID)$/;
+const ambient = /^(?:SQUARE_DELIVERY|SQUARE_NOW_MS|squareClock|CLAUDE_CODE_SESSION_ID|CODEX_THREAD_ID|OPENCODE_SESSION_ID|PI_SESSION_ID|ANTIGRAVITY_CONVERSATION_ID|ANTIGRAVITY_ROOT_CONVERSATION_ID|PASEO_AGENT_ID)$/;
 function scan(file, source, issue) {
   const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const edges = [], calls = [], shadows = new Set(), constants = new Map();

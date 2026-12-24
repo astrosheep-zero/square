@@ -77,6 +77,9 @@ test('Paseo requires idle and hands the ledger token to the sender as its messag
   const transport = new PaseoWakeTransport({ discover: async () => ({ agents: [{ id: 'agent', status }] }),
     waitForBoundary: async () => true, sendWake: async request => { sent = request; } });
   const dispatch = () => ledger.dispatchHandoff(owner, card.key, transport, { generation: session.generation, timeoutMs: 1000 });
+  assert.equal((await dispatch()).outcome, 'not-capable');
+  assert.equal(sent, undefined);
+  status = 'closed';
   assert.equal((await dispatch()).outcome, 'failed');
   assert.equal(sent, undefined);
   status = 'idle';

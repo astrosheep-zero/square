@@ -1,6 +1,6 @@
 import os from 'node:os';
 import { harnessOwner, localUserOwner, type Owner } from '../api/square-api.js';
-import { akumaActorFromEnvironment, harnessSessionSources, resolveParticipantIdentity } from '../hosts/participant-identity.js';
+import { akumaActorFromEnvironment, antigravityIdentity, harnessSessionSources, resolveParticipantIdentity } from '../hosts/participant-identity.js';
 import { codexWakeAddress } from '../hosts/codex-address.js';
 
 import { commandUsageHint } from './help.js';
@@ -147,6 +147,11 @@ export function nativeCommandIdentity(env: NodeJS.ProcessEnv): { owner: Owner; w
   if (native.length > 1) throw new Error('Multiple harness execution coordinates are present; select one explicit owner.');
   const coordinate = native[0] ?? selected[0];
   if (coordinate === undefined) return { owner: localUserOwner(env.USER || env.LOGNAME) };
+  if (coordinate.channel === 'antigravity') {
+    const identity = antigravityIdentity(coordinate.session, env.ANTIGRAVITY_ROOT_CONVERSATION_ID?.trim(), env);
+    if (identity === undefined) throw new Error('Antigravity conversation identity is invalid; provide --owner explicitly.');
+    return identity;
+  }
   const owner = harnessOwner({ channel: coordinate.channel, session: coordinate.session });
   const wakeAddress = coordinate.channel === 'codex' ? { ...codexWakeAddress(coordinate.session, env), kind: 'codex-queue' as const }
     : coordinate.channel === 'paseo' ? { kind: 'paseo' as const, address: { agentId: coordinate.session } } : undefined;

@@ -33,7 +33,7 @@ export async function connectPaseo(options: PaseoConnectOptions): Promise<PaseoT
   const home = paseoHome(options.paseoHome)
   const target = resolvePaseoDaemon(options.endpoint, process.env, home)
   if (target === undefined) throw new ConnectionError('invalid_arguments')
-  const credential = daemonCredential({ ...options, endpointPassword: target.password }, process.env, home)
+  const credential = daemonCredential({ ...options, endpointPassword: target.password, ownerEndpoint: target.ownerEndpoint }, process.env, home)
 
   const scope = deadline(options.timeoutMs, options.signal)
   let client

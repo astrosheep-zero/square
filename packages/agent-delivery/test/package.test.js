@@ -30,10 +30,10 @@ test('packed package installs, typechecks its capability API and delivers from a
   })
   const manifest = JSON.parse(await readFile(join(consumer, 'node_modules/@astrosheep/agent-delivery/package.json'), 'utf8'))
   assert.deepEqual(Object.keys(manifest.exports), ['.', './pi-receiver', './codex-hook'])
-  assert.deepEqual(manifest.dependencies, { '@getpaseo/client': '0.11.2', '@opencode/client': '2.0.20', ws: '8.22.0' })
+  assert.deepEqual(manifest.dependencies, { '@getpaseo/client': '0.22.4', '@opencode/client': '2.0.20', ws: '8.22.0' })
   const lock = JSON.parse(await readFile(join(consumer, 'package-lock.json'), 'utf8'))
   assert.equal(lock.packages['node_modules/@opencode/client'].version, '2.0.20')
-  assert.equal(lock.packages['node_modules/@getpaseo/client'].version, '0.11.2')
+  assert.equal(lock.packages['node_modules/@getpaseo/client'].version, '0.22.4')
   assert.match(lock.packages['node_modules/ws'].version, /^8\./)
   assert.ok(Object.keys(lock.packages).every((path) => !path.includes('@astrosheep/square')))
 

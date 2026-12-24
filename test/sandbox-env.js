@@ -26,6 +26,8 @@ process.env.CLAUDE_CODE_SESSION_ID = '';
 process.env.CLAUDE_CODE_CHILD_SESSION = '';
 process.env.CODEX_THREAD_ID = '';
 process.env.OPENCODE_SESSION_ID = '';
+process.env.ANTIGRAVITY_CONVERSATION_ID = '';
+process.env.ANTIGRAVITY_ROOT_CONVERSATION_ID = '';
 process.env.PASEO_AGENT_ID = '';
 // Every test process owns its disposable delivery ledger, never the live user's ledger.
 process.env.SQUARE_DELIVERY = path.join(state, 'delivery.sqlite');

@@ -8,6 +8,21 @@ export function antigravityOwner(conversationId: unknown): Owner | undefined {
   return harnessOwner({ channel: 'antigravity', session: conversationId });
 }
 
+/** Root Antigravity conversations under Paseo can attach a Paseo idle wake route; subagents never inherit the parent's agentId. */
+export function antigravityIdentity(
+  conversationId: unknown,
+  rootConversationId: unknown,
+  env: NodeJS.ProcessEnv,
+): { owner: Owner; wakeAddress?: WakeAddress } | undefined {
+  const owner = antigravityOwner(conversationId);
+  if (owner === undefined) return undefined;
+  const agentId = env.PASEO_AGENT_ID?.trim();
+  const wakeAddress = agentId && typeof rootConversationId === 'string' && rootConversationId === conversationId
+    ? { kind: 'paseo' as const, address: { agentId } }
+    : undefined;
+  return { owner, ...(wakeAddress === undefined ? {} : { wakeAddress }) };
+}
+
 /** Use only at a boundary whose process represents one actual invoking actor. */
 export function akumaActorFromEnvironment(env: NodeJS.ProcessEnv): AkumaActor | undefined {
   // A Claude subagent can inherit its parent's environment; that proves nothing about the child.
@@ -46,13 +61,14 @@ export function requestPiAkumaActor(bus: ActorRequestBus | undefined): AkumaActo
 export type AutomaticProvider = 'codex' | 'claude' | 'opencode' | 'pi';
 
 /** Channels a harness coordinate can map to. `unknown` stays a process-level fallback, not a coordinate. */
-export type HarnessSessionChannel = 'claude-code' | 'codex' | 'opencode' | 'pi' | 'paseo';
+export type HarnessSessionChannel = 'claude-code' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'paseo';
 
 export type HarnessSessionVariable =
   | 'CLAUDE_CODE_SESSION_ID'
   | 'CODEX_THREAD_ID'
   | 'OPENCODE_SESSION_ID'
   | 'PI_SESSION_ID'
+  | 'ANTIGRAVITY_CONVERSATION_ID'
   | 'PASEO_AGENT_ID';
 
 /**
@@ -71,6 +87,7 @@ export const harnessSessionSources: readonly HarnessSessionSource[] = [
   { variable: 'CODEX_THREAD_ID', channel: 'codex', provider: 'codex' },
   { variable: 'OPENCODE_SESSION_ID', channel: 'opencode', provider: 'opencode' },
   { variable: 'PI_SESSION_ID', channel: 'pi', provider: 'pi' },
+  { variable: 'ANTIGRAVITY_CONVERSATION_ID', channel: 'antigravity' },
   { variable: 'PASEO_AGENT_ID', channel: 'paseo' },
 ];
 

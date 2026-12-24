@@ -253,6 +253,17 @@ test('the daemon address comes from the option, then PASEO_HOST, then the daemon
   const socket = await daemon(t, { onSend: accepted, ipc: true })
   const fourth = await connect({ harness: 'paseo', agentId: 'agent-one', endpoint: socket.endpoint, password: 'pw' })
   assert.equal((await fourth.steer('text')).proof, 'admitted')
+
+  if (process.platform !== 'win32') {
+    const ownerHome = await home('paseo-owner-')
+    const socketPath = socket.endpoint.replace(/^unix:\/\//, '')
+    await writeFile(join(ownerHome, 'paseo.pid'), JSON.stringify({ listen: '127.0.0.1:1', ownerEndpoint: socketPath }))
+    delete process.env.PASEO_HOST
+    delete process.env.PASEO_PASSWORD
+    const fifth = await connect({ harness: 'paseo', agentId: 'agent-one', paseoHome: ownerHome })
+    assert.equal((await fifth.steer('owner-text')).proof, 'admitted')
+    assert.equal(socket.state.hellos.at(-1).auth, undefined)
+  }
 })
 
 test('a pending receipt is an unknown outcome, never a refusal', async (t) => {

@@ -30,7 +30,7 @@ cp test/fixtures/keiyaku-witness-model.mjs "$scratch/pair/test/fixtures/"
 cp test/support/keiyaku-wake*.mjs "$scratch/pair/test/support/"
 cd "$scratch/pair"
 npm install --ignore-scripts --no-audit --no-fund --save-exact "$scratch"/*.tgz \
-  @earendil-works/pi-coding-agent@1.5.2 @getpaseo/plugin@0.14.0 @getpaseo/client@0.14.0
+  @earendil-works/pi-coding-agent@1.5.2 @getpaseo/plugin@0.22.4 @getpaseo/client@0.22.4
 npm ls @astrosheep/square @astrosheep/keiyaku @astrosheep/keiyaku-plugin-square @earendil-works/pi-coding-agent
 node --input-type=module -e "for (const p of ['@astrosheep/square','@astrosheep/keiyaku','@astrosheep/keiyaku-plugin-square','@earendil-works/pi-coding-agent']) console.log(import.meta.resolve(p))"
 cd "$scratch/run"

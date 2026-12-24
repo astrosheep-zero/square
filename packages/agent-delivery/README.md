@@ -224,9 +224,10 @@ retires connections and old targets. Steer maps to native steer, queue to
 `agentId` may be a full id, a unique prefix or an exact title. `endpoint` accepts
 the daemon spellings the Paseo CLI accepts (`unix://`, `pipe://`, `tcp://`,
 `\\.\pipe\…`, a bare port, `host:port`); otherwise `PASEO_HOST` and then the
-daemon's own recorded listen address are used, falling back to
+daemon's own recorded `ownerEndpoint` or listen address are used, falling back to
 `127.0.0.1:6767`. Credentials resolve in order: an explicit `authHeader`,
-`password` or `localCredential`; the readable
+`password` or `localCredential`; the endpoint's own password; OS peer auth on
+the daemon's local `ownerEndpoint`; the readable
 `<paseoHome ?? PASEO_HOME ?? ~/.paseo>/local-credential`; `PASEO_PASSWORD`; then
 an unauthenticated attempt. Every send carries the caller `id` as the daemon's
 `messageId` and always asks for `steer`. Each call opens and closes its own

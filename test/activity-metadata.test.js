@@ -133,7 +133,7 @@ test('stored say validation rejects blank bodies with empty metadata', async () 
 test('CLI metadata input and retry keep the original JSON without a body redirect', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'square-metadata-cli-'));
   const location = path.join(root, 'metadata.square');
-  const env = { ...process.env, CODEX_THREAD_ID: 'metadata-cli', PI_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', CLAUDE_CODE_CHILD_SESSION: '', OPENCODE_SESSION_ID: '', PASEO_AGENT_ID: '' };
+  const env = { ...process.env, CODEX_THREAD_ID: 'metadata-cli', PI_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', CLAUDE_CODE_CHILD_SESSION: '', OPENCODE_SESSION_ID: '', ANTIGRAVITY_CONVERSATION_ID: '', ANTIGRAVITY_ROOT_CONVERSATION_ID: '', PASEO_AGENT_ID: '' };
   try {
     const square = await Square.build({ path: location, markdown: 'cli metadata', force: true });
     try { await square.join('Alice', { owner: 'codex:metadata-cli' }); } finally { await square.close(); }

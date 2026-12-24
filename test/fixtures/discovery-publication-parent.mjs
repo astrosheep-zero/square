@@ -13,7 +13,7 @@ const location = path.join(root, 'KNOWN.square');
 const index = path.join(root, 'index.ndjsonl');
 const body = `codex:${encodeURIComponent(location)}`;
 const env = { ...process.env, SQUARE_INDEX: index, CODEX_THREAD_ID: location,
-  CLAUDE_CODE_SESSION_ID: '', CLAUDE_CODE_CHILD_SESSION: '', PI_SESSION_ID: '', OPENCODE_SESSION_ID: '', PASEO_AGENT_ID: '',
+  CLAUDE_CODE_SESSION_ID: '', CLAUDE_CODE_CHILD_SESSION: '', PI_SESSION_ID: '', OPENCODE_SESSION_ID: '', ANTIGRAVITY_CONVERSATION_ID: '', ANTIGRAVITY_ROOT_CONVERSATION_ID: '', PASEO_AGENT_ID: '',
   SQUARE_DISABLE_PASEO_WAKE: '1', SQUARE_NOTIFY_DELIVERY_WAIT_MS: '1', NODE_NO_WARNINGS: '1' };
 const wakeTransport = { async attempt() { assert.fail('no external sends'); } };
 const cli = path.resolve(import.meta.dirname, '../../dist/square.js');

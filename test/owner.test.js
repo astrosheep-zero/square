@@ -56,6 +56,19 @@ test('opaque owners compare exactly while harness encoding roundtrips reserved s
     owner: harnessOwner({ channel: 'paseo', session: 'managed' }),
     wakeAddress: { kind: 'paseo', address: { agentId: 'managed' } },
   });
+  const agyRoot = 'a1000000-0000-4000-8000-000000000001';
+  const agyChild = 'b2000000-0000-4000-8000-000000000002';
+  assert.deepEqual(commandIdentity({ ANTIGRAVITY_CONVERSATION_ID: agyRoot, ANTIGRAVITY_ROOT_CONVERSATION_ID: agyRoot, PASEO_AGENT_ID: 'managed' }), {
+    owner: harnessOwner({ channel: 'antigravity', session: agyRoot }),
+    wakeAddress: { kind: 'paseo', address: { agentId: 'managed' } },
+  });
+  assert.deepEqual(commandIdentity({ ANTIGRAVITY_CONVERSATION_ID: agyChild, ANTIGRAVITY_ROOT_CONVERSATION_ID: agyRoot, PASEO_AGENT_ID: 'managed' }), {
+    owner: harnessOwner({ channel: 'antigravity', session: agyChild }),
+  });
+  assert.deepEqual(commandIdentity({ ANTIGRAVITY_CONVERSATION_ID: agyRoot }), {
+    owner: harnessOwner({ channel: 'antigravity', session: agyRoot }),
+  });
+  assert.throws(() => commandIdentity({ ANTIGRAVITY_CONVERSATION_ID: 'not-a-uuid' }), /Antigravity conversation identity is invalid/);
   for (const invalid of ['', 'control\u0000', 'control\u0085', '😀'.repeat(129)])
     assert.throws(() => validateOwner(invalid), SquareError);
   const square = Square.inMemory({ markdown: 'opaque ownership' });
@@ -71,7 +84,7 @@ test('a plain terminal speaks under its local owner and explicit owner survives 
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const file = path.join(root, 'test.square');
   const env = { ...process.env, SQUARE_INDEX: path.join(root, 'index'), CODEX_THREAD_ID: '', PI_SESSION_ID: '',
-    CLAUDE_CODE_SESSION_ID: '', CLAUDE_CODE_CHILD_SESSION: '', OPENCODE_SESSION_ID: '', PASEO_AGENT_ID: '' };
+    CLAUDE_CODE_SESSION_ID: '', CLAUDE_CODE_CHILD_SESSION: '', OPENCODE_SESSION_ID: '', ANTIGRAVITY_CONVERSATION_ID: '', ANTIGRAVITY_ROOT_CONVERSATION_ID: '', PASEO_AGENT_ID: '' };
   delete env.SQUARE_OWNER;
   const square = await Square.build({ path: file, markdown: 'terminal' });
   await square.close();

@@ -7,7 +7,8 @@
       ],
       "env": {
         "SQUARE_ANTIGRAVITY_MCP_CONTEXT": "1"
-      }
+      },
+      "timeoutSeconds": 1800
     }
   }
 }

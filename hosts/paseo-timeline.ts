@@ -47,7 +47,7 @@ export async function waitForPaseoToolBoundary(agentId: string, opts: WaitForPas
   if (target === undefined) return false;
   let client: PaseoClient | undefined;
   try {
-    client = await openPaseoClient(target, daemonCredential({ endpointPassword: target.password }), 3_000);
+    client = await openPaseoClient(target, daemonCredential({ endpointPassword: target.password, ownerEndpoint: target.ownerEndpoint }), 3_000);
     await client.connect();
     return await waitSnapshots(
       agentId,

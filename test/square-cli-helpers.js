@@ -17,6 +17,7 @@ const harnessCoordinates = [
   'CODEX_THREAD_ID',
   'OPENCODE_SESSION_ID',
   'PI_SESSION_ID',
+  'ANTIGRAVITY_CONVERSATION_ID',
   'PASEO_AGENT_ID',
 ];
 
@@ -42,6 +43,8 @@ export function testEnv(overrides = {}) {
     CODEX_THREAD_ID: 'test-cli-session',
     OPENCODE_SESSION_ID: '',
     PI_SESSION_ID: '',
+    ANTIGRAVITY_CONVERSATION_ID: '',
+    ANTIGRAVITY_ROOT_CONVERSATION_ID: '',
     PASEO_AGENT_ID: '',
     SQUARE_CODEX_BOUNDARIES: path.join(TEST_STATE, `codex-boundaries-${id}.json`),
     ...overrides,

@@ -43,7 +43,7 @@ test('CLI, MCP and Pi tools share addressless Pi seats despite Paseo in the envi
   const { cwd, squarePath } = await fixture();
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
   const env = { ...process.env, SQUARE_INDEX: path.join(cwd, 'pi-index'), PI_SESSION_ID: 'parity', PASEO_AGENT_ID: 'managed',
-    CODEX_THREAD_ID: '', CLAUDE_CODE_SESSION_ID: '', CLAUDE_CODE_CHILD_SESSION: '', OPENCODE_SESSION_ID: '' };
+    CODEX_THREAD_ID: '', CLAUDE_CODE_SESSION_ID: '', CLAUDE_CODE_CHILD_SESSION: '', OPENCODE_SESSION_ID: '', ANTIGRAVITY_CONVERSATION_ID: '', ANTIGRAVITY_ROOT_CONVERSATION_ID: '' };
   delete env.SQUARE_OWNER;
   const cli = spawnSync(process.execPath, [path.resolve('dist/square.js'), '--location', squarePath, '--as', 'Cli', 'join'], { env, encoding: 'utf8' });
   assert.equal(cli.status, 0, cli.stderr);
@@ -55,7 +55,7 @@ test('CLI, MCP and Pi tools share addressless Pi seats despite Paseo in the envi
   const joined = await client.callTool({ name: 'join', arguments: { location: squarePath, as: 'Mcp' } });
   assert.equal(joined.isError, undefined);
   const before = (await artifact.read(facts => facts.seat('Cli'))).value;
-  const keys = ['SQUARE_INDEX', 'PASEO_AGENT_ID', 'PI_SESSION_ID', 'CODEX_THREAD_ID', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_CHILD_SESSION', 'OPENCODE_SESSION_ID', 'SQUARE_OWNER'];
+  const keys = ['SQUARE_INDEX', 'PASEO_AGENT_ID', 'PI_SESSION_ID', 'CODEX_THREAD_ID', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_CHILD_SESSION', 'OPENCODE_SESSION_ID', 'ANTIGRAVITY_CONVERSATION_ID', 'ANTIGRAVITY_ROOT_CONVERSATION_ID', 'SQUARE_OWNER'];
   const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
   for (const key of keys) env[key] === undefined ? delete process.env[key] : process.env[key] = env[key];
   t.after(() => { for (const key of keys) previous[key] === undefined ? delete process.env[key] : process.env[key] = previous[key]; });

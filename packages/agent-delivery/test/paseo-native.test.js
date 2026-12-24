@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { paseoHome, resolvePaseoDaemon } from '../dist/paseo-native.js'
+import { daemonCredential, paseoHome, resolvePaseoDaemon } from '../dist/paseo-native.js'
 import { sandbox } from './sandbox-env.js'
 
 const home = (name) => mkdtemp(join(sandbox, name))
@@ -22,6 +22,21 @@ test('the daemon address comes from the endpoint, then PASEO_HOST, then the daem
   await writeFile(join(pidFirst, 'paseo.pid'), JSON.stringify({ listen: '127.0.0.1:7100' }))
   await writeFile(join(pidFirst, 'config.json'), JSON.stringify({ daemon: { listen: '10.0.0.5:6767' } }))
   assert.deepEqual(resolvePaseoDaemon(undefined, {}, pidFirst), { url: 'ws://127.0.0.1:7100/ws' })
+
+  if (process.platform !== 'win32') {
+    const ownerFirst = await home('native-owner-')
+    await writeFile(join(ownerFirst, 'paseo.pid'), JSON.stringify({
+      listen: '[::1]:6767',
+      ownerEndpoint: '/tmp/paseo-owner.sock',
+    }))
+    const target = resolvePaseoDaemon(undefined, {}, ownerFirst)
+    assert.deepEqual(target, {
+      url: 'ws+unix:///tmp/paseo-owner.sock:/ws',
+      socketPath: '/tmp/paseo-owner.sock',
+      ownerEndpoint: true,
+    })
+    assert.deepEqual(daemonCredential({ ownerEndpoint: target.ownerEndpoint }, { PASEO_PASSWORD: 'ignored' }, ownerFirst), {})
+  }
 
   // An absent daemon state falls back to the documented TCP default.
   assert.deepEqual(resolvePaseoDaemon(undefined, {}, await home('native-empty-')), { url: 'ws://127.0.0.1:6767/ws' })

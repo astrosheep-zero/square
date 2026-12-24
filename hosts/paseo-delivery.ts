@@ -25,7 +25,10 @@ export class PaseoWakeTransport implements DeliveryTransport {
     try {
       const discovery = await this.discover(remaining());
       const agent = discovery.agents.find(candidate => candidate.id === agentId);
-      if (!agent || agent.status !== 'idle' || !remaining()) return 'failed';
+      if (!remaining()) return 'not-capable';
+      if (!agent) return 'failed';
+      if (agent.status === 'running') return 'not-capable';
+      if (agent.status !== 'idle') return 'failed';
       if (!await (this.opts.waitForBoundary ?? waitForPaseoWakeBoundary)(agent, remaining())) return 'failed';
       if (!await context.prepare({ messageId: context.token }) || context.signal.aborted || !remaining()) return 'not-capable';
       await (this.opts.sendWake ?? sendPaseoWake)({ agentId, prompt: renderDeliveryReminder([card.text], { tagged: true }), messageId: context.token },
