@@ -36,9 +36,9 @@ both sources for Square: they register the same tools twice. `square install pi`
 ## Plugin sources
 
 Host-specific entries live under `plugins/pi`, `plugins/claude`, `plugins/codex`,
-`plugins/opencode`, `plugins/opencode-v1`, and `plugins/paseo`. Package metadata and native install
+`plugins/opencode`, `plugins/opencode-v1`, `plugins/paseo`, and `plugins/keiyaku`. Package metadata and native install
 recipes select their entries; moving the sources does not change the existing
-`square install` commands or OpenCode's public `./server` export.
+`square install` commands or the public `./server` and `./keiyaku` exports.
 
 The optional Paseo client plugin only changes Square custom-message presentation:
 

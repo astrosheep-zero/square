@@ -12,7 +12,7 @@ type KeiyakuSdk = typeof import('@astrosheep/keiyaku');
 export type KeiyakuWakeProblem = 'unavailable' | 'undelivered';
 
 /** Node resolves from this installed module, never the sender's working directory. */
-async function loadKeiyaku(): Promise<KeiyakuSdk | undefined> {
+export async function loadKeiyaku(): Promise<KeiyakuSdk | undefined> {
   const override = process.env.SQUARE_KEIYAKU_SDK;
   if (override !== undefined && !path.isAbsolute(override)) throw new Error('Expected an absolute Keiyaku SDK entry point');
   let sdk: Partial<KeiyakuSdk>;

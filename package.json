@@ -73,6 +73,10 @@
       "types": "./dist/paseo.d.ts",
       "default": "./dist/paseo.js"
     },
+    "./keiyaku": {
+      "types": "./dist/plugins/keiyaku/index.d.ts",
+      "default": "./dist/plugins/keiyaku/index.js"
+    },
     "./opencode-v1": {
       "types": "./dist/plugins/opencode-v1/index.d.ts",
       "default": "./dist/plugins/opencode-v1/index.js"

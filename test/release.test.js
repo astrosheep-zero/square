@@ -58,6 +58,10 @@ test('generated release artifacts expose the current identity and supported host
     types: './dist/paseo.d.ts',
     default: './dist/paseo.js',
   });
+  assert.deepEqual(packageJson.exports['./keiyaku'], {
+    types: './dist/plugins/keiyaku/index.d.ts',
+    default: './dist/plugins/keiyaku/index.js',
+  });
   assert.deepEqual(packageJson.exports['./server'], {
     types: './dist/plugins/opencode/index.d.ts',
     default: './dist/plugins/opencode/index.js',
@@ -144,6 +148,8 @@ test('packed root ships its plugin entries and SDK-free shared transports', asyn
     'plugins/paseo/paseo-plugin.json',
     'plugins/paseo/index.client.tsx',
     'plugins/paseo/client/square-message.tsx',
+    'dist/plugins/keiyaku/index.js',
+    'dist/plugins/keiyaku/index.d.ts',
     'dist/plugins/opencode/index.js',
     'dist/plugins/opencode/index.d.ts',
     'dist/plugins/opencode-v1/index.js',
