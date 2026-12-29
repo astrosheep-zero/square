@@ -152,13 +152,19 @@ test('post cap preserves all custody and late evidence through suppression, gene
     const protectedBatch = await f.claim();
     assert.equal(protectedBatch.cards.length, 196);
     assert.equal((await f.ledger.suppress({ owner, key: ["presentation"], scope: 'exact' })).status, 'in-custody');
-    assert.equal((await f.post(["overflow"])).status, 'suppressed');
-    assert.equal((await f.ledger.cards({ owner, keyPrefix: [] })).length, 200);
-    assert.equal((await f.post(["overflow"])).status, 'suppressed');
+    // 200 custody rows never starve new posts or leak into pending().
+    assert.equal((await f.post(["after-custody"])).status, 'posted');
+    assert.equal((await f.ledger.cards({ owner, keyPrefix: [] })).length, 201);
+    assert.deepEqual((await f.ledger.pending(owner, { generation: f.session.generation })).map(card => card.key), [["after-custody"]]);
+    for (let index = 0; index < 199; index++) assert.equal((await f.post(["queued", String(index)])).status, 'posted');
+    assert.equal((await f.ledger.cards({ owner, keyPrefix: [] })).length, 400);
+    assert.equal((await f.post(["overflow"])).status, 'posted');
+    assert.equal((await f.ledger.cards({ owner, keyPrefix: [] })).length, 400);
+    assert.equal((await f.post(["after-custody"])).status, 'suppressed');
     const next = await f.ledger.attach({ owner, expectedGeneration: f.session.generation, routes });
     await f.ledger.cancel({ owner, generation: next.generation });
     assert.equal(await presentation.current(), false);
-    assert.equal((await f.post(["new-generation"])).status, 'suppressed');
+    assert.equal((await f.post(["new-generation"])).status, 'posted');
     assert.equal((await f.dispatch(["dispatching"], 'accepted', { generation: next.generation })).outcome, 'not-invoked');
     assert.equal(await presentation.settle('presented'), true);
     finish.resolve('presented');

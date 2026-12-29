@@ -49,10 +49,12 @@ boundary, not model comprehension. An observer may not detect a later plugin rem
 Receipt retention is finite: once evidence expires, Square retains unproved local unread until perceive
 or ACK, rather than inventing consumption or reinserting an uncertain old card.
 
-The ledger caps retained cards at 200 per owner on post, withdrawing the oldest cards without custody.
-Dispatching, unknown and accepted-but-unpresented handoffs are exempt, so custody can keep the total
-above 200. Cancelled and temporarily suppressed cards count toward the cap. Withdrawal affects only
-notifications: producer content stays unread and remains available to pending, perceive and ACK.
+The ledger caps retained non-custody cards at 200 per owner on post, withdrawing the oldest cards
+without custody. Dispatching, unknown and accepted-but-unpresented handoffs are exempt from both
+eviction and the 200-card pending budget, so custody can keep total retained rows above 200 without
+suppressing new notifications. Cancelled and temporarily suppressed cards count toward the cap.
+Withdrawal affects only notifications: producer content stays unread and remains available to
+pending, perceive and ACK.
 
 The ledger is an outbox. Accepted and unknown attempts drop card text and details in the same
 transaction, retaining only custody so an exact late observation can still write a receipt. A presented

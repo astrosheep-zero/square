@@ -131,9 +131,10 @@ a full card. Square folds retained receipts lazily during privileged producer op
 each current attached owner's artifact watermark, then folds eligible exact records and advances that
 watermark in the same artifact transaction. Receipt sequences follow ledger commit order; watermark
 updates are monotonic, including receipts belonging to other producers. Only full, unconsumed cards
-matching the current joined seat can fold. The ledger caps retained notifications at 200 per owner,
-withdrawing oldest noncustody cards while preserving dispatching, unknown and unpresented accepted
-custody. Cap withdrawal leaves producer activity unread and available to pending and perceive.
+matching the current joined seat can fold. The ledger caps retained non-custody notifications at 200
+per owner, withdrawing oldest noncustody cards while exempting dispatching, unknown and unpresented
+accepted custody from both eviction and the pending cap. Cap withdrawal leaves producer activity
+unread and available to pending and perceive.
 Perceive withdraws corresponding live ledger cards when possible. Withdrawal maintenance reads owner/key
 ranges for current owners and outstanding departure intents, plus in-window export claims. Seat removal
 records a departure intent atomically; stale exporter settlement refreshes its token, and cleanup clears

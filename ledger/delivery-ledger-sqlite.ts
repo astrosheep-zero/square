@@ -108,6 +108,10 @@ const FORMAT = 5;
 const APPLICATION_ID = 0x444c4752;
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const LIVE_CARD_CAP = 200;
+const UNHELD_SQL = "NOT EXISTS(SELECT 1 FROM attempts a WHERE a.seq=c.seq AND a.outcome NOT IN ('failed','released'))";
+const NON_CUSTODY_SQL = `NOT EXISTS(SELECT 1 FROM attempts a WHERE a.seq=c.seq AND a.outcome IN ('dispatching','unknown'))
+  AND NOT (EXISTS(SELECT 1 FROM attempts a WHERE a.seq=c.seq AND a.track='handoff' AND a.outcome='accepted')
+    AND NOT EXISTS(SELECT 1 FROM attempts a WHERE a.seq=c.seq AND a.track='presentation' AND a.outcome='presented'))`;
 const CARDS_SQL = `CREATE TABLE cards (seq INTEGER PRIMARY KEY, owner TEXT NOT NULL, key TEXT NOT NULL, text TEXT NOT NULL, details TEXT, posted_at REAL NOT NULL, UNIQUE(owner,key));
 CREATE INDEX cards_owner ON cards(owner,seq)`;
 const RECEIPTS_SQL = `CREATE TABLE receipts (seq INTEGER PRIMARY KEY, owner TEXT NOT NULL, key TEXT NOT NULL, at REAL NOT NULL, UNIQUE(owner,key));
@@ -336,7 +340,8 @@ export class LedgerStore {
   }
   pendingCards(owner: string, generation: string, signal?: AbortSignal): Promise<readonly DeliveryCard[]> {
     return this.transaction(false, now => this.attached(owner, generation)
-      ? (this.db.prepare('SELECT * FROM cards WHERE owner=? ORDER BY seq').all(owner) as Row[]).filter(row => this.eligible(row, now)).map(card) : [], signal);
+      ? (this.db.prepare(`SELECT c.* FROM cards c WHERE c.owner=? AND ${UNHELD_SQL} ORDER BY c.seq`).all(owner) as Row[])
+        .filter(row => this.eligible(row, now)).map(card) : [], signal);
   }
   handoffs(owner: string, generation: string, signal?: AbortSignal): Promise<readonly DeliveryAttempt[]> {
     return this.transaction(false, () => (this.db.prepare(`SELECT a.* FROM attempts a JOIN cards c ON c.seq=a.seq
@@ -391,11 +396,10 @@ export class LedgerStore {
     }, signal);
   }
   private capCards(owner: string, now: number): void {
-    const retained = this.db.prepare('SELECT seq,key FROM cards WHERE owner=? ORDER BY seq').all(owner) as Row[];
-    let excess = retained.length - LIVE_CARD_CAP;
-    for (const row of retained) {
+    const nonCustody = this.db.prepare(`SELECT c.seq,c.key FROM cards c WHERE c.owner=? AND ${NON_CUSTODY_SQL} ORDER BY c.seq`).all(owner) as Row[];
+    let excess = nonCustody.length - LIVE_CARD_CAP;
+    for (const row of nonCustody) {
       if (excess <= 0) break;
-      if (this.awaitingEffect(row.seq as number)) continue;
       this.suppressCard({ owner, key: row.key as string, scope: 'exact' }, now);
       excess--;
     }
@@ -484,8 +488,8 @@ export class LedgerStore {
       this.normalize(now);
       const cards: DeliveryCard[] = [], attempts: DeliveryAttempt[] = [];
       let size = 0;
-      for (const row of this.db.prepare('SELECT * FROM cards WHERE owner=? ORDER BY seq').all(owner) as Row[]) {
-        if (!this.eligible(row, now) || this.listAttempts(row.seq as number).some(holds)) continue;
+      for (const row of this.db.prepare(`SELECT c.* FROM cards c WHERE c.owner=? AND ${UNHELD_SQL} ORDER BY c.seq`).all(owner) as Row[]) {
+        if (!this.eligible(row, now)) continue;
         const next = card(row);
         const nextSize = size + next.text.length + (cards.length ? 2 : 0);
         if (nextSize > budgetChars && cards.length > 0) break;

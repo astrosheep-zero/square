@@ -61,7 +61,8 @@ test('later posting opportunities retry failed push without reinsertion or repla
   status = 204;
   await c.square.join('Bob', { owner: c.owner });
   assert.equal(calls, 2);
-  assert.equal((await c.cards())[0].seq, first.seq);
+  assert.deepEqual((await c.ledger.handoffs(c.owner, { generation: c.session.generation })).map(a => [a.seq, a.outcome]), [[first.seq, 'failed'], [first.seq, 'accepted']]);
+  assert.deepEqual(await c.cards(), []);
   await c.square.join('Bob', { owner: c.owner });
   assert.equal(calls, 2, 'accepted custody is never automatically sent again');
   let uncertainCalls = 0;
@@ -88,7 +89,8 @@ test('crash after producer settlement but before dispatch resumes an existing ca
   await kill();
   await c.square.join('Bob', { owner: c.owner });
   assert.equal(calls, 1);
-  assert.equal((await c.cards())[0].seq, before.seq);
+  assert.deepEqual((await c.ledger.handoffs(c.owner, { generation: c.session.generation })).map(a => [a.seq, a.outcome]), [[before.seq, 'accepted']]);
+  assert.deepEqual(await c.cards(), []);
   assert.equal((await c.artifact.read(facts => facts.pendingPosts())).value.length, 0);
 });
 
