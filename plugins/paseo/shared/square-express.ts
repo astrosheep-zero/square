@@ -35,7 +35,12 @@ const expressCallSchema = z.object({
 export function parseSquareExpress(item: unknown): SquareOutgoing | undefined {
   const parsed = expressCallSchema.safeParse(item);
   if (!parsed.success) return undefined;
-  if (stripToolPrefix(parsed.data.name, "square") !== "express") return undefined;
+  if (
+    stripToolPrefix(parsed.data.name, "square_tools") !== "express" &&
+    stripToolPrefix(parsed.data.name, "square") !== "express"
+  ) {
+    return undefined;
+  }
   const { status, detail, error } = parsed.data;
   const mappedStatus = status === "completed" ? "ok" : status === "failed" ? "error" : "running";
   let diagnostic: string | undefined;

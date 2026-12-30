@@ -11,7 +11,13 @@ const row = (name = "square_express", status = "running") => ({
 });
 
 test("exact Pi and confirmed MCP tool names preserve speech input and map timeline status", () => {
-  for (const name of ["square_express", "mcp__square__express", "square.express"]) {
+  for (const name of [
+    "square_express",
+    "mcp__square__express",
+    "square.express",
+    "square_tools.express",
+    "mcp__square_tools__express",
+  ]) {
     for (const [status, expected] of [["running", "running"], ["completed", "ok"], ["failed", "error"]]) {
       const item = status === "failed"
         ? { ...row(name, status), error: { content: [{ type: "text", text: "your words stay unsent" }] } }
