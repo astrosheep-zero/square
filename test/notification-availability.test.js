@@ -43,15 +43,15 @@ async function httpRoute(t, receive) {
 
 const bodyList = result => result.activities.map(item => item.body);
 
-test('with no SDK, join gives a manual action and CLI express still lands once with its ID', async t => {
+test('Keiyaku join explains wakes without a wait loop, and missing SDK does not block express', async t => {
   const { square, identity, cliEnv } = await fixture(t);
   const { world, akuId } = identity('bob', 1).wakeAddress.address;
   const bobEnv = { ...cliEnv, KEIYAKU_ACTOR_WORLD: world, KEIYAKU_ACTOR_ID: akuId };
   const bob = (...args) => run(withName(square.location, 'Bob', args), { env: bobEnv });
   const joined = bob('join');
   assert.equal(joined.status, 0, joined.stderr);
-  assert.match(joined.stdout, /mentions and replies can request a Keiyaku wake/);
-  assert.match(joined.stdout, /^square .* perceive --wait 30m$/m);
+  assert.match(joined.stdout, /mentions and replies can request a Keiyaku wake.*when no notification arrives/);
+  assert.doesNotMatch(joined.stdout, /\bwait\b/);
 
   const landed = run(withName(square.location, 'Alice', ['--owner', 'test:alice', 'express', 'One original body', '--mention', 'Bob']), { env: cliEnv });
   assert.equal(landed.status, 0, landed.stderr);

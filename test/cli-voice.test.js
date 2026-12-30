@@ -51,5 +51,5 @@ test('a capped express keeps the exact stdin bytes and points at done', async ()
   assert.equal(capped.status, 1, capped.stdout + capped.stderr);
   assert.match(capped.stdout, /✕ you’ve reached your speaking cap — 1\/1 spoken/);
   assert.equal(fs.readFileSync(draftPathFrom(capped.stdout), 'utf8'), raw);
-  assert.match(capped.stdout, /done\n$/);
+  assert.match(capped.stdout, /· your words stay unsent; use done to step out\n$/);
 });

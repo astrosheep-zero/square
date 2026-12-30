@@ -37,10 +37,10 @@ test('inbox is a bounded, ordered snapshot without notification internals', asyn
 
   const overMaximum = run(['inbox', '--limit', '101', '--for-owner', 'codex:inbox-snapshot'], { env });
   assert.equal(overMaximum.status, 2);
-  assert.equal(overMaximum.stderr, "✕ --limit is capped at 100\nsquare inbox --for-owner 'codex:inbox-snapshot' --limit 100\n");
+  assert.equal(overMaximum.stderr, '✕ limit is capped at 100\n· use inbox with a single limit up to 100\n');
 
   const duplicateLimit = run(['inbox', '--for-owner', 'codex:inbox-snapshot', '--limit', '2', '--limit', '3'], { env });
   assert.equal(duplicateLimit.status, 2);
-  assert.equal(duplicateLimit.stderr, "✕ inbox accepts one --limit\nsquare inbox --for-owner 'codex:inbox-snapshot' --limit 100\n");
+  assert.equal(duplicateLimit.stderr, '✕ inbox accepts one limit\n· use inbox with a single limit up to 100\n');
   assert.equal(files.length, names.length);
 });

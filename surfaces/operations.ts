@@ -1,40 +1,34 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { z } from 'zod/v4';
-import { DEFAULT_LIST_DEPTH, DEFAULT_LIST_LIMIT, PERCEIVE_DEFAULT_LIMIT } from '../core/square-core.js';
 import { attentionShape, body, buildShape, checkReplace, expressShape, historyShape, issueText, joinShape, listShape, location, muteShape,
-  participant, perceiveShape, requiredParticipant, toolInvocation, viewer, type AttentionInput, type ExpressInput, type HistoryQuery, type PerceiveOptions } from '../core/operation-inputs.js';
-import { parseParticipantList, type Owner, type WakeAddress } from '../core/model.js';
+  participant, perceiveShape, requiredParticipant, viewer, type AttentionInput, type ExpressInput, type PerceiveOptions } from '../core/operation-inputs.js';
+import { parseParticipantList, SquareError, type Owner, type WakeAddress } from '../core/model.js';
 import { BUILD_HINT } from '../core/hints.js';
 import { enclosingSquareDir } from '../core/neutral.js';
 import { akumaDeliveryOwner, requireAkumaActor } from '../core/owner.js';
 import type { Square } from '../api/square-api.js';
 import type { DiscoveryResult, ExpressResult, HistoryResult, JoinResult, LifecycleResult, ListenerChangeResult, MuteResult, OperationControl, PerceiveResult, SquareBuildInput, StatusResult } from '../api/types.js';
 
-export type PresentationSurface = 'cli' | 'tool';
 export type Input = Record<string, unknown>;
-export interface Suggestion { operation: string; args?: Input; owner?: string; help?: true; absoluteLocation?: true }
-interface Scene { surface?: PresentationSurface }
 interface OperationText {
   build(result: Awaited<ReturnType<typeof buildSquare>>): string;
-  list(result: DiscoveryResult, projection: Scene & { now: number; depth: number; limit: number; ownerFlag?: Owner }): string;
-  join(result: JoinResult, owner?: Owner, surface?: PresentationSurface): string;
-  express(result: ExpressResult, owner?: Owner, surface?: PresentationSurface): string;
-  perceive(result: PerceiveResult, options: PerceiveOptions, owner?: Owner, surface?: PresentationSurface, host?: StatusResult): string;
-  history(location: string, result: HistoryResult, options: Scene & { query: HistoryQuery }): string | undefined;
+  list(result: DiscoveryResult, options: { now: number }): string;
+  join(result: JoinResult): string;
+  express(result: ExpressResult): string;
+  perceive(result: PerceiveResult, options: PerceiveOptions, host?: StatusResult): string;
+  history(location: string, result: HistoryResult): string;
   attention(location: string, state: AttentionInput['state'], result: ListenerChangeResult): string | undefined;
   done(result: LifecycleResult): string;
-  status(location: string, result: StatusResult, options: Scene): string;
+  status(location: string, result: StatusResult): string;
   mute(location: string | undefined, result: MuteResult | Pick<MuteResult, 'mutedUntil'>): string;
   perceiveProgress(replaced: boolean): string;
   perceiveStopped(location: string): string;
 }
 type Identity = () => { owner?: Owner; wakeAddress?: WakeAddress };
 type OpenSquare = (control?: OperationControl) => Promise<Square>;
-export type ExpressFromCli = (open: OpenSquare, input: ExpressionInput, identity: Identity, ownerFlag?: Owner, invalidReply?: string) => Promise<string>;
+export type ExpressFromCli = (open: OpenSquare, input: ExpressionInput, identity: Identity, invalidReply?: SquareError) => Promise<string>;
 export interface OperationBinding {
   api: typeof import('../api/square-api.js');
-  surface: PresentationSurface;
+  surface: 'cli' | 'tool';
   identity: Identity;
   text: OperationText;
   expressFromCli?: ExpressFromCli;
@@ -42,18 +36,16 @@ export interface OperationBinding {
   cwd?: string;
   ledgerLocation?: string;
   clock: () => number;
-  ownerFlag?: Owner;
-  opened?: (location: string) => void;
   exit?: (code: number) => void;
   progress?: (text: string) => void;
 }
 
 type Coordinates = { location?: string; as?: string };
-type FieldHint = { short?: string; preferShort?: boolean; flag?: string; positional?: boolean; value?: string; bare?: boolean; repeat?: boolean; split?: (value: string) => string[]; once?: boolean };
+type FieldHint = { short?: string; flag?: string; positional?: boolean; value?: string; repeat?: boolean; split?: (value: string) => string[]; once?: boolean };
 interface CliHints {
   fields?: Record<string, FieldHint>;
   prepare?: (input: Input, stdinIsTTY: boolean) => void;
-  invalid?: (input: Input, error: z.ZodError, binding: OperationBinding) => Promise<string> | undefined;
+  invalid?: (input: Input, error: SquareError, binding: OperationBinding) => Promise<string> | undefined;
   interrupted?: (location: string, text: OperationText) => string;
 }
 interface Projection {
@@ -72,9 +64,9 @@ interface Operation extends CliHints {
   run(binding: OperationBinding, args: Input, control: OperationControl): Promise<string>;
 }
 
-const fromHint = { split: parseParticipantList, bare: true, value: 'names' };
+const fromHint = { split: parseParticipantList, value: 'names' };
 const bodyHint = { positional: true, value: 'body | -' };
-const idHint = { value: 'activity-ids', bare: true };
+const idHint = { value: 'activity-ids' };
 
 function operation<S extends z.ZodRawShape, C extends z.ZodRawShape = {}>(
   name: string, summary: string, shape: S, hints: CliHints & {
@@ -99,21 +91,27 @@ function operation<S extends z.ZodRawShape, C extends z.ZodRawShape = {}>(
     async run(binding, args, control) { return await run(binding, args as Parameters<typeof run>[1], control) ?? ''; } };
 }
 
+export function inputFailure(error: z.ZodError): SquareError {
+  const [issue] = error.issues;
+  if (error.issues.length === 1 && issue.path[0] === 'reply')
+    return new SquareError('invalid_args', issue.message, { reason: 'invalid_reply', activityUnsent: true });
+  return new SquareError('invalid_args', issueText(error));
+}
+
 function open(binding: OperationBinding, location: string | undefined, control?: OperationControl) {
   return binding.api.Square.at({ cwd: binding.cwd, path: location, ledgerLocation: binding.ledgerLocation, clock: binding.clock }, control);
 }
 async function inSquare(binding: OperationBinding, args: Coordinates, control: OperationControl,
-  work: (square: Square, location: string) => Promise<string | undefined>, trackLocation = true,
+  work: (square: Square, location: string) => Promise<string | undefined>,
 ) {
   const square = await open(binding, args.location, control);
-  if (trackLocation) binding.opened?.(square.location);
   try { return await work(square, binding.surface === 'cli' ? args.location! : square.location); }
   finally { await square.close(); }
 }
 
 type ExpressionInput = Coordinates & Omit<ExpressInput, 'metadata' | 'reply'> & { metadata?: string; reply?: string };
-function cliExpression(binding: OperationBinding, input: ExpressionInput, invalidReply?: string): Promise<string> {
-  return binding.expressFromCli!(control => open(binding, input.location, control), input, binding.identity, binding.ownerFlag, invalidReply);
+function cliExpression(binding: OperationBinding, input: ExpressionInput, invalidReply?: SquareError): Promise<string> {
+  return binding.expressFromCli!(control => open(binding, input.location, control), input, binding.identity, invalidReply);
 }
 
 export async function buildSquare(api: OperationBinding['api'], input: SquareBuildInput, control?: OperationControl) {
@@ -144,10 +142,9 @@ export const OPERATIONS: readonly Operation[] = [
     let identity: ReturnType<Identity> = {};
     try { identity = binding.identity(); }
     catch (error) { if (binding.surface !== 'cli') throw error; }
-    const { cwd, ledgerLocation, clock, surface } = binding;
+    const { cwd, ledgerLocation, clock } = binding;
     const result = await binding.api.discover({ cwd }, { ...options, owner: identity.owner, worldRoot: discoveryWorldRoot(identity), ledgerLocation, clock }, control);
-    return binding.text.list(result, { now: clock(), depth: options.depth ?? DEFAULT_LIST_DEPTH,
-      limit: options.limit ?? DEFAULT_LIST_LIMIT, surface, ownerFlag: binding.ownerFlag });
+    return binding.text.list(result, { now: clock() });
   }),
   // The dedicated CLI build keeps stdin and CLI-only --force.
   operation('build', 'Create a new square from Markdown without joining or replacing anything. Prefer .square/<name>.square so list discovers it.', buildShape,
@@ -161,7 +158,7 @@ export const OPERATIONS: readonly Operation[] = [
     inSquare(binding, { location }, control, async square => {
       const identity = binding.identity();
       const result = await square.join(binding.api.requireJoinName(as), { ...identity, owner: binding.api.requireOwner(identity.owner), ...options }, control);
-      return binding.text.join(result, binding.ownerFlag, binding.surface);
+      return binding.text.join(result);
     })),
   operation('express', 'Speak or act in the square. Plain words, half-formed ideas and *actions* all belong here. Said to no one in particular, your words reach those who listen to you.', expressShape,
   { as: participant, fields: { body: bodyHint, mentions: { flag: '--mention', repeat: true, value: 'name', split: name => name === '' ? [] : [name] }, reply: { value: 'activity-id' }, force: { short: '-f' }, metadata: { value: 'json' } },
@@ -169,21 +166,20 @@ export const OPERATIONS: readonly Operation[] = [
     prepare(input, tty) { if (input.body === undefined && input.metadata === undefined && !tty) input.body = '-'; },
     cliCheck(input, issue) { if (input.body === undefined && input.metadata === undefined) issue('body', 'is required unless metadata is supplied'); },
     invalid(input, error, binding) {
-      // An invalid reply still owes the CLI a draft and an executable repair, without sending anything.
-      if (error.issues.length === 1 && error.issues[0].path[0] === 'reply') return cliExpression(binding, input, issueText(error));
+      // Preserve the raw draft even when the reply fails schema validation.
+      if (error.facts?.reason === 'invalid_reply') return cliExpression(binding, input, error);
     },
   }, (binding, input, control) => {
     if (binding.surface === 'cli') return cliExpression(binding, input);
     const { body, as, location, metadata: _metadata, ...options } = input;
     return inSquare(binding, { location }, control, async square => binding.text.express(
-      await (await binding.api.selectOwnSeat(square, binding.identity().owner, as)).express(body, options, control), binding.ownerFlag, binding.surface));
+      await (await binding.api.selectOwnSeat(square, binding.identity().owner, as)).express(body, options, control)));
   }),
   operation('perceive', 'Take in what reached you since you last looked: mentions, replies, and words from those you listen to.', perceiveShape,
-  { as: participant, fields: { ids: idHint, from: fromHint, wait: { bare: true, value: 'duration' } }, check: checkReplace,
+  { as: participant, fields: { ids: idHint, from: fromHint, wait: { value: 'duration' } }, check: checkReplace,
     interrupted: (location, text) => text.perceiveStopped(location),
-  }, (binding, { location, as, ...args }, control) => {
-    const options = { ...args, limit: args.limit ?? PERCEIVE_DEFAULT_LIMIT };
-    return inSquare(binding, { location }, control, async square => {
+  }, (binding, { location, as, ...options }, control) =>
+    inSquare(binding, { location }, control, async square => {
       const result = await (await binding.api.selectOwnSeat(square, binding.identity().owner, as)).perceive(options, {
         ...control, onProgress(progress) {
           control.onProgress?.(progress);
@@ -193,14 +189,13 @@ export const OPERATIONS: readonly Operation[] = [
       });
       binding.exit?.(result.reason === 'already-active' || result.reason === 'capped' ? 1 : 0);
       const host = await square.status({}, control).catch(() => undefined);
-      return binding.text.perceive(result, options, binding.ownerFlag, binding.surface, host);
-    });
-  }),
+      return binding.text.perceive(result, options, host);
+    })),
   operation('history', 'Look back at what was said without taking anything in.', historyShape,
-  { fields: { ids: idHint, context: { short: '-C', preferShort: true }, from: { ...fromHint, bare: false },
+  { fields: { ids: idHint, context: { short: '-C' }, from: fromHint,
     after: { value: 'id-or-time' }, before: { value: 'id-or-time' }, to: { value: 'name' } } },
   (binding, { location, as: _as, ...query }, control) => inSquare(binding, { location }, control, async (square, location) =>
-    binding.text.history(location, await square.history(query, control), { query, surface: binding.surface }))),
+    binding.text.history(location, await square.history(query, control)))),
   operation('attention', 'Turn toward someone or away from them: listen, ignore, or return to neutral.', attentionShape,
   { as: participant, fields: { target: { positional: true, value: 'participant' } }, projections: [
     { name: 'listen', fixed: { state: 'listen' }, summary: "Turn an ear toward one participant's future activity." },
@@ -219,79 +214,22 @@ export const OPERATIONS: readonly Operation[] = [
     as: viewer,
   }, (binding, { location, as }, control) => inSquare(binding, { location }, control, async (square, location) => {
     const viewer = (await binding.api.selectOwnSeat(square, binding.identity().owner, as, { optional: true }))?.name;
-    return binding.text.status(location, await square.status({ viewer }, control), { surface: binding.surface });
+    return binding.text.status(location, await square.status({ viewer }, control));
   })),
   operation('mute', 'Pause or resume automatic notifications. Whatever reaches you stays waiting for perceive.', muteShape,
   { location: 'Path to the .square file. Omit to set the hold for the entire ledger.', as: participant,
-    fields: { duration: { positional: true, bare: true, value: 'duration | off' } },
+    fields: { duration: { positional: true, value: 'duration | off' } },
     check({ location, as }, issue) { if (location === undefined && as !== undefined) issue('as', 'needs a square location for mute'); },
   }, async (binding, { location, as, duration }, control) => {
     if (location === undefined) return binding.text.mute(undefined,
       await binding.api.muteDeliveryLedger({ duration, ledgerLocation: binding.ledgerLocation, clock: binding.clock }, control));
     return inSquare(binding, { location }, control, async (square, location) => binding.text.mute(location,
-      await (await binding.api.selectOwnSeat(square, binding.identity().owner, as)).mute({ duration }, control)), false);
+      await (await binding.api.selectOwnSeat(square, binding.identity().owner, as)).mute({ duration }, control)));
   }),
 ];
 
-export function fieldFlag(field: string): string {
+function fieldFlag(field: string): string {
   return `--${field.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`;
-}
-
-export function spellField(operation: string, field: string, surface: PresentationSurface = 'cli'): string {
-  return surface === 'tool' ? field
-    : CLI_OPERATIONS.find(cli => cli.operation.name === operation)?.fields.find(option => option.key === field)?.flag ?? fieldFlag(field);
-}
-
-export function spellAction({ operation, args, owner, help, absoluteLocation }: Suggestion, surface: PresentationSurface = 'cli'): string {
-  const { location, as, ...options } = args ?? {};
-  if (surface === 'tool') return help ? '' // Tools expose their help in the schema, not as an invocation.
-    : toolInvocation(operation, { location: typeof location === 'string' && !absoluteLocation ? displayPath(location) : location, as, ...options });
-  const cli = CLI_OPERATIONS.find(cli => (cli.operation.name === operation || cli.names.includes(operation))
-    && Object.entries(cli.fixed ?? {}).every(([key, value]) => options[key] === value));
-  const prefix = ['square'];
-  if (typeof location === 'string') {
-    const resolve = as !== undefined && !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(location);
-    prefix.push(fieldFlag('location'), quoteShell(resolve ? path.resolve(location) : location));
-  }
-  if (typeof as === 'string') prefix.push(fieldFlag('as'), quoteShell(as));
-  if (owner !== undefined) prefix.push('--owner', quoteShell(owner));
-  const flags: string[] = help ? ['--help'] : [];
-  const positional: string[] = [];
-  for (const [key, value] of Object.entries(options)) {
-    if (value === undefined || value === false || Object.hasOwn(cli?.fixed ?? {}, key)) continue;
-    const field = cli?.fields.find(option => option.key === key);
-    const flag = (field?.preferShort ? field.short : field?.flag) ?? fieldFlag(key);
-    if (value === true) { flags.push(flag); continue; }
-    const values = Array.isArray(value) && field?.repeat && value.length > 0 ? value : [value];
-    for (const entry of values) {
-      const text = String(entry);
-      const quoted = typeof entry === 'number' || text === '-' || /^(act\/\d+|\d+)$/.test(text)
-        || field?.bare && /^[\p{L}\p{M}\p{N}_.,/@-]+$/u.test(text) ? text : quoteShell(text);
-      const looksLikeFlag = text.startsWith('--') || text === '-h' || cli?.fields.some(option => text === option.short);
-      if (field?.positional) positional.push(...looksLikeFlag ? ['--', quoted] : [quoted]);
-      else flags.push(...looksLikeFlag ? [`${flag}=${quoted}`] : [flag, quoted]);
-    }
-  }
-  const command = cli === undefined || cli.names.includes(operation) ? operation : cli.name;
-  return [...prefix, command, ...flags, ...positional].join(' ');
-}
-
-export function displayPath(squarePath: string, cwd = process.cwd()): string {
-  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(squarePath)) return squarePath;
-  if (!path.isAbsolute(squarePath)) return squarePath.split(path.sep).join('/');
-  const comparableCwd = fs.realpathSync.native(cwd);
-  let comparableSquarePath = squarePath;
-  try {
-    comparableSquarePath = fs.realpathSync.native(squarePath);
-  } catch {
-    // Some error outputs name a path before it exists; lexical comparison remains useful there.
-  }
-  const relative = path.relative(comparableCwd, comparableSquarePath);
-  return (relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) ? relative : squarePath).split(path.sep).join('/');
-}
-
-export function quoteShell(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 export const CLI_OPERATIONS = OPERATIONS.flatMap(operation => operation.projections.map(projection => {

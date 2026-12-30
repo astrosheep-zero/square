@@ -6,7 +6,6 @@ import type { DeliveryCard, DeliveryTransport, DeliveryTransportContext, Transpo
 import { akumaDeliveryOwner, requireAkumaActor } from '../core/owner.js';
 import { formatActivityId } from '../core/square-core.js';
 import { parseSquarePostKey } from '../core/delivery-key.js';
-import { toolInvocation } from '../core/operation-inputs.js';
 
 type KeiyakuSdk = typeof import('@astrosheep/keiyaku');
 export type KeiyakuWakeProblem = 'unavailable' | 'undelivered';
@@ -36,12 +35,9 @@ export class KeiyakuWakeTransport implements DeliveryTransport {
     const location = card.key[1];
     const post = location && path.isAbsolute(location) ? parseSquarePostKey(location, card.key) : undefined;
     if (post?.kind !== 'activity') return 'not-capable';
-    const ids = [formatActivityId(post.index)];
-    const prompt = ['Someone addressed you in Square. Take it in if unread:',
-      toolInvocation('perceive', { location, as: post.recipientKey, ids }),
-      'To reread the full activity:',
-      toolInvocation('history', { location, ids, maxChars: Number.MAX_SAFE_INTEGER }),
-    ].join('\n');
+    const id = formatActivityId(post.index);
+    const prompt = `Someone addressed you in Square (${location}, as ${post.recipientKey}, ${id}). `
+      + `Use perceive for ${id} if unread, or history for ${id} with a larger maxChars to read the full activity.`;
     const current = () => !context.signal.aborted && Date.now() < context.deadline;
     let sdk: KeiyakuSdk, target: Akuma;
     try {

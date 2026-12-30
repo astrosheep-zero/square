@@ -159,7 +159,7 @@ test('a metadata-only card receipt leaves the structured activity unread until e
   const session = await ledger.session(`b:${root}`);
   const claim = await ledger.claimPresentation(session.owner, { generation: session.generation, budgetChars: 4000 });
   assert.match(claim.cards[0].text, /structured activity/);
-  assert.match(claim.cards[0].text, new RegExp(`history .*${sent.activity.id}`));
+  assert.ok(claim.cards[0].text.includes(`Use history for ${sent.activity.id} to find the structured activity.`));
   assert.doesNotMatch(claim.cards[0].text, /hidden structured data/);
   assert.equal(await claim.settle('presented'), true);
   await square.join('Alice', { owner: `a:${root}` });

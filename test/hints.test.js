@@ -346,7 +346,7 @@ test('boundary and error states (deduplicated, behind, throttled, capped, empty 
   // Capped refusal -> no B/C hint in rendered lines.
   let cappedErr;
   await assert.rejects(() => alice.express('another'), (err) => { cappedErr = err; return err instanceof SquareError && err.code === 'capped'; });
-  const cappedText = renderFailureLines(cappedErr, { squarePath: '.square/s.square', name: 'Alice' }).join('\n');
+  const cappedText = renderFailureLines(cappedErr).join('\n');
   assert.equal(cappedText.includes(EXPRESS_CROWD_MENTION_HINT), false);
 
   // Capped participant perceiving a crowd mention -> terminalStatus === 'capped' -> no B/C hint.
@@ -364,10 +364,10 @@ test('boundary and error states (deduplicated, behind, throttled, capped, empty 
   await b2.express('ping @Alice', { mentions: ['Alice'] });
   let throttledErr;
   await assert.rejects(() => a2.express('too fast', { noWait: true, force: true }), (err) => { throttledErr = err; return err.code === 'throttled'; });
-  assert.doesNotMatch(renderFailureLines(throttledErr, { squarePath: '.square/s.square', name: 'Alice' }).join('\n'), /asterisks|crowd|heavy dumps/);
+  assert.doesNotMatch(renderFailureLines(throttledErr).join('\n'), /asterisks|crowd|heavy dumps/);
 
   clock.advance(UNREAD_BLOCK_GRACE_MS + 1000);
   let behindErr;
   await assert.rejects(() => a2.express('behind'), (err) => { behindErr = err; return err.code === 'behind'; });
-  assert.doesNotMatch(renderFailureLines(behindErr, { squarePath: '.square/s.square', name: 'Alice' }).join('\n'), /asterisks|crowd|heavy dumps/);
+  assert.doesNotMatch(renderFailureLines(behindErr).join('\n'), /asterisks|crowd|heavy dumps/);
 });

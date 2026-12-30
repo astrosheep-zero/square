@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { sameName } from '../core/model.js';
 import { truncateChars } from '../core/neutral.js';
 import { participantIdentity } from '../core/square-values.js';
@@ -5,9 +7,20 @@ import { MAX_IDENTITY_SET_SIZE, type Perception } from '../core/square-core.js';
 import { formatRelativeTime } from '../core/time.js';
 import type { Activity, UnreadActivitySummary, ParticipantSummary } from '../api/types.js';
 import { style } from './tty-style.js';
-import { displayPath } from './operations.js';
 
-export { displayPath, quoteShell, spellAction, spellField, type PresentationSurface } from './operations.js';
+function displayPath(squarePath: string): string {
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(squarePath)) return squarePath;
+  if (!path.isAbsolute(squarePath)) return squarePath.split(path.sep).join('/');
+  const comparableCwd = fs.realpathSync.native(process.cwd());
+  let comparableSquarePath = squarePath;
+  try {
+    comparableSquarePath = fs.realpathSync.native(squarePath);
+  } catch {
+    // Some error outputs name a path before it exists; lexical comparison remains useful there.
+  }
+  const relative = path.relative(comparableCwd, comparableSquarePath);
+  return (relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) ? relative : squarePath).split(path.sep).join('/');
+}
 
 interface HeaderOptions {
   participantCount?: number;

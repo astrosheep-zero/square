@@ -1,15 +1,10 @@
 import * as api from '../api/square-api.js';
-import { issueText } from '../core/operation-inputs.js';
-import type { CLI_OPERATIONS, Input, OperationBinding } from '../surfaces/operations.js';
-import { spellAction } from '../surfaces/presentation.js';
+import { inputFailure, type CLI_OPERATIONS, type Input, type OperationBinding } from '../surfaces/operations.js';
 import { operationText } from '../surfaces/operation-presentation.js';
-import { type CommandSpec, commandClock, commandIdentity, fail, readStdin } from './context.js';
+import { type CommandSpec, commandClock, commandIdentity, fail, missingLocation, readStdin, usage } from './context.js';
 import { expressFromCli } from './express-presentation.js';
 
 type CliOperation = typeof CLI_OPERATIONS[number];
-function unknownOption(command: string, option: string): never {
-  fail(`✕ ${command} does not know ${option}\nsquare ${command} --help`);
-}
 
 export function operationCommand({ operation, fields, fixed }: CliOperation): CommandSpec<Input, string> {
   const positional = fields.find(field => field.positional);
@@ -19,7 +14,6 @@ export function operationCommand({ operation, fields, fixed }: CliOperation): Co
       const input: Input = { ...fixed };
       if (context.squarePath !== undefined && operation.cliSchema.shape.location) input.location = context.squarePath;
       if (context.name !== undefined && operation.cliSchema.shape.as) input.as = context.name;
-      const refuse = (message: string) => fail(`✕ ${message}\nsquare ${context.command} --help`);
       let literal = false;
       for (let index = 0; index < argv.length; index++) {
         const word = argv[index];
@@ -28,19 +22,19 @@ export function operationCommand({ operation, fields, fixed }: CliOperation): Co
         const flag = equals < 0 ? word : word.slice(0, equals);
         const field = literal ? undefined : options.find(field => field.flag === flag || field.short === flag);
         if (field === undefined) {
-          if (!literal && word.startsWith('-') && word !== '-') unknownOption(context.command, word);
-          if (positional === undefined || Object.hasOwn(input, positional.key)) refuse(`${context.command} does not know ${word}`);
-          input[positional!.key] = word;
+          if ((!literal && word.startsWith('-') && word !== '-') || positional === undefined || Object.hasOwn(input, positional.key))
+            usage(context.command, `${context.command} does not know ${word}`);
+          input[positional.key] = word;
           continue;
         }
-        if (field.once && Object.hasOwn(input, field.key)) refuse(`${context.command} accepts one ${flag}`);
+        if (field.once && Object.hasOwn(input, field.key)) usage(context.command, `${context.command} accepts one ${field.key}`);
         if (field.kind === 'boolean' && equals < 0) { input[field.key] = true; continue; }
         const value = equals < 0 ? argv[++index] : word.slice(equals + 1);
         if (value === undefined || (equals < 0 && (value.startsWith('--') || options.some(field => field.short === value))))
-          refuse(`missing value for ${flag}`);
+          usage(context.command, `missing value for ${field.key}`);
         if (field.kind === 'array') {
           const values = field.split?.(value) ?? value.split(',');
-          if (values.length === 0 && !field.repeat) refuse(`${flag} needs at least one value`);
+          if (values.length === 0 && !field.repeat) usage(context.command, `${field.key} needs at least one value`);
           input[field.key] = [...(input[field.key] as string[] | undefined ?? []), ...values];
         } else input[field.key] = field.kind === 'number' && /^-?\d+$/.test(value) ? Number(value) : value;
       }
@@ -51,19 +45,18 @@ export function operationCommand({ operation, fields, fixed }: CliOperation): Co
       const binding: OperationBinding = { api, surface: 'cli', text: operationText, expressFromCli, cwd: context.cwd,
         stdin: { tty: process.stdin.isTTY === true, read: readStdin },
         identity: () => commandIdentity(context.env, context.owner), clock: () => commandClock(context)(),
-        ledgerLocation: api.deliveryLedgerLocation(context.env, context.homeDir), ownerFlag: context.owner ?? context.env.SQUARE_OWNER,
+        ledgerLocation: api.deliveryLedgerLocation(context.env, context.homeDir),
         exit: code => { process.exitCode = code; }, progress: text => { process.stderr.write(`${text}\n`); } };
       const parsed = operation.cliSchema.safeParse(input);
       if (!parsed.success) {
-        const message = issueText(parsed.error);
+        const error = inputFailure(parsed.error);
         if (parsed.error.issues.some(issue => issue.path[0] === 'location'))
-          fail(`${message}\n✕ ${context.command} needs a square location\n${spellAction({ operation: 'ls' })}`);
-        const recovery = operation.invalid?.(input, parsed.error, binding);
+          fail(`${error.message}\n${missingLocation(context.command)}`);
+        const recovery = operation.invalid?.(input, error, binding);
         if (recovery !== undefined) return recovery;
-        fail(message);
+        fail(error.message);
       }
-      // Keep the caller's option order in CLI continuations; only the validated values run.
-      const args = { ...input, ...parsed.data };
+      const args = parsed.data;
       if (operation.interrupted === undefined) return operation.run(binding, args, {});
       const controller = new AbortController();
       const interrupt = () => controller.abort();

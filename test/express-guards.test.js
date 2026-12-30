@@ -106,7 +106,7 @@ test('direct mention and reply unread still block express, and listen traffic ne
     return error instanceof SquareError && error.code === 'behind';
   });
   assert.deepEqual(blockedError.facts.activitySummaries.map((item) => item.name), ['Cara']);
-  const refusalText = renderFailureLines(blockedError, { squarePath: 'test.square', name: 'Bob', surface: 'tool' }).join('\n');
+  const refusalText = renderFailureLines(blockedError).join('\n');
   assert.match(refusalText, /@Cara/);
   assert.doesNotMatch(refusalText, /@Alice/);
 

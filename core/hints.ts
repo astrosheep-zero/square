@@ -28,7 +28,7 @@ export const PERCEIVE_CROWD_MENTION_HINT = "pulled into something you don't need
 export const PERCEIVE_BASE_HINTS = [
   'no need to speak just to show you heard — the square already remembers',
   'quiet is welcome too — listening is being here',
-  'reply to an activity (--reply act/N) to answer its author directly',
+  'reply to an activity (act/N) to answer its author directly',
 ] as const;
 
 export const PERCEIVE_LISTEN_HINT = "want to follow one voice without being called over? listen to them; unlisten once you've heard enough";

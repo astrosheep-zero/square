@@ -1,6 +1,6 @@
 // Isolated from the default suite. Run with: npm run test:cli-process (builds, then this file).
-// Only nonfungible executable behavior lives here: real migration edges, replayable
-// CLI continuations, historical raw records, and filesystem-bounded list paging.
+// Only nonfungible executable behavior lives here: real migration edges, stable
+// continuation cues, historical raw records, and filesystem-bounded list paging.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,12 +14,6 @@ import { createArtifactPort, readSquareSnapshot, writeSquareFile } from '../../d
 import { Square, discover } from '../../dist/api/square-api.js';
 import { renderSquareList } from '../../dist/surfaces/operation-presentation.js';
 import { run, withPath, withName, persistSquare } from '../square-cli-helpers.js';
-
-function command(output, flag) {
-  const line = output.split('\n').find((value) => value.startsWith('square --location') && value.includes(flag));
-  assert.ok(line, output);
-  return line;
-}
 
 test('migrate prints the offline edge and leaves malformed bytes and the ledger untouched', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'square-migrate-cli-'));
@@ -52,7 +46,7 @@ test('migrate prints the offline edge and leaves malformed bytes and the ledger 
   assert.equal(fs.existsSync(ledger), false);
 });
 
-test('perceive continuation replays the sender filter and excludes the distractor', async (t) => {
+test('perceive counts only remaining matches and continues with the same filters', async (t) => {
   const file = await persistSquare(async ({ square, body }) => {
     await square.join('Alice', { owner: body });
     const bob = (await square.join('Bob', { owner: body })).participant;
@@ -69,11 +63,12 @@ test('perceive continuation replays the sender filter and excludes the distracto
   assert.equal(first.status, 0, first.stderr);
   assert.match(first.stdout, /bob first @Alice/);
   assert.doesNotMatch(first.stdout, /dan aside/);
-  assert.match(command(first.stdout, '--from'), /--from Bob,Cara --mention --limit 1/);
+  assert.match(first.stdout, /· 1 matching activity remains — perceive again to take in more\n$/);
 
   const second = run(withName(file, 'Alice', args), { env: { SQUARE_NOW_MS: '11000' } });
   assert.equal(second.status, 0, second.stderr);
   assert.match(second.stdout, /cara next @Alice/);
+  assert.match(second.stdout, /· perceive with wait to stay available for new activity\n$/);
   assert.doesNotMatch(second.stdout, /bob first @Alice/);
   assert.doesNotMatch(second.stdout, /dan aside/);
 });
@@ -92,7 +87,7 @@ test('history search keeps a stable older continuation and clips individual bodi
   assert.equal(newer.status, 0, newer.stderr);
   assert.match(newer.stdout, /act\/2/);
   assert.doesNotMatch(newer.stdout, /act\/1/);
-  assert.ok(command(newer.stdout, '--before').includes("--search '/schema\\s+v3/' --limit 1 --before act/2"));
+  assert.match(newer.stdout, /· more history available — use history with before act\/2\n$/);
 
   const older = run(withPath(file, ['history', '--search', '/schema\\s+v3/', '--before', 'act/2', '--limit', '1']), { env: { SQUARE_NOW_MS: '50000' } });
   assert.equal(older.status, 0, older.stderr);
@@ -156,7 +151,7 @@ test('list orders depth and cursor paging, then reports a bounded uncertain walk
   assert.equal(first.status, 0, first.stderr);
   assert.match(first.stdout, /\.square\/alpha\.square/);
   assert.doesNotMatch(first.stdout, /beta\.square/);
-  assert.match(first.stdout, /square list --depth 4 --limit 1 --after '\.square\/alpha\.square'/);
+  assert.match(first.stdout, /· 1 more square — use list with after \.square\/alpha\.square\n$/);
   const second = run(['list', '--limit', '1', '--after', '.square/alpha.square'], { cwd });
   assert.equal(second.status, 0, second.stderr);
   assert.match(second.stdout, /\.square\/dir\/beta\.square/);
@@ -180,10 +175,10 @@ test('list orders depth and cursor paging, then reports a bounded uncertain walk
   const discovered = await discover({ cwd: root }, { limit: 1 });
   assert.deepEqual({ stopped: discovered.stopped, remaining: discovered.remaining, next: discovered.next },
     { stopped: true, remaining: 1, next: '.square/a-left.square' });
-  const rendered = renderSquareList(discovered, { now: 1000, depth: 4, limit: 1 });
+  const rendered = renderSquareList(discovered, { now: 1000 });
   assert.match(rendered, /more squares/);
   assert.match(rendered, /the walk stopped early/);
-  assert.match(rendered, /square list --depth 4 --limit 1 --after '\.square\/a-left\.square'/);
+  assert.match(rendered, /^· more squares — use list with after \.square\/a-left\.square$/m);
 });
 
 test('history names a historical read only when IDs are supplied', async (t) => {

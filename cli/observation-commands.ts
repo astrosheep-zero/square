@@ -1,4 +1,3 @@
-import path from 'node:path';
 import { once } from 'node:events';
 import { runAntigravityHook, type AntigravityBoundary } from '../hosts/antigravity-hook.js';
 import { runClaudeMod } from '../hosts/claude-mod.js';
@@ -7,7 +6,6 @@ import { runCodexWatch } from '../hosts/codex-watch.js';
 import { isSquareError } from '../core/model.js';
 import { truncateChars } from '../core/neutral.js';
 import type { ActivityId, StreamStart } from '../api/types.js';
-import { quoteShell, spellAction } from '../surfaces/presentation.js';
 import { inbox, PAGE_CAP, formatActivityId, parseActivityId } from '../api/square-api.js';
 import { type CommandSpec, withSquare, squareInput, fail, parseBoundedLimit, parseNonNegativeInteger, readStdin, requireSquarePath, requireValue, usage } from './context.js';
 
@@ -26,15 +24,15 @@ export const streamCommand: CommandSpec<StreamIntent> = {
         forName = requireValue(argv, index, argv[index]);
         index += 1;
       } else if (argv[index] === '--last') {
-        if (after !== undefined) fail('Invalid stream options: --last and --after cannot be combined.');
-        last = parseNonNegativeInteger(requireValue(argv, index, argv[index]), '--last');
-        if (last > PAGE_CAP) fail(`Invalid --last: maximum is ${PAGE_CAP}.`);
+        if (after !== undefined) fail('Invalid stream options: last and after cannot be combined.');
+        last = parseNonNegativeInteger(requireValue(argv, index, argv[index]), 'last');
+        if (last > PAGE_CAP) fail(`Invalid last: maximum is ${PAGE_CAP}.`);
         hasLast = true;
         index += 1;
       } else if (argv[index] === '--after') {
-        if (hasLast) fail('Invalid stream options: --last and --after cannot be combined.');
+        if (hasLast) fail('Invalid stream options: last and after cannot be combined.');
         const cursor = parseActivityId(requireValue(argv, index, argv[index]));
-        if (cursor === undefined) fail('Invalid --after: expected an activity id like act/12');
+        if (cursor === undefined) fail('Invalid after: expected an activity id like act/12');
         after = formatActivityId(cursor);
         index += 1;
       } else usage(context.command);
@@ -45,7 +43,7 @@ export const streamCommand: CommandSpec<StreamIntent> = {
   async execute(intent, context) {
     const squarePath = requireSquarePath(context);
     if (!intent.ndjson) {
-      process.stderr.write(`✕ interactive stream was removed\nsquare --location ${quoteShell(/^[A-Za-z][A-Za-z0-9+.-]*:/.test(squarePath) ? squarePath : path.resolve(context.cwd, squarePath))} stream --ndjson\n`);
+      process.stderr.write('✕ interactive stream was removed\n· use stream with ndjson for structured output\n');
       process.exitCode = 2;
       return;
     }
@@ -94,10 +92,10 @@ export const inboxCommand: CommandSpec<InboxIntent, string> = {
       }
       else usage(context.command);
     }
-    if (!owner) fail('inbox requires --for-owner <owner>.');
-    const retry = spellAction({ operation: 'inbox', args: { forOwner: owner, limit: PAGE_CAP } });
-    if (duplicateLimit) fail(`✕ inbox accepts one --limit\n${retry}`);
-    const limit = hasLimit ? parseBoundedLimit(limitValue, '--limit', PAGE_CAP, retry) : INBOX_DEFAULT_LIMIT;
+    if (!owner) fail('inbox requires forOwner.');
+    const hint = `· use inbox with a single limit up to ${PAGE_CAP}`;
+    if (duplicateLimit) fail(`✕ inbox accepts one limit\n${hint}`);
+    const limit = hasLimit ? parseBoundedLimit(limitValue, PAGE_CAP, hint) : INBOX_DEFAULT_LIMIT;
     return { owner, limit };
   },
   async execute(intent, context) {

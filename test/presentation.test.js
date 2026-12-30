@@ -21,26 +21,23 @@ test('public activity rendering keeps reply ids, multiline bodies, and presence'
 });
 
 test('active perceive calls explain the existing lease and point to replacement', () => {
-  const output = renderWatchAlreadyActive({ squarePath: '.square/PUBLIC.square', name: 'codex-155777a843b6' });
+  const output = renderWatchAlreadyActive({ name: 'codex-155777a843b6' });
   assert.match(output, /you are already perceiving/);
   assert.match(output, /active perceive is already running for @codex-155777a843b6/);
-  assert.match(output, /--replace lets a new perceive take over/);
-  assert.match(output, /perceive --wait 30m --replace$/);
+  assert.match(output, /· use perceive with wait and replace to take over$/);
 });
 
 test('quiet graduates with the idle length', () => {
-  const output = renderWatchStatus({ squarePath: '.square/PUBLIC.square', name: 'Alice',
-    showPerceiveHint: false, status: 'idle', idleMs: 5 * 60_000 });
-  assert.match(output, /^○ dust settles on the flagstones — 5m of quiet$/m);
+  const idle = { name: 'Alice', status: 'idle', idleMs: 5 * 60_000 };
+  assert.equal(renderWatchStatus({ ...idle, showPerceiveHint: false }), '○ dust settles on the flagstones — 5m of quiet');
+  assert.match(renderWatchStatus(idle), /· perceive with wait to keep listening$/);
 });
 
-test('capped and throttled output keeps their next actions', () => {
-  assert.match(
-    renderWatchStatus({ squarePath: '.square/PUBLIC.square', name: 'Alice', status: 'capped', ownActivityCount: 3, hardCap: 3 }),
-    /^✕ you’ve reached your speaking cap — 3\/3 spoken$/m
-  );
-  const throttled = renderFailureLines({ code: 'throttled', message: 'Alice is throttled', facts: { retryAfterMs: 60_000 } },
-    { squarePath: '.square/PUBLIC.square', name: 'Alice', retry: 'square express -' }).join('\n');
+test('quorum and speaking caps point to done, but throttling reports the wait', () => {
+  const capped = renderWatchStatus({ name: 'Alice', status: 'capped', ownActivityCount: 3, hardCap: 3 });
+  assert.match(capped, /^✕ you’ve reached your speaking cap — 3\/3 spoken\n· use done to step out$/);
+  assert.match(renderWatchStatus({ name: 'Alice', status: 'quorum' }), /· use done to step out$/);
+  const throttled = renderFailureLines({ code: 'throttled', message: 'Alice is throttled', facts: { retryAfterMs: 60_000 } }).join('\n');
   assert.match(throttled, /✕ the square is packed — shoulder to shoulder/);
   assert.match(throttled, /· a lull opens in 1m/);
 });
@@ -64,6 +61,7 @@ test('perceive hints stay quiet on the first ordinary message and rotate from 3,
   const at8 = perceiveHint({ ...base, perceivedBefore: 7, perceivedAfter: 8 });
   const at13 = perceiveHint({ ...base, perceivedBefore: 12, perceivedAfter: 13 });
   assert.equal(new Set([at3, at8, at13]).size, 3);
+  assert.equal(at13, 'reply to an activity (act/N) to answer its author directly');
   assert.equal(perceiveHint({ ...base, perceivedBefore: 3, perceivedAfter: 7 }), undefined);
   assert.equal(perceiveHint({ ...base, perceivedBefore: 12, perceivedAfter: 12 }), undefined);
 });

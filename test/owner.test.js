@@ -79,7 +79,7 @@ test('opaque owners compare exactly while harness encoding roundtrips reserved s
   await assert.rejects(inbox({}, undefined), { code: 'invalid_args' });
 });
 
-test('a plain terminal speaks under its local owner and explicit owner survives recovery commands', async t => {
+test('a plain terminal speaks under its local owner and an explicit owner cannot use its seat', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'square-owner-cli-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const file = path.join(root, 'test.square');
@@ -104,13 +104,16 @@ test('a plain terminal speaks under its local owner and explicit owner survives 
   const explicit = "script:owner's copy";
   const joined = run(['--owner', explicit, '--as', 'Script', 'join']);
   assert.equal(joined.status, 0, joined.stderr);
-  assert.match(joined.stdout, /--owner 'script:owner'\\''s copy' perceive --wait/);
+  assert.match(joined.stdout, /· perceive with wait to take in new activity/);
   const wrong = run(['--owner', explicit, '--as', 'me', 'express', 'keep this draft']);
   assert.equal(wrong.status, 2, wrong.stdout + wrong.stderr);
-  assert.match(wrong.stderr, /--owner 'script:owner'\\''s copy' join/);
+  assert.match(wrong.stderr, /@me is not held by this owner/);
+  assert.match(wrong.stderr, /· join this square first\n$/);
+  assert.equal(fs.readFileSync(wrong.stderr.match(/draft kept: (.+)/)[1], 'utf8'), 'keep this draft');
   const child = run(['--as', 'child', 'express', '-'], { CLAUDE_CODE_SESSION_ID: 'parent', CLAUDE_CODE_CHILD_SESSION: '1' }, 'piped child draft');
   assert.notEqual(child.status, 0);
-  assert.match(child.stderr, /incomplete/);
+  assert.match(child.stderr, /incomplete; provide an explicit owner/);
+  assert.match(child.stderr, /· correct the problem above before retrying\n$/);
   const draft = child.stderr.match(/draft kept: (.+)/)?.[1];
   assert.ok(draft, child.stderr);
   assert.equal(fs.readFileSync(draft, 'utf8'), 'piped child draft');

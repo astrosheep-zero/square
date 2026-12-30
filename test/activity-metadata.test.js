@@ -7,7 +7,6 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
 import { ACTIVITY_METADATA_MAX_BYTES } from '../dist/core/model.js';
-import { activityRetryCommand } from '../dist/cli/express-presentation.js';
 import { SQUARE_TOOLS } from '../dist/surfaces/square-tools.js';
 import { renderEventCli } from '../dist/surfaces/presentation.js';
 import { renderExpression } from '../dist/surfaces/operation-presentation.js';
@@ -130,7 +129,7 @@ test('stored say validation rejects blank bodies with empty metadata', async () 
     finally { await reopened.close(); }
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
-test('CLI metadata input and retry keep the original JSON without a body redirect', async () => {
+test('CLI metadata input lands without a body', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'square-metadata-cli-'));
   const location = path.join(root, 'metadata.square');
   const env = { ...process.env, CODEX_THREAD_ID: 'metadata-cli', PI_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', CLAUDE_CODE_CHILD_SESSION: '', OPENCODE_SESSION_ID: '', ANTIGRAVITY_CONVERSATION_ID: '', ANTIGRAVITY_ROOT_CONVERSATION_ID: '', PASEO_AGENT_ID: '' };
@@ -143,9 +142,6 @@ test('CLI metadata input and retry keep the original JSON without a body redirec
     const reopened = await Square.at({ path: location });
     try { assert.deepEqual((await reopened.history()).activities.at(-1)?.metadata, { cli: true }); }
     finally { await reopened.close(); }
-    const retry = activityRetryCommand(location, 'Alice', { metadataJson: '{"cli":true}', bodyProvided: false });
-    assert.match(retry, /--metadata '\{"cli":true\}'/);
-    assert.doesNotMatch(retry, / -$/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -168,7 +164,7 @@ test('directed perceive renders metadata-only activities without exposing metada
     const directed = await alice.express({ metadata, mentions: ['Bob'], force: true });
     assert.deepEqual(directed.activity.metadata, metadata);
 
-    const perceived = renderPerceiveOutcome(await bob.perceive(), {}, undefined, 'tool');
+    const perceived = renderPerceiveOutcome(await bob.perceive());
     assert.ok(perceived.includes(directed.activity.id));
     assert.match(perceived, /structured activity/);
     assert.doesNotMatch(perceived, /"nested"|"wake"|"values"/);

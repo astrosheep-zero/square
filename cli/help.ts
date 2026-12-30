@@ -117,9 +117,3 @@ export function helpRequest(rawArgs: string[]): { command?: string } | undefined
   }
   if (args.length > 1 && args.slice(1).some(isHelpFlag)) return { command: args[0] };
 }
-
-export function commandUsageHint(command: string | undefined): string {
-  return command !== undefined && definitionFor(command) !== undefined
-    ? `Run 'square ${command} --help' for usage.\n`
-    : "Run 'square --help' to list available commands.\n";
-}

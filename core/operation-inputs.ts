@@ -117,7 +117,3 @@ export function issueText(error: z.ZodError): string {
     }
   }).join('\n');
 }
-
-export function toolInvocation(operation: string, args: Record<string, unknown>): string {
-  return Object.values(args).every(value => value === undefined) ? operation : `${operation} ${JSON.stringify(args)}`;
-}

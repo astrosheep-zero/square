@@ -3,7 +3,7 @@ import { isSquareError } from '../core/model.js';
 import type { OperationError } from '../api/types.js';
 import { formatRefusal } from '../surfaces/presentation.js';
 import { renderFailureLines } from '../surfaces/operation-presentation.js';
-import { type CommandContext, withSquare, defaultContext, parseGlobalArgs } from './context.js';
+import { type CommandContext, withSquare, defaultContext, parseGlobalArgs, unknownCommand } from './context.js';
 import { executeRegisteredCommand, findCommand } from './commands.js';
 
 async function handleSquareError(error: unknown, context?: CommandContext): Promise<never> {
@@ -13,8 +13,8 @@ async function handleSquareError(error: unknown, context?: CommandContext): Prom
   const recovery = context === undefined || squarePath === undefined || context.command === 'migrate' ? undefined
     : await withSquare({ ...context, name: detail?.participant ?? context.name }, (square) => square.recovery(detail?.participant ?? context.name)).catch(() => undefined);
   const name = detail?.participant ?? recovery?.participant ?? context?.name;
-  const lines = renderFailureLines(error, { squarePath, name, owner: context?.owner ?? context?.env.SQUARE_OWNER });
-  if (error.code === 'conflict' && context?.command === 'build') lines.push('Pass -f to overwrite.');
+  const lines = renderFailureLines(error, { name });
+  if (error.code === 'conflict' && context?.command === 'build') lines.push('· use build with force to overwrite');
   if (squarePath === undefined) process.stderr.write(`${lines.join('\n')}\n`);
   else process.stderr.write(formatRefusal(squarePath, lines, {
     participantCount: recovery?.standingCount,
@@ -38,10 +38,7 @@ export async function runCli(rawArgs = process.argv.slice(2)): Promise<void> {
       await executeRegisteredCommand('help', [], context);
       return;
     }
-    if (findCommand(command) === undefined) {
-      process.stderr.write(`unknown command: ${command}\nrun 'square' for usage\n`);
-      process.exit(2);
-    }
+    if (findCommand(command) === undefined) unknownCommand(command);
     await executeRegisteredCommand(command, parsed.args.slice(1), context);
   } catch (error) { await handleSquareError(error, context); }
 }

@@ -8,8 +8,6 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
 import { Square, discover } from '../dist/api/square-api.js';
 import { Square as ApplicationSquare } from '../dist/app/square.js';
-import { renderFailureLines } from '../dist/surfaces/operation-presentation.js';
-import { spellAction } from '../dist/surfaces/presentation.js';
 import { createSquareMcpServer } from '../dist/surfaces/mcp.js';
 import { run, testEnv, withName, withPath } from './square-cli-helpers.js';
 
@@ -95,7 +93,6 @@ test('every participant command reaches its MCP operation and shares its validat
   const alice = (argv) => withName(cliSquare, 'Alice', argv);
   for (const [name, argv, args] of [
     ['list', ['ls', '--after', toolSquare], { after: toolSquare, location: null }],
-    ['express', alice(['express', '--reply', 'not-an-id', 'hello']), { as: 'Alice', reply: 'not-an-id', body: 'hello' }],
     ['perceive', alice(['perceive', '--replace']), { as: 'Alice', replace: true }],
     ['history', withPath(cliSquare, ['history', '--after', 'sideways']), { after: 'sideways' }],
     ['attention', alice(['listen', 'not a name']), { as: 'Alice', state: 'listen', target: 'not a name' }],
@@ -121,7 +118,7 @@ test('join and perceive keep their receipts when the surface status read fails',
   const joined = await call('join', { as: 'Bob' });
   assert.equal(joined.isError, undefined);
   assert.match(joined.content[0].text, /you stepped into the square/);
-  assert.match(joined.content[0].text, /perceive \{/);
+  assert.match(joined.content[0].text, /· perceive with wait to take in new activity/);
   await seed(squarePath, async (square, owner) => {
     const { participant } = await square.join('Alice', { owner });
     await participant.express('for Bob', { mentions: ['Bob'] });
@@ -136,31 +133,38 @@ test('join and perceive keep their receipts when the surface status read fails',
   });
 });
 
-test('a missing seat reports a tool-shaped join action', async (t) => {
+test('missing seats point to join, but unknown history filters point to status', async t => {
   const squarePath = await buildSquare(t);
-  const response = await (await openMcp(t, squarePath))('perceive', { as: 'ghost' });
-  assert.equal(response.isError, true);
-  assert.equal(response.structuredContent, undefined);
-  const text = response.content[0].text;
-  assert.match(text, /✕ @ghost has never stepped into this square/);
-  assert.ok(text.includes(`join ${JSON.stringify({ location: squarePath, as: 'ghost' })}`), text);
-  assert.doesNotMatch(text, /square --location/);
+  const call = await openMcp(t, squarePath);
+  for (const [operation, args, hint] of [
+    ['perceive', { as: 'ghost' }, '· join this square first'],
+    ['history', { to: 'ghost' }, '· check status to see who is in the square'],
+  ]) {
+    const response = await call(operation, args);
+    assert.equal(response.isError, true);
+    assert.equal(response.structuredContent, undefined);
+    assert.equal(response.content[0].text, `✕ @ghost has never stepped into this square\n${hint}`);
+  }
 });
 
-test('invalid reply recovery has CLI and tool actions for the same typed failure', () => {
-  const squarePath = '/tmp/recovery.square';
-  const reply = { code: 'invalid_args', message: 'bad', facts: { reason: 'invalid_reply', activityExists: false } };
-  assert.deepEqual(renderFailureLines(reply, { squarePath, surface: 'tool', reply: 'act/8' }), [
-    "Invalid reply: act/8 is not in this square's history",
-    spellAction({ operation: 'history', args: { location: squarePath, limit: 10 } }, 'tool'),
-  ]);
-  assert.deepEqual(renderFailureLines(reply, { squarePath, reply: 'act/8' }), [
-    "Invalid --reply: act/8 is not in this square's history",
-    `square --location '${squarePath}' history --limit 10`,
-  ]);
+test('malformed and missing replies give the same guidance on MCP and CLI, which also saves a draft', async t => {
+  const squarePath = await buildSquare(t);
+  await seed(squarePath, (square, owner) => square.join('rei', { owner }));
+  const call = await openMcp(t, squarePath);
+  for (const reply of ['not-an-id', 'act/8']) {
+    const result = await call('express', { as: 'rei', reply, body: 'hello' });
+    assert.equal(result.isError, true);
+    const [error, hint] = result.content[0].text.split('\n');
+    assert.match(error, /^Invalid reply:/);
+    assert.equal(hint, '· check history to find a valid activity ID, or resend without a reply');
+    const cli = run(withName(squarePath, 'rei', ['express', '--reply', reply, 'hello']), { env: envFor(squarePath) });
+    assert.equal(cli.status, 2);
+    assert.ok(cli.stderr.includes(`${error}\n· draft kept: `), cli.stderr);
+    assert.ok(cli.stderr.endsWith(`${hint}\n`));
+  }
 });
 
-test('history continuation preserves regex search and clipping arguments', async (t) => {
+test('history gives the exact direction and cursor for a filtered page on MCP and CLI', async (t) => {
   const squarePath = await buildSquare(t);
   const tail = `${'x'.repeat(300)} REAL-TAIL`;
   let earlier, later;
@@ -171,14 +175,14 @@ test('history continuation preserves regex search and clipping arguments', async
     later = (await participant.express(`needle 9 ${'z'.repeat(300)} REAL-TAIL`, { force: true })).activity.id;
   });
   const call = await openMcp(t, squarePath);
-  const first = (await call('history', { search: '/needle \\d+/', maxChars: 20, limit: 1 })).content[0].text;
-  const line = first.split('\n').find((row) => row.startsWith('history ') && row.includes('"before"'));
-  assert.ok(line !== undefined, first);
-  const args = JSON.parse(line.slice('history '.length));
-  assert.equal(args.search, '/needle \\d+/');
-  assert.equal(args.maxChars, 20);
-  assert.equal(args.before, later);
-  const second = (await call('history', args)).content[0].text;
+  const query = { search: '/needle \\d+/', maxChars: 20, limit: 1 };
+  const first = (await call('history', query)).content[0].text;
+  assert.ok(first.endsWith('· more history available — use history with before ' + later + '\n'), first);
+  const cli = run(withPath(squarePath, ['history', '--search', query.search, '--max-chars', '20', '--limit', '1']), { env: envFor(squarePath) });
+  assert.equal(cli.stdout, first);
+  const forward = (await call('history', { ...query, after: 'act/0' })).content[0].text;
+  assert.ok(forward.endsWith('· more history available — use history with after ' + earlier + '\n'), forward);
+  const second = (await call('history', { ...query, before: later })).content[0].text;
   assert.ok(second.includes(earlier), second);
   const expanded = (await call('history', { ids: [earlier], context: 1 })).content[0].text;
   assert.ok(expanded.includes('REAL-TAIL'), expanded);

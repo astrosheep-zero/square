@@ -279,8 +279,8 @@ test('status, participants and discovery expose active deadlines without creatin
   const item = listed.items.find(entry => entry.path === path.join('.square', path.basename(f.file)));
   assert.deepEqual(item.joined.map(seat => [seat.name, seat.pending, seat.mutedUntil]), [['Alice', 0, 1100]]);
   assert.equal(Object.hasOwn(item.joined[0], 'seat'), false);
-  assert.match(renderSquareList(listed, { now: 1000, depth: 4, limit: 20 }), /notifications paused until/);
-  assert.match(renderSquareList({ items: [], total: 0, stopped: false, remaining: 0, ledgerMutedUntil: 1050 }, { now: 1000, depth: 4, limit: 20 }), /notifications paused until/);
+  assert.match(renderSquareList(listed, { now: 1000 }), /notifications paused until/);
+  assert.match(renderSquareList({ items: [], total: 0, stopped: false, remaining: 0, ledgerMutedUntil: 1050 }, { now: 1000 }), /notifications paused until/);
 
   const participants = await f.square.participants();
   assert.equal(participants.participants.find(person => person.name === 'Alice').mutedUntil, 1100);

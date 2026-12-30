@@ -2,38 +2,23 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
-import { activityRetryCommand, executeExpression } from '../dist/cli/express-presentation.js';
-import { renderActivityUncertain } from '../dist/cli/express-presentation.js';
+import { executeExpression, renderActivityUncertain, renderExpressWaiting } from '../dist/cli/express-presentation.js';
 import { SquareError } from '../dist/core/model.js';
 import { createArtifactPort } from '../dist/artifact/artifact.js';
 import { resourceWithArtifact } from './fixtures/resource-with-artifact.js';
 import { Square } from '../dist/api/square-api.js';
 import { CLI, ROOT, run, withName, persistSquare, draftPathFrom, testEnv } from './square-cli-helpers.js';
 
-const shellReplay = { skip: process.platform === 'win32' ? 'Printed command replay requires a POSIX shell.' : false };
-
 function recovery(result, body) {
   assert.notEqual(result.status, 0);
   const output = result.stdout + result.stderr;
-  const draft = draftPathFrom(output);
-  assert.equal(fs.readFileSync(draft, 'utf8'), body);
-  return { output, draft, commands: output.split('\n').filter((line) => /^square .* express /.test(line)) };
-}
-
-function executeRecovery(command, env = {}) {
-  // Execute exactly the printed shell syntax, substituting only the local binary.
-  assert.ok(command.startsWith('square '));
-  // The printed command carries its own square, so the retry presents that seat's body.
-  const location = /--location '([^']+)'/.exec(command)?.[1];
-  return spawnSync('/bin/sh', ['-c', `${JSON.stringify(process.execPath)} ${JSON.stringify(CLI)} ${command.slice(7)}`], {
-    cwd: ROOT, encoding: 'utf8', timeout: 10000,
-    env: testEnv({ ...(location === undefined ? {} : { CODEX_THREAD_ID: path.resolve(location) }), ...env }, location),
-  });
+  assert.equal(fs.readFileSync(draftPathFrom(output), 'utf8'), body);
+  return output;
 }
 
 async function says(file) {
@@ -62,104 +47,54 @@ test('absent explicit recipients land once without a draft or retry', async () =
   }
 });
 
-test('missing and malformed replies are dropped from runnable recovery while recipients and raw drafts survive', shellReplay, async () => {
-  const file = await persistSquare(async ({ square, body, wakeAddress }) => {
-    await square.join('Alice', { owner: body, wakeAddress });
-    await square.join('Bob', { owner: body, wakeAddress });
+test('missing and malformed replies keep the raw draft and explain the choice without sending', async () => {
+  const file = await persistSquare(async ({ square, body }) => {
+    await square.join('Alice', { owner: body });
+    await square.join('Bob', { owner: body });
   });
-  for (const reply of ['act/999', 'not-an-id']) {
-    const body = `reply body for ${reply}\r\nwith 'quotes'\r\n`;
-    const before = (await says(file)).length;
-    const result = run(withName(file, 'Alice', ['express', '--no-wait', '--mention', 'Bob', '--reply', reply, '-']), { input: body });
+  for (const [reply, reason] of [
+    ['act/999', "act/999 is not in this square's history"],
+    ['not-an-id', 'must be an activity id like act/12'],
+  ]) {
+    const body = `reply body for ${reply}\r\nwith 'quotes' and @Bob\r\n`;
+    const result = run(withName(file, 'Alice', ['express', '--mention', 'Bob', '--reply', reply, '-']), { input: body });
     assert.equal(result.status, 2, result.stderr);
-    const saved = recovery(result, body);
-    assert.equal(saved.commands.length, 1);
-    assert.match(saved.commands[0], /express --no-wait/);
-    assert.ok(saved.commands[0].includes("--mention 'Bob'"));
-    assert.doesNotMatch(saved.commands[0], /--reply|--force/);
-    assert.match(saved.output, /history --limit 10/);
-    assert.match(saved.output, /choose a valid --reply from history, or send without a reply/);
-    if (reply === 'act/999') {
-      assert.match(saved.output, /Invalid --reply: act\/999 is not in this square's history/);
-      assert.doesNotMatch(saved.output, /expected an activity id like act\/12/);
-    } else {
-      assert.match(saved.output, /Invalid --reply: expected an activity id like act\/12/);
-    }
-    assert.equal((await says(file)).length, before);
-    const retry = executeRecovery(saved.commands[0]);
-    assert.equal(retry.status, 0, retry.stdout + retry.stderr);
-    const landed = await says(file);
-    assert.equal(landed.length, before + 1);
-    assert.equal(landed.at(-1).body, body.replace(/\r\n/g, '\n').trim());
-    assert.deepEqual(landed.at(-1).mentions, ['Bob']);
-    assert.equal(landed.at(-1).reply, undefined);
+    const output = recovery(result, body);
+    assert.ok(output.includes(`Invalid reply: ${reason}\n· draft kept: `), output);
+    assert.match(output, /· check history to find a valid activity ID, or resend without a reply\n$/);
+    assert.deepEqual(await says(file), []);
   }
 });
 
-test('invalid reply recovery retains body candidates without forcing a bare selector', shellReplay, async () => {
-  const file = await persistSquare(async ({ square, body, wakeAddress }) => {
-    await square.join('Alice', { owner: body, wakeAddress });
-    await square.join('Bob', { owner: body, wakeAddress });
-  }, { hardCap: null });
-  const cases = [
-    ['act/999', '@Bob\n'],
-    ['not-an-id', '@Bob again\n'],
-    ['act/999', '@Eve\n'],
-    ['act/999', 'reply only\n'],
-    ['not-an-id', '`@Bob` user@Bob.com https://example.com/@Bob\n'],
-  ];
-  for (const [reply, body] of cases) {
-    const saved = recovery(run(withName(file, 'Alice', ['express', '--reply', reply, '-']), { input: body }), body);
-    assert.equal(saved.commands.length, 1);
-    assert.doesNotMatch(saved.commands[0], /--reply/);
-    const retry = executeRecovery(saved.commands[0]);
-    assert.equal(retry.status, 0, retry.stdout + retry.stderr);
-    assert.deepEqual((await says(file)).at(-1).mentions, body.startsWith('@Bob') ? ['Bob'] : []);
-  }
-});
-
-test('throttle recovery remains no-wait and does not add force', shellReplay, async () => {
-  const file = await persistSquare(async ({ square, body, wakeAddress }) => {
-    const alice = (await square.join('Alice', { owner: body, wakeAddress })).participant;
+test('a throttle names the wait and keeps the unsent draft when noWait is set', async () => {
+  const file = await persistSquare(async ({ square, body }) => {
+    const alice = (await square.join('Alice', { owner: body })).participant;
     await alice.express('first');
   }, { throttlePerMinute: 1 });
   const body = 'waiting for a lull\n';
-  const saved = recovery(run(withName(file, 'Alice', ['express', '--no-wait', '-']), { input: body, env: { SQUARE_NOW_MS: '3000' } }), body);
-  assert.match(saved.commands[0], /express --no-wait -/);
-  const stillThrottled = executeRecovery(saved.commands[0], { SQUARE_NOW_MS: '3000' });
-  assert.equal(stillThrottled.status, 1, stillThrottled.stderr);
-  assert.equal(stillThrottled.signal, null);
-  const retry = executeRecovery(saved.commands[0], { SQUARE_NOW_MS: String((await says(file))[0].at + 60001) });
-  assert.equal(retry.status, 0, retry.stdout + retry.stderr);
-  assert.equal((await says(file)).at(-1).body, body.trim());
+  const result = run(withName(file, 'Alice', ['express', '--no-wait', '-']), { input: body, env: { SQUARE_NOW_MS: '3000' } });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(recovery(result, body), /· a lull opens in .+\n· draft kept: .+\n$/);
+  assert.match(renderExpressWaiting({ reason: 'throttled', delayMs: 1000 }), /pass noWait to save a draft and return immediately$/);
+  assert.deepEqual((await says(file)).map(activity => activity.body), ['first']);
 });
 
-test('behind recovery offers perceive then an ordinary retry without promoting a bypass', shellReplay, async () => {
-  const file = await persistSquare(async ({ square, body, wakeAddress }) => {
-    await square.join('Alice', { owner: body, wakeAddress });
-    const bob = (await square.join('Bob', { owner: body, wakeAddress })).participant;
+test('behind keeps the draft and offers perceive before a deliberate force', async () => {
+  const file = await persistSquare(async ({ square, body }) => {
+    await square.join('Alice', { owner: body });
+    const bob = (await square.join('Bob', { owner: body })).participant;
     await bob.express('question', { mentions: ['Alice'] });
   });
   const body = 'answer\n';
-  const saved = recovery(run(withName(file, 'Alice', ['express', '--no-wait', '--mention', 'Bob', '--reply', 'act/2', '-']), { input: body }), body);
-  assert.equal(saved.commands.length, 1);
-  assert.doesNotMatch(saved.commands[0], /--force/);
-  assert.match(saved.commands[0], /--no-wait --mention 'Bob' --reply act\/2 -/);
-  assert.doesNotMatch(saved.output, /optional: express over unread activity with --force/);
-  assert.match(saved.output, /perceive\n  · take it in, then retry:/);
-  assert.ok(saved.output.indexOf('perceive') < saved.output.indexOf(saved.commands[0]));
-  assert.equal(executeRecovery(saved.commands[0]).status, 1);
+  const result = run(withName(file, 'Alice', ['express', '--reply', 'act/2', '-']), { input: body });
+  assert.equal(result.status, 1, result.stderr);
+  const output = recovery(result, body);
+  assert.match(output, /@Bob spoke .*"question"/);
+  assert.match(output, /· perceive to take it in, then express again \(or express with force to send now\)\n$/);
   assert.equal(run(withName(file, 'Alice', ['perceive'])).status, 0);
-  assert.equal(executeRecovery(saved.commands[0]).status, 0);
+  const sent = run(withName(file, 'Alice', ['express', '--reply', 'act/2', '-']), { input: fs.readFileSync(draftPathFrom(output)) });
+  assert.equal(sent.status, 0, sent.stderr);
   assert.equal((await says(file)).at(-1).reply, 'act/2');
-});
-
-test('retry commands quote shell data and keep every original recipient', () => {
-  const command = activityRetryCommand("/tmp/a 'square'.square", 'Alice', {
-    mentions: ['team/Bob', 'Cara'], reply: 'act/12', noWait: true, force: true,
-  });
-  assert.match(command, /express --force --no-wait --mention 'team\/Bob' --mention 'Cara' --reply act\/12 -$/);
-  assert.ok(command.includes("'\\''"));
 });
 
 test('only admission rejection proves a failed express unsent; post-commit failure never suggests sending again', async t => {
@@ -178,10 +113,10 @@ test('only admission rejection proves a failed express unsent; post-commit failu
   await assert.rejects(alice.express('actually committed'), error => error.code === 'invalid_args' && error.facts?.activityUnsent !== true && error.operation.expressEffect === 'unknown');
   assert.equal((await square.history()).activities.at(-1).body, 'actually committed');
   for (const landedId of [undefined, 'act/1']) {
-    const rendered = renderActivityUncertain({ squarePath: '/tmp/test.square', name: 'Alice', draftPath: '/tmp/draft.md', landedId });
+    const rendered = renderActivityUncertain({ squarePath: '/tmp/test.square', draftPath: '/tmp/draft.md', landedId });
     assert.match(rendered, /sending it again could repeat your activity/);
-    assert.match(rendered, landedId === undefined ? /history --limit/ : /history --ids act\/1/);
-    assert.doesNotMatch(rendered, / express |--force|< '\/tmp\/draft.md'/);
+    assert.match(rendered, landedId === undefined ? /check recent history before sending again/ : /check history for act\/1/);
+    assert.doesNotMatch(rendered, /retry|resend|express again/);
   }
   await square.close();
 });
@@ -211,9 +146,8 @@ test('a failed observation clock cannot prevent raw draft saving or landed recon
     assert.equal(process.exitCode, 1);
     assert.equal(draftAtRecovery, raw);
     assert.equal(fs.readFileSync(draftPathFrom(output), 'utf8'), raw);
-    assert.match(output, /act\/2/);
-    assert.match(output, /history --ids act\/2/);
-    assert.doesNotMatch(output, / express |--force|< /);
+    assert.match(output, /your activity landed · act\/2/);
+    assert.match(output, /check history for act\/2\n$/);
   } finally {
     stderr.mock.restore();
     process.exitCode = previousExit;
@@ -221,7 +155,7 @@ test('a failed observation clock cannot prevent raw draft saving or landed recon
   }
 });
 
-test('Ctrl-C cancels the initial express open while SQLite is locked and keeps the raw draft', shellReplay, async () => {
+test('Ctrl-C cancels the initial express open while SQLite is locked and keeps the raw draft', { skip: process.platform === 'win32' && 'Requires POSIX SIGINT' }, async () => {
   const file = await persistSquare(async ({ square, body, wakeAddress }) => { await square.join('Alice', { owner: body, wakeAddress }); });
   const database = new DatabaseSync(file);
   database.exec('BEGIN EXCLUSIVE');

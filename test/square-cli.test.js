@@ -29,6 +29,7 @@ test('CLI build reads stdin, keeps capacity flags, and requires explicit force t
   const refused = build([], 'Replacement context');
   assert.equal(refused.status, 2, refused.stderr);
   assert.match(refused.stderr, /Refusing to overwrite existing square/);
+  assert.match(refused.stderr, /· use build with force to overwrite\n$/);
   const replaced = build(['--force', '--cap', 'unlimited', '--throttle-per-minute', '2'], 'Replacement context');
   assert.equal(replaced.status, 0, replaced.stderr);
   assert.match(replaced.stdout, /cap unlimited\s+· throttle 2\/min/);
@@ -50,13 +51,15 @@ test('CLI joins, refuses a foreign body, and takes over the same name', async (t
   const joined = run(withName(file, 'Alice', ['join']), { env: { CODEX_THREAD_ID: 'alice-body' } });
   assert.equal(joined.status, 0, joined.stderr);
   assert.match(joined.stdout, /● you stepped into the square/);
+  assert.match(joined.stdout, /automatic notifications may arrive.*Use perceive/);
+  assert.doesNotMatch(joined.stdout, /\bwait\b/);
   const alice = await square.participant('Alice', { owner });
   const before = (await square.history()).activities;
 
   const foreign = run(withName(file, 'Alice', ['perceive']), { env: { CODEX_THREAD_ID: 'worker-body' } });
   assert.equal(foreign.status, 2, foreign.stdout);
   assert.match(foreign.stderr, /is not held by this owner/);
-  assert.ok(foreign.stderr.trimEnd().endsWith(`square --location '${file}' --as 'Alice' join`));
+  assert.match(foreign.stderr, /· join this square first\n$/);
   assert.deepEqual((await square.history()).activities, before);
   assert.equal((await square.participant('Alice', { owner })).name, 'Alice');
 
@@ -80,18 +83,19 @@ test('status expands the latest body only when it is actually clipped', async ()
   assert.equal(first.status, 0, first.stderr);
   const literal = first.stdout;
   assert.match(literal, /more chars fits without clipping/);
+  assert.doesNotMatch(literal, /use history/);
 
   const square = await Square.at({ path: file });
   let latest;
   try {
     const alice = await square.participant('Alice', { owner: `codex:${encodeURIComponent(path.resolve(file))}` });
-    await alice.express('x'.repeat(260), { force: true });
+    await alice.express('🟦'.repeat(260), { force: true });
     latest = (await square.history()).activities.at(-1);
   } finally { await square.close(); }
   const after = status();
   assert.equal(after.status, 0, after.stderr);
   const clipped = after.stdout;
-  assert.ok(clipped.includes(`history --ids ${latest.id} -C 2 --max-chars`));
+  assert.ok(clipped.includes(`· use history for ${latest.id} with maxChars 260 to read the full body`), clipped);
 });
 
 test('missing locations stay quiet and point at discovery', () => {
@@ -100,7 +104,8 @@ test('missing locations stay quiet and point at discovery', () => {
     const missing = run(['express', 'hello'], { cwd });
     assert.equal(missing.status, 2);
     assert.match(missing.stderr, /✕ express needs a square location/);
-    assert.match(missing.stderr, /^square ls$/m);
+    assert.match(missing.stderr, /· use list to find available squares\n$/);
+    assert.match(run(['stream'], { cwd }).stderr, /· use list to find available squares\n$/);
     const listed = run(['ls'], { cwd });
     assert.equal(listed.status, 0, listed.stderr);
     assert.match(listed.stdout, /no squares found/);
@@ -113,7 +118,7 @@ test('an unknown history option points at its help', async () => {
   const unknown = run(withPath(file, ['history', '--wat']));
   assert.equal(unknown.status, 2);
   assert.match(unknown.stderr, /✕ history does not know --wat/);
-  assert.match(unknown.stderr, /square history --help\n$/);
+  assert.match(unknown.stderr, /· check help for history\n$/);
 });
 
 test('doctor refuses Markdown bytes without changing them', () => {
@@ -152,7 +157,11 @@ test('scoped help resolves aliases and refuses unknown commands', () => {
     const unknown = run(['help', 'missing-command'], { cwd });
     assert.equal(unknown.status, 2);
     assert.match(unknown.stderr, /unknown command: missing-command/);
-    assert.match(unknown.stderr, /square --help/);
+    assert.match(unknown.stderr, /· use help to list available commands\n$/);
+    assert.equal(run(['missing-command'], { cwd }).stderr, unknown.stderr);
+    const version = run(['version', 'extra'], { cwd });
+    assert.equal(version.status, 2);
+    assert.match(version.stderr, /· check help for version\n$/);
   } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
 });
 
@@ -164,5 +173,5 @@ test('stream parses a canonical cursor and refuses without ndjson', async () => 
   const file = await persistSquare(async () => {});
   const refused = run(withPath(file, ['stream']));
   assert.equal(refused.status, 2);
-  assert.match(refused.stderr, /square --location .* stream --ndjson/);
+  assert.match(refused.stderr, /· use stream with ndjson for structured output\n$/);
 });

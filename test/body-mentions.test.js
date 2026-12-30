@@ -5,7 +5,6 @@ import { createArtifactPort } from '../dist/artifact/artifact.js';
 import { emptyRuntimeState } from '../dist/artifact/square-store.js';
 import { decideAct } from '../dist/core/decisions.js';
 import { scanMentionCandidates } from '../dist/core/mention-parse.js';
-import { activityRetryCommand } from '../dist/cli/express-presentation.js';
 import { Square } from '../dist/api/square-api.js';
 
 function makeState(overrides = {}) {
@@ -178,8 +177,4 @@ test('departed mentions and replies land, reach standing targets, and never back
   const newcomer = (await square.join('Eve', { owner })).participant;
   assert.deepEqual((await returned.perceive()).activities, []);
   assert.deepEqual((await newcomer.perceive()).activities, []);
-});
-
-test('express repair preserves an explicitly empty mention list', () => {
-  assert.match(activityRetryCommand('/tmp/x.square', 'Alice', { mentions: [] }), / --mention '' /);
 });

@@ -12,7 +12,6 @@ import type { SquareArtifactPort, SquarePost, SquareRead } from '../core/ports.j
 import { readSquareHostObservations, seatMuteKey, deliverySessionsForSeats } from './square-notification-mute.js';
 import type { OperationControl } from '../core/neutral.js';
 import { formatActivityId } from '../core/square-core.js';
-import { toolInvocation } from '../core/operation-inputs.js';
 import { isWakeRouteKind } from '../core/square-values.js';
 
 export type JoinNotificationMode = 'manual' | 'configured' | 'directed-wake';
@@ -127,7 +126,8 @@ function renderPost(location: string, post: SquarePost, replyTo?: string): { tex
     ...(remaining > 0 ? [`truncated="${remaining} more chars"`] : []),
   ];
   const text = [`<square-activity ${attributes.join(' ')}>`, `${activityDescription(post.from, route)}.`, '', escapeSquareTags(preview),
-    ...(full ? [] : ['', 'Find the activity in history:', toolInvocation('history', { location, ids: [ref], maxChars: rawBody.length }).replaceAll('<', '\\u003c')]),
+    ...(full ? [] : ['', metadataOnly ? `Use history for ${ref} to find the structured activity.`
+      : `Use history for ${ref} with maxChars ${rawBody.length} to read the full activity.`]),
     '</square-activity>'].join('\n');
   return { text, full, details: { kind: 'presentation', origin, ref, author: post.from, label: 'express',
     body: rawBody, at: post.at, reach: route, recipient: post.recipient, ...(replyTo === undefined ? {} : { replyTo }) } };

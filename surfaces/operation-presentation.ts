@@ -1,4 +1,4 @@
-// Human-facing scenes for settled operations, with surface-specific next actions.
+// Shared scenes and next steps for settled operations.
 import path from 'node:path';
 import { formatHardCap, sameName } from '../core/model.js';
 import { EMPTY_LIST_HINT, EXPRESS_NO_AUDIENCE_HINT } from '../core/hints.js';
@@ -9,10 +9,7 @@ import type {
   JoinResult, LifecycleResult, ListenerChangeResult, OperationFailureDetail, SquareErrorFacts,
   StatusResult, DiscoveryResult, MuteResult,
 } from '../api/types.js';
-import {
-  type PresentationSurface, spellAction, spellField, renderAmbientEventFacts,
-  renderUnreadSummary, withPathOutput,
-} from './presentation.js';
+import { renderAmbientEventFacts, renderUnreadSummary, withPathOutput } from './presentation.js';
 import { formatDuration, formatRelativeTime, formatTimestamp } from '../core/time.js';
 import { style } from './tty-style.js';
 import type { AttentionInput } from '../core/operation-inputs.js';
@@ -25,7 +22,7 @@ function listDisplay(value: string): string {
   return truncated.remaining === 0 ? truncated.text : `${truncated.text}…`;
 }
 
-export function renderSquareList(data: DiscoveryResult, projection: { now: number; depth: number; limit: number; surface?: PresentationSurface; ownerFlag?: string }): string {
+export function renderSquareList(data: DiscoveryResult, { now }: { now: number }): string {
   const { items, stopped, remaining, next } = data;
   if (data.total === 0) {
     return ['(no squares found)',
@@ -39,7 +36,7 @@ export function renderSquareList(data: DiscoveryResult, projection: { now: numbe
   for (const item of items) {
     const glyph = item.activities > 0 ? '●' : style('dim', '○');
     const address = path.isAbsolute(item.path) ? item.path : listDisplay(item.path);
-    lines.push(`${glyph} ${address}${style('dim', ` · ${formatRelativeTime(item.lastActiveAt, projection.now)} · ${item.participants.length} in the square · ${item.activities} ${item.activities === 1 ? 'activity' : 'activities'}`)}`);
+    lines.push(`${glyph} ${address}${style('dim', ` · ${formatRelativeTime(item.lastActiveAt, now)} · ${item.participants.length} in the square · ${item.activities} ${item.activities === 1 ? 'activity' : 'activities'}`)}`);
     const context = item.context.slice(0, 2);
     if (context.length === 0) lines.push(`  ${style('dim', 'context')} · (none)`);
     else {
@@ -58,9 +55,8 @@ export function renderSquareList(data: DiscoveryResult, projection: { now: numbe
     }).join(' · ')}`);
   }
   if (remaining > 0) {
-    lines.push(style('dim', stopped ? '  … more squares' : `  … ${remaining} more ${remaining === 1 ? 'square' : 'squares'}`));
-    if (next !== undefined) lines.push(spellAction({ operation: 'list', owner: projection.ownerFlag,
-      args: { depth: projection.depth, limit: projection.limit, after: next } }, projection.surface));
+    const more = stopped ? 'more squares' : `${remaining} more ${remaining === 1 ? 'square' : 'squares'}`;
+    lines.push(`· ${more}${next === undefined ? '' : ` — use list with after ${next}`}`);
   }
   if (stopped) lines.push(style('dim', '○ the walk stopped early — deeper squares may still be hiding'));
   return lines.join('\n') + '\n';
@@ -69,7 +65,7 @@ export function renderSquareList(data: DiscoveryResult, projection: { now: numbe
 const STATUS_PARTICIPANT_PREVIEW_LIMIT = 10;
 
 /** A join receipt, rendered from the observer's own participant name. */
-export function renderJoinResult(data: JoinResult, owner?: string, surface: PresentationSurface = 'cli'): string {
+export function renderJoinResult(data: JoinResult): string {
   const { entry } = data;
   const name = data.participant.name;
   const activities = entry.recentActivities.map((event) => renderAmbientEventFacts(event, {
@@ -79,7 +75,7 @@ export function renderJoinResult(data: JoinResult, owner?: string, surface: Pres
     ? '· mentions and replies can request a Keiyaku wake. Use perceive for activity you listen for or when no notification arrives.'
     : data.notificationMode === 'configured'
       ? '· automatic notifications may arrive. Use perceive for anything you haven’t taken in.'
-      : '· keep a perceive open to take in new activity.';
+      : '· perceive with wait to take in new activity.';
   const entryLine = data.kind === 'joined' ? '● you stepped into the square'
     : data.kind === 'reconnected' ? '● you are already in the square'
       : `✓ you banished the original ${participantIdentity(name)} — the name is yours`;
@@ -92,7 +88,6 @@ export function renderJoinResult(data: JoinResult, owner?: string, surface: Pres
     ...(isRejoin || !entry.joinContext ? [] : ['', style('dim', 'context'), entry.joinContext]),
     ...(isRejoin || activities === '' ? [] : ['', style('dim', 'recent activity'), activities]),
     '', notificationGuidance,
-    spellAction({ operation: 'perceive', owner, args: { location: data.location, as: name, wait: '30m' } }, surface),
     ...(data.hint === undefined ? [] : ['', style('dim', `· ${data.hint}`)]),
   ].join('\n'), { participantCount: data.standingCount });
 }
@@ -101,13 +96,13 @@ function isGestureOnly(body: string): boolean {
   return /\*[^*]*\*/.test(body) && body.replace(/\*[^*]*\*/g, '').trim() === '';
 }
 
-export function renderExpression(data: ExpressResult, owner?: string, surface: PresentationSurface = 'cli'): string {
+export function renderExpression(data: ExpressResult): string {
   const { activity, context } = data;
   const pending = context.activities.length === 0 ? '' : '\n\n' + [
     'Unread context · preview only, not consumed',
     ...context.activities.map(item => `· ${participantIdentity(item.actor)} · ${item.id}\n  ${item.preview}${item.truncated ? '… (truncated)' : ''}`),
     ...(context.remaining === 0 ? [] : [`· ${context.remaining} more unread activities`]),
-    spellAction({ operation: 'perceive', owner, args: { location: data.location, as: activity.actor } }, surface),
+    '· perceive to take in unread activity',
   ].join('\n');
   const capCount = data.hardCap === null ? '' : ` · ${data.ownActivityCount}/${data.hardCap}`;
   const confirmation = data.deduplicated
@@ -126,7 +121,7 @@ export function renderExpression(data: ExpressResult, owner?: string, surface: P
     { participantCount: data.standingCount });
 }
 
-export function renderStatusResult(squarePath: string, data: StatusResult, options: { surface?: PresentationSurface } = {}): string {
+export function renderStatusResult(squarePath: string, data: StatusResult): string {
   const participantsByName = new Map(data.participants.map((participant) => [participant.name, participant]));
   const orderedHere = data.orderedHereNames.map((name) => participantsByName.get(name)!);
   const lingering = data.lingeringCount;
@@ -183,7 +178,8 @@ export function renderStatusResult(squarePath: string, data: StatusResult, optio
   }
   if (data.joinCount > 3) latest.push(style('dim', `  → … ${data.joinCount - 3} more stepped in`));
   if (visible.bodyClipped && data.latestActivity !== undefined) {
-    latest.push(spellAction({ operation: 'history', args: { location: squarePath, ids: [data.latestActivity.id], context: 2, maxChars: [...(data.latestActivity.body ?? '')].length } }, options.surface));
+    const { id, body = '' } = data.latestActivity;
+    latest.push(`  · use history for ${id} with maxChars ${[...body].length} to read the full body`);
   }
   const counts = [
     `${orderedHere.length} here`,
@@ -245,76 +241,46 @@ export interface FailureReport {
   readonly operation?: OperationFailureDetail;
 }
 
-interface FailureOptions {
-  readonly squarePath?: string;
-  readonly name?: string;
-  readonly owner?: string;
-  readonly surface?: PresentationSurface;
-  readonly reply?: string;
-  /** CLI only: the saved draft and the full command that resends it. */
-  readonly draftPath?: string;
-  readonly retry?: string;
-}
-
-/** Express gates are physics, not mistakes: one scene for every surface, then that surface's next action. */
 export function isExpressGate(code: string): boolean {
   return code === 'behind' || code === 'capped' || code === 'throttled';
 }
 
-function expressGateLines(failure: FailureReport, options: FailureOptions): string[] | undefined {
-  if (!isExpressGate(failure.code)) return undefined;
-  const { squarePath, name, owner } = options;
-  const facts = failure.facts;
-  const tool = options.surface === 'tool';
-  const scene = failure.code === 'behind'
-    ? ['✕ your words stay unsent — someone spoke while you were away', ...renderUnreadSummary(facts?.activitySummaries ?? [])]
-    : failure.code === 'capped'
-      ? [`✕ you’ve reached your speaking cap${facts?.spoken !== undefined && facts.hardCap !== undefined ? ` — ${facts.spoken}/${facts.hardCap} spoken` : ''}`]
-      : ['✕ the square is packed — shoulder to shoulder', `  · a lull opens in ${formatDuration(facts?.retryAfterMs ?? 1)}`];
-  const lines = [...scene, ...(options.draftPath === undefined ? [] : [style('dim', `· draft kept: ${options.draftPath}`)])];
-  if (squarePath === undefined || name === undefined) return lines;
-  const action = (operation: 'perceive' | 'done') => spellAction({ operation, owner, args: { location: squarePath, as: name } }, options.surface);
-  if (failure.code === 'behind') lines.push(...(tool ? ['Take it in, then express again:', action('perceive')] : [action('perceive'), '  · take it in, then retry:']));
-  if (failure.code === 'capped') lines.push('  · your words stay unsent; done only steps out', action('done'));
-  if (failure.code !== 'capped' && options.retry !== undefined) lines.push(options.retry);
-  return lines;
-}
-
-/** Refusal lines with surface-specific recovery actions. */
-export function renderFailureLines(failure: FailureReport, options: FailureOptions = {}): string[] {
-  const { squarePath, name, owner } = options;
-  const facts = failure.facts;
+export function renderFailureLines(
+  { code, message, facts, operation }: FailureReport,
+  { name = operation?.participant, draftPath }: { name?: string; draftPath?: string } = {},
+): string[] {
+  const draft = draftPath === undefined ? [] : [`· draft kept: ${draftPath}`];
+  if (code === 'behind') return [
+    '✕ your words stay unsent — someone spoke while you were away',
+    ...renderUnreadSummary(facts?.activitySummaries ?? []), ...draft,
+    '· perceive to take it in, then express again (or express with force to send now)',
+  ];
+  if (code === 'capped') {
+    const count = facts?.spoken !== undefined && facts.hardCap !== undefined ? ` — ${facts.spoken}/${facts.hardCap} spoken` : '';
+    return [`✕ you’ve reached your speaking cap${count}`, ...draft, '· your words stay unsent; use done to step out'];
+  }
+  if (code === 'throttled') return [
+    '✕ the square is packed — shoulder to shoulder', `  · a lull opens in ${formatDuration(facts?.retryAfterMs ?? 1)}`, ...draft,
+  ];
   const reason = facts?.reason;
-  const gate = expressGateLines(failure, options);
-  if (gate !== undefined) return gate;
-  const marked = reason === 'never_joined' || reason === 'not_standing';
-  const lines = marked ? failure.message.split('\n').map((line) => `✕ ${line}`) : [failure.message];
-  const { surface } = options;
-  const join = (takeover?: true) => spellAction({ operation: 'join', owner, args: { location: squarePath, as: name, takeover } }, surface);
-  const status = () => spellAction({ operation: 'status', args: { location: squarePath } }, surface);
-  const history = () => spellAction({ operation: 'history', args: { location: squarePath, limit: 10 } }, surface);
   if (reason === 'invalid_reply') {
-    lines[0] = `Invalid ${spellField('express', 'reply', surface)}: ${facts?.activityExists === false ? `${facts.activityId ?? options.reply ?? 'that activity'} is not in this square's history` : 'expected an activity id like act/12'}`;
-    if (squarePath !== undefined) lines.push(history());
-  } else if (reason === 'needs_seat' && squarePath !== undefined && name !== undefined) {
-    lines.splice(0, 1, `✕ ${failure.message}`);
-    lines.push(join());
-  } else if (squarePath !== undefined && name !== undefined && failure.code === 'already_joined') {
-    lines.splice(0, 1, `✕ ${participantIdentity(name)} shoos you out of the square`,
-      `  · ${participantIdentity(name)} already stands here — another session holds the name`);
-    lines.push(`If this is your name to reclaim, ${spellField('join', 'takeover', surface)} banishes the one standing here so you can step in:`, join(true));
-  } else if (squarePath !== undefined && name !== undefined && (failure.code === 'unknown_participant' || failure.code === 'not_joined') && reason !== 'not_standing') {
-    lines.push(join());
-  } else if (squarePath !== undefined && reason === 'never_joined') {
-    lines.push(failure.operation?.subject !== 'filter' && name !== undefined ? join() : status());
-  } else if (squarePath !== undefined && reason === 'not_standing') {
-    lines.push(status());
-
+    const detail = facts?.activityExists === false ? `${facts.activityId ?? 'that activity'} is not in this square's history` : message;
+    return [`Invalid reply: ${detail}`, ...draft, '· check history to find a valid activity ID, or resend without a reply'];
   }
-  if (reason === 'invalid_done_body') {
-    const help = spellAction({ operation: 'done', help: true }, surface);
-    if (help !== '') lines.push(help);
-  }
+  if (reason === 'needs_seat') return [`✕ ${message}`, ...draft, '· join this square first'];
+  if (code === 'already_joined' && name !== undefined) return [
+    `✕ ${participantIdentity(name)} shoos you out of the square`,
+    `  · ${participantIdentity(name)} already stands here — another session holds the name`, ...draft,
+    'If this is your name to reclaim, join with takeover to banish the one standing here.',
+  ];
+  const marked = reason === 'never_joined' || reason === 'not_standing';
+  const lines = marked ? message.split('\n').map(line => `✕ ${line}`) : [message];
+  lines.push(...draft);
+  if (reason === 'not_standing' || (reason === 'never_joined' && (operation?.subject === 'filter' || name === undefined)))
+    lines.push('· check status to see who is in the square');
+  else if (reason === 'never_joined' || code === 'unknown_participant' || code === 'not_joined')
+    lines.push('· join this square first');
+  else if (draftPath !== undefined) lines.push('· correct the problem above before retrying');
   return lines;
 }
 

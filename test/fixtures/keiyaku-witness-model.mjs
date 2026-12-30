@@ -16,17 +16,15 @@ export const witnessModel = (square, log) => createServer(async (req, res) => {
     const seat = Object.hasOwn(models, model) ? models[model] : undefined;
     if (!seat) throw new Error('Unexpected fixture model');
     const start = messages.findLastIndex(message => message.role === 'user' &&
-      (text(message).includes(`Square witness join ${seat}`) || text(message).includes('Someone addressed you in Square.')));
+      (text(message).includes(`Square witness join ${seat}`) || text(message).includes('Someone addressed you in Square (')));
     const input = start === -1 ? '' : text(messages[start]);
     const isJoin = input.includes(`Square witness join ${seat}`);
-    let args = { location: square, as: seat };
+    const args = { location: square, as: seat };
     if (tools?.length && !isJoin) {
-      const awareness = input.match(/^perceive (\{[^\n]*\})$/mu);
-      const coords = awareness && JSON.parse(awareness[1]);
-      if (!input.includes('Someone addressed you in Square.') || !coords || coords.location !== square || coords.as !== seat ||
-          !Array.isArray(coords.ids) || coords.ids.length !== 1 || typeof coords.ids[0] !== 'string' || !/^act\/(0|[1-9]\d*)$/u.test(coords.ids[0]))
+      const id = input.match(/Use perceive for (act\/(?:0|[1-9]\d*)) if unread/u)?.[1];
+      if (!id || !input.includes(`Someone addressed you in Square (${square}, as ${seat}, ${id}).`))
         throw new Error('Unexpected fixture input or mention coordinates');
-      args = coords;
+      args.ids = [id];
     }
     const operation = isJoin ? 'join' : 'perceive';
     const results = messages.slice(start + 1).filter(message => message.role === 'tool');

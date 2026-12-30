@@ -15,7 +15,7 @@ test('done refuses argument and stdin bodies, then leaves without one', async (t
   const argument = run(withName(file, 'Alice', ['done', 'a message']));
   assert.equal(argument.status, 2, argument.stdout + argument.stderr);
   assert.match(argument.stderr, /done only leaves the square and does not accept a message/);
-  assert.match(argument.stderr, /square done --help\n$/);
+  assert.match(argument.stderr, /use express before leaving\n$/);
   assert.deepEqual((await square.history()).activities, before);
 
   const implicit = run(withName(file, 'Alice', ['done']), { input: 'implicit piped message\n' });

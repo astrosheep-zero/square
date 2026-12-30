@@ -2,14 +2,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Square, akumaDeliveryOwner, discover } from '../dist/index.js';
 import { createSquareMcpServer } from '../dist/surfaces/mcp.js';
-import { spellAction } from '../dist/surfaces/operations.js';
-import { CLI, run, testEnv } from './square-cli-helpers.js';
+import { renderSquareList } from '../dist/surfaces/operation-presentation.js';
+import { run } from './square-cli-helpers.js';
 
 function tempRoot(t) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'square-akuma-list-')));
@@ -53,17 +52,10 @@ test('bound CLI list works from an unrelated cwd, and its absolute path can be u
 
   const first = cli(['list', '--limit', '1'], cwd, env);
   assert.deepEqual(pathsIn(first), all.slice(0, 1));
-  const next = first.split('\n').find(line => line.startsWith('square list '));
-  assert.ok(next?.includes(' --after '), first);
-  const second = cli(['list', '--limit', '1', '--after', all[0]], cwd, env);
+  const cursor = first.match(/use list with after (.+)$/m)?.[1];
+  assert.equal(cursor, all[0]);
+  const second = cli(['list', '--limit', '1', '--after', cursor], cwd, env);
   assert.deepEqual(pathsIn(second), all.slice(1));
-  // Printed CLI actions use POSIX shell quoting; use direct argv on Windows.
-  if (process.platform !== 'win32') {
-    const replay = spawnSync('/bin/sh', ['-c', `exec "$0" "$1" ${next.slice('square '.length)}`, process.execPath, CLI],
-      { cwd, env: testEnv(env), encoding: 'utf8' });
-    assert.equal(replay.status, 0, replay.stderr);
-    assert.deepEqual(pathsIn(replay.stdout), pathsIn(second));
-  }
   assert.deepEqual(pathsIn(cli(['list', '--after', project], cwd, env)), all.slice(all.indexOf(project) + 1));
 
   const local = cli(['list'], world, env);
@@ -74,12 +66,14 @@ test('bound CLI list works from an unrelated cwd, and its absolute path can be u
   await build(path.join(inside, '.square', 'other.square'));
   const explicit = cli(['--owner', 'unbound:explicit', 'list', '--limit', '1'], inside, env);
   assert.deepEqual(pathsIn(explicit), [localRel]);
-  assert.ok(explicit.includes("square --owner 'unbound:explicit' list"), explicit);
+  assert.ok(explicit.endsWith(`use list with after ${localRel}\n`), explicit);
 });
 
-test('CLI continuation leaves a Windows drive, spaces, and backslashes intact in --after', () => {
+test('list preserves a Windows cursor including spaces and backslashes', () => {
   const cursor = String.raw`C:\Work Trees\Project\.square\studio.square`;
-  assert.equal(spellAction({ operation: 'list', args: { after: cursor } }), `square list --after '${cursor}'`);
+  const item = { path: cursor, activities: 0, participants: [], context: [], lastActiveAt: 1000 };
+  const page = renderSquareList({ items: [item], total: 2, remaining: 1, next: cursor, stopped: false }, { now: 1000 });
+  assert.ok(page.endsWith(`use list with after ${cursor}\n`));
 });
 
 test('World lookup scans only .square/, respects depth and physical boundaries, and uses the existing list reader', async t => {

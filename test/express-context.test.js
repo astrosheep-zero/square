@@ -41,7 +41,7 @@ test('express previews only five latest unseen activities, keeps Unicode intact,
   assert.doesNotMatch(result, /DO NOT ECHO/);
   assert.match(result, /preview only, not consumed/);
   assert.match(result, /6 more unread activities/);
-  assert.match(result, /perceive/);
+  assert.match(result, /· perceive to take in unread activity/);
   assert.equal((await alice.perceive({ limit: 100 })).activities.length, 11);
   assert.deepEqual((await alice.express('done')).context, { activities: [], remaining: 0 });
 });

@@ -3,19 +3,12 @@ import { participantIdentity } from '../core/square-values.js';
 import { formatDuration, parseDurationMs } from '../core/time.js';
 import type { ParticipantSummary, PerceiveOptions, PerceiveResult, StatusResult } from '../api/types.js';
 import { style } from './tty-style.js';
-import { type PresentationSurface, spellAction, spellField, renderPresenceLines, renderAmbientEventFacts, withPathOutput } from './presentation.js';
+import { renderPresenceLines, renderAmbientEventFacts, withPathOutput } from './presentation.js';
 
 type WatchStatus = 'idle' | 'drained' | 'quorum' | 'capped';
 
-interface ParticipantOutputOptions {
-  surface?: PresentationSurface;
-  owner?: string;
-  squarePath: string;
+interface WatchStatusOptions {
   name: string;
-  participantCount?: number;
-}
-
-interface WatchStatusOptions extends ParticipantOutputOptions {
   status: WatchStatus;
   idleMs?: number;
   presence?: { participants: readonly ParticipantSummary[]; now: number };
@@ -24,16 +17,11 @@ interface WatchStatusOptions extends ParticipantOutputOptions {
   hardCap?: number | null;
 }
 
-function watchAction({ squarePath, name, owner, surface }: ParticipantOutputOptions, operation: 'done' | 'perceive', options: { wait?: string; replace?: true } = {}): string {
-  return spellAction({ operation, owner, args: { location: squarePath, as: name, ...options } }, surface);
-}
-
-export function renderWatchAlreadyActive(opts: ParticipantOutputOptions): string {
+export function renderWatchAlreadyActive({ name }: { name: string }): string {
   return [
     `${style('blocked', '✕')} you are already perceiving`,
-    `  · an active perceive is already running for ${participantIdentity(opts.name)}`,
-    `  · ${spellField('perceive', 'replace', opts.surface)} lets a new perceive take over`,
-    watchAction(opts, 'perceive', { wait: '30m', replace: true }),
+    `  · an active perceive is already running for ${participantIdentity(name)}`,
+    '  · use perceive with wait and replace to take over',
   ].join('\n');
 }
 
@@ -43,10 +31,6 @@ export function renderWatchForceTakeover(): string {
 
 export function renderWatchReplaceMissing(): string {
   return '· no perceive stood here — yours takes the spot';
-}
-
-export function renderWatchReplaced(_opts: ParticipantOutputOptions): string {
-  return '✕ a newer perceive took over';
 }
 
 export function renderWatchStatus(opts: WatchStatusOptions): string {
@@ -65,21 +49,19 @@ export function renderWatchStatus(opts: WatchStatusOptions): string {
         : idleMs !== undefined && idleMs >= 60 * 1000
           ? style('dim', `○ dust settles on the flagstones — ${formatDuration(idleMs)} of quiet`)
           : style('dim', '○ only footsteps in the square — nothing new for you');
-      // The quiet report never repeats the perceive just run.
-      const hints = [watchAction(opts, 'perceive', { wait: '30m' })];
       return [
         quiet,
-        ...(opts.showPerceiveHint === false ? [] : hints),
+        ...(opts.showPerceiveHint === false ? [] : ['· perceive with wait to keep listening']),
         ...presenceLines,
       ].join('\n');
     }
     case 'quorum':
-      return [`${style('release', '✓')} everyone else has left — the square is yours alone`, watchAction(opts, 'done')].join('\n');
+      return [`${style('release', '✓')} everyone else has left — the square is yours alone`, '· use done to step out'].join('\n');
     case 'capped': {
       const spoken = opts.hardCap === undefined || opts.hardCap === null
         ? ''
         : ` — ${opts.ownActivityCount ?? 0}/${opts.hardCap} spoken`;
-      return [`${style('blocked', '✕')} you’ve reached your speaking cap${spoken}`, watchAction(opts, 'done')].join('\n');
+      return [`${style('blocked', '✕')} you’ve reached your speaking cap${spoken}`, '· use done to step out'].join('\n');
     }
   }
 }
@@ -88,34 +70,28 @@ export function renderWatchStatus(opts: WatchStatusOptions): string {
 export function renderPerceiveOutcome(
   data: PerceiveResult,
   options: PerceiveOptions = {},
-  owner?: string,
-  surface: PresentationSurface = 'cli',
   host?: StatusResult,
 ): string {
   const { location, participant: name } = data;
   const needsPerceive = host?.participants.find(person => sameName(person.name, name))?.deliveryAvailable === false;
   const stop = data.reason === 'drained' && data.activities.length > 0 ? undefined : data.reason;
   const header = { participantCount: data.standingCount };
-  const statusOptions = {
-    squarePath: location, name, owner, surface, presence: host, showPerceiveHint: needsPerceive,
-    ownActivityCount: data.ownActivityCount, hardCap: data.hardCap,
-  };
   if (stop === 'already-active' || stop === 'replaced') {
     return withPathOutput(location, stop === 'already-active'
-      ? renderWatchAlreadyActive(statusOptions) : renderWatchReplaced(statusOptions), header);
+      ? renderWatchAlreadyActive({ name }) : '✕ a newer perceive took over', header);
   }
   const rendered = data.activities.map((activity) => renderAmbientEventFacts(activity, {
     now: data.now, perception: activity.perception, mention: options.mention ? name : undefined,
   }).text).filter(Boolean).join('\n\n');
   const remaining = data.remaining === 0 ? ''
-    : `· ${data.remaining} matching ${data.remaining === 1 ? 'activity remains' : 'activities remain'}\n${spellAction({ operation: 'perceive', owner,
-      args: { location, as: name, ids: options.ids, from: options.from, mention: options.mention || undefined, limit: options.limit } }, surface)}`;
+    : `· ${data.remaining} matching ${data.remaining === 1 ? 'activity remains' : 'activities remain'} — perceive again to take in more`;
   const terminal = stop === undefined ? '' : renderWatchStatus({
-    ...statusOptions, status: stop,
+    name, status: stop, presence: host, showPerceiveHint: needsPerceive,
+    ownActivityCount: data.ownActivityCount, hardCap: data.hardCap,
     ...(stop === 'idle' && options.wait !== undefined ? { idleMs: parseDurationMs(options.wait) } : {}),
   });
   const fallback = stop === undefined && needsPerceive && data.remaining === 0
-    ? `${watchAction(statusOptions, 'perceive', { wait: '30m' })}\n  stay available for new activity` : '';
+    ? '· perceive with wait to stay available for new activity' : '';
   const hint = data.hint === undefined ? '' : style('dim', `· ${data.hint}`);
   return withPathOutput(location, [terminal, rendered, hint, remaining, fallback].filter(Boolean).join('\n\n'), header);
 }

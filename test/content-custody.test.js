@@ -9,7 +9,7 @@ import { DeliveryLedger } from '../dist/ledger/delivery-ledger.js';
 
 async function setup(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'square-content-'));
-  // Reserved markup is escaped in card text without changing the history location.
+  // The card header must keep the square path distinct from reserved markup.
   const location = path.join(root, 'world & <square-design>.square');
   const ledgerLocation = path.join(root, 'ledger.sqlite');
   await createSquareFile(location, { hardCap: null, preamble: [], warmup: [], acts: [], runtime: { nextActIndex: 0, observations: {}, leases: {} } });
@@ -55,10 +55,8 @@ test('clipped presentation receipt does not consume addressed activity', async t
   assert.equal(batch.cards.length, 1);
   const [card] = batch.cards;
   assert.ok(!card.text.includes(tail));
-  const action = card.text.split('\n').find(line => line.startsWith('history '));
-  assert.ok(action);
-  const { location, ...query } = JSON.parse(action.slice('history '.length));
-  assert.equal(location, await fs.realpath(square.location));
+  assert.ok(card.text.includes('world &amp; &lt;square-design&gt;.square" as="Bob"'));
+  assert.ok(card.text.endsWith(`Use history for ${activity.id} with maxChars ${body.length} to read the full activity.\n</square-activity>`));
   assert.ok(card.text.includes('<\\/square-activity>'));
   assert.ok(card.text.includes('<\\square-activity>'));
   assert.ok(!card.text.includes(RESERVED));
@@ -66,5 +64,5 @@ test('clipped presentation receipt does not consume addressed activity', async t
   await square.join('Alice', { owner: 'test:alice' });
   assert.deepEqual((await bob.pending()).activities.map(a => a.id), [activity.id]);
   assert.deepEqual((await bob.perceive()).activities.map(a => a.id), [activity.id]);
-  assert.deepEqual((await square.history(query)).activities.map(({ id, body }) => ({ id, body })), [{ id: activity.id, body }]);
+  assert.deepEqual((await square.history({ ids: [activity.id], maxChars: body.length })).activities.map(({ id, body }) => ({ id, body })), [{ id: activity.id, body }]);
 });
