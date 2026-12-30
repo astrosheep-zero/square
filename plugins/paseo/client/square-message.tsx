@@ -8,8 +8,10 @@ import {
   cardSpacing,
   fontWeights,
   hitSlop,
+  isDarkTheme,
   readableColor,
   typography,
+  withAlpha,
   type PluginPlatform,
   type Typography,
 } from "@astrosheep/paseo-ui/theme";
@@ -26,6 +28,7 @@ import { SquareMarkdownBody, squareMarkdownTokens } from "./markdown";
 import {
   squareCardChrome,
   squareOutgoingChrome,
+  squareOutgoingPillColors,
   squareOutgoingSurface,
   squarePalette,
   type SquarePalette,
@@ -75,6 +78,7 @@ function IncomingSquareCard({
         {
           paddingVertical: compact ? cardSpacing.compactPaddingVertical : cardSpacing.paddingVertical,
           paddingHorizontal: cardSpacing.paddingHorizontal,
+          marginBottom: cardSpacing.marginBottom,
         },
       ]}
     >
@@ -179,20 +183,23 @@ function OutgoingSquareCard({
   const bodyLineHeight = type.body.lineHeight ?? 21;
   const collapsedMaxHeight = Math.round(bodyLineHeight * 4 + 8);
 
+  const dark = isDarkTheme(theme);
+  const sentPill = useMemo(() => squareOutgoingPillColors(theme), [theme]);
   const errorColor = readableColor(theme.colors.statusDanger, {
     surface0: surface,
     foreground: palette.theme.colors.foreground,
   }, 4.5);
-  const statusColor = outgoing.status === "running"
-    ? palette.warm
+  const isSent = outgoing.status !== "running" && outgoing.status !== "error";
+  const statusTint = outgoing.status === "running" ? palette.warm : errorColor;
+  const pillBg = isSent ? sentPill.bg : withAlpha(statusTint, dark ? 0.2 : 0.12);
+  const pillFg = isSent ? sentPill.fg : statusTint;
+  const pillBorder = isSent ? "transparent" : withAlpha(statusTint, dark ? 0.42 : 0.3);
+  const pillLabel = outgoing.status === "running"
+    ? "SENDING"
     : outgoing.status === "error"
-      ? errorColor
-      : palette.faint;
-  const statusGlyph = outgoing.status === "running"
-    ? "…"
-    : outgoing.status === "error"
-      ? "✕ failed"
-      : "✓";
+      ? "FAILED"
+      : "SENT";
+  const pillFontSize = Math.max(9.5, type.sm.fontSize - 2);
 
   return (
     <View
@@ -201,6 +208,7 @@ function OutgoingSquareCard({
         {
           paddingVertical: compact ? cardSpacing.compactPaddingVertical : cardSpacing.paddingVertical,
           paddingHorizontal: cardSpacing.paddingHorizontal,
+          marginBottom: cardSpacing.marginBottom,
         },
       ]}
     >
@@ -211,10 +219,34 @@ function OutgoingSquareCard({
         accessibilityRole={overflows ? "button" : undefined}
         accessibilityLabel={`${open ? "Collapse" : "Expand"} outgoing message to ${roomName}`}
         aria-expanded={overflows ? open : undefined}
-        style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}
+        style={{ flexDirection: "row", alignItems: "center", gap: 7 }}
       >
+        <View
+          accessibilityLabel={outgoing.status}
+          style={{
+            paddingHorizontal: 6,
+            paddingVertical: 1.5,
+            borderRadius: 999,
+            backgroundColor: pillBg,
+            borderWidth: isSent ? 0 : 0.5,
+            borderColor: pillBorder,
+            flexShrink: 0,
+          }}
+        >
+          <Text
+            style={{
+              fontSize: pillFontSize,
+              lineHeight: Math.round(pillFontSize * 1.25),
+              fontFamily: type.sm.fontFamily,
+              fontWeight: fontWeights.semibold,
+              letterSpacing: 0.45,
+              color: pillFg,
+            }}
+          >
+            {pillLabel}
+          </Text>
+        </View>
         <Text numberOfLines={1} style={{ ...type.sm, flex: 1, minWidth: 0, color: palette.faint }}>
-          <Text style={{ color: palette.faint }}>↗ </Text>
           {handle !== undefined && (
             <Text style={{ ...type.base, color: palette.name, fontWeight: fontWeights.semibold }}>
               {handle}{" "}
@@ -229,16 +261,6 @@ function OutgoingSquareCard({
           {sentTime !== undefined && (
             <Text style={{ ...type.monoSm, color: palette.faint }}>{sentTime}</Text>
           )}
-          <Text
-            accessibilityLabel={outgoing.status}
-            style={{
-              ...type.sm,
-              color: statusColor,
-              fontWeight: outgoing.status === "error" ? fontWeights.semibold : fontWeights.regular,
-            }}
-          >
-            {statusGlyph}
-          </Text>
           {overflows && <Icon name={open ? "ChevronUp" : "ChevronDown"} size={11} color={palette.faint} />}
         </View>
       </Pressable>
