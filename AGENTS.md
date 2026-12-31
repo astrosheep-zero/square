@@ -20,7 +20,7 @@ Boundaries should be light and useful:
 - `hard_cap` prevents endless talking.
 - `throttle_per_minute` keeps the room from flooding.
 - Each square's SQLite transaction protects atomic changes without leaking storage machinery into behavior. Ledger receipts are folded lazily only for full activity cards.
-- Participant names contain one or more slash-separated segments. Each segment is non-empty and uses Unicode letters, digits, marks, hyphens, underscores, or complete RGI emoji graphemes; isolated variation selectors and joiners are not names. Slash expresses a structured name without changing participant identity or lifecycle semantics.
+- Participant names contain one or more slash-separated segments. Each segment is non-empty and uses Unicode letters, digits, marks, hyphens, underscores, or complete RGI emoji graphemes; isolated variation selectors and joiners are not names. Slash expresses a structured name without changing participant identity or lifecycle semantics. `human` (case-insensitive) is reserved for the human participant and is refused on MCP, CLI, and non-local-user SDK `join` or participant write handles.
 - Explicit `mentions` (`--mention name` in the CLI) are authoritative. Without them, a body `@name` that matches a standing participant becomes mention metadata at landing without rewriting the body. Code spans, emails, and URLs never count. An empty explicit list (`--mention ''`) leaves every body `@name` literal. Unknown or absent names do not block landing; the sender receives a notice.
   A reply (`--reply act/N`) is directed attention in its own right: the author of the answered
   activity is reached like a mentioned participant, independently of how mentions were chosen.

@@ -58,6 +58,10 @@ export function localUserOwner(login = os.userInfo().username): Owner {
   return validateOwner(`user:${login}@${os.hostname()}`);
 }
 
+export function isLocalUserOwner(owner: Owner): boolean {
+  return owner.startsWith('user:');
+}
+
 function nonempty(value: string, label: string): string {
   if (typeof value !== 'string' || value.length === 0) throw new Error(`Harness ${label} must be non-empty.`);
   return value;

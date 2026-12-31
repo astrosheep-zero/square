@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { Square, harnessOwner, localUserOwner } from '../dist/api/square-api.js';
+import { createArtifactPort } from '../dist/artifact/artifact.js';
 import { commandIdentity } from '../dist/cli/context.js';
 import { streamCommand } from '../dist/cli/observation-commands.js';
 import { helpRequest, renderSubcommandHelp } from '../dist/cli/help.js';
@@ -173,4 +174,73 @@ test('stream parses a canonical cursor and refuses without ndjson', async () => 
   const refused = run(withPath(file, ['stream']));
   assert.equal(refused.status, 2);
   assert.match(refused.stderr, /· use stream with --ndjson for structured output\n$/);
+});
+
+test('human is reserved on CLI join/writes and non-local-user SDK handles while local SDK and read queries work', async (t) => {
+  const file = await persistSquare(async () => {});
+  const plainShell = { env: { CODEX_THREAD_ID: '', USER: 'terminal', LOGNAME: 'terminal' } };
+  for (const name of ['human', 'Human', 'HUMAN']) {
+    const cli = run(withName(file, name, ['join']), plainShell);
+    assert.equal(cli.status, 2);
+    assert.match(cli.stderr, /@human is reserved/i);
+  }
+  const square = await Square.at({ path: file });
+  t.after(() => square.close());
+  const codexOwner = harnessOwner({ channel: 'codex', session: 'agent-1' });
+  await assert.rejects(square.join('Human', { owner: codexOwner }), { code: 'invalid_name' });
+  await assert.rejects(square.participant('Human', { owner: codexOwner }), { code: 'invalid_name' });
+
+  const { participant: human } = await square.join('human', { owner: localUserOwner('terminal') });
+  await human.express('from paseo', { force: true });
+
+  // Plain-shell CLI falls back to the same user: owner as Paseo; both explicit and implicit writes must still be refused.
+  for (const argv of [
+    withName(file, 'human', ['express', '--force', 'spoofed']),
+    withPath(file, ['express', '--force', 'implicit spoof']),
+    withName(file, 'Human', ['perceive']),
+    withPath(file, ['perceive']),
+    withName(file, 'human', ['done']),
+    withPath(file, ['done']),
+  ]) {
+    const refused = run(argv, plainShell);
+    assert.equal(refused.status, 2, `${argv.join(' ')}: ${refused.stdout}${refused.stderr}`);
+    assert.match(refused.stderr, /@human is reserved/i);
+  }
+  const says = (await square.history()).activities.filter((activity) => activity.kind === 'say');
+  assert.deepEqual(says.map((activity) => [activity.actor, activity.body]), [['human', 'from paseo']]);
+
+  // If the same user owner also holds a non-human CLI seat, implicit selection picks that seat instead of @human.
+  const joinedBuilder = run(withName(file, 'builder', ['join']), plainShell);
+  assert.equal(joinedBuilder.status, 0, joinedBuilder.stderr);
+  const builderSays = run(withPath(file, ['express', '--force', 'from builder']), plainShell);
+  assert.equal(builderSays.status, 0, builderSays.stderr);
+  assert.equal((await square.history()).activities.at(-1)?.actor, 'builder');
+
+  // Read queries stay allowed for @human.
+  const hist = run(withPath(file, ['history', '--from', 'human']), plainShell);
+  assert.equal(hist.status, 0, hist.stderr);
+  assert.match(hist.stdout, /from paseo/);
+  const humanStatus = run(withName(file, 'human', ['status']), plainShell);
+  assert.equal(humanStatus.status, 0, humanStatus.stderr);
+  assert.match(humanStatus.stdout, /@human/);
+});
+
+test('read-only status stays working on pre-existing squares with a non-user Human seat', async (t) => {
+  const file = await persistSquare(async () => {});
+  const legacyOwner = harnessOwner({ channel: 'codex', session: 'legacy-human' });
+  const port = createArtifactPort(file);
+  t.after(() => port.close());
+  await port.transactAs({ kind: 'join', participant: 'Human', owner: legacyOwner }, (facts) => {
+    facts.land({ kind: 'join', actor: 'Human', at: 1 });
+  });
+  const legacyEnv = { env: { CODEX_THREAD_ID: 'legacy-human' } };
+  const explicitStatus = run(withName(file, 'Human', ['status']), legacyEnv);
+  assert.equal(explicitStatus.status, 0, explicitStatus.stderr);
+  assert.match(explicitStatus.stdout, /@Human/);
+  const implicitStatus = run(withPath(file, ['status']), legacyEnv);
+  assert.equal(implicitStatus.status, 0, implicitStatus.stderr);
+  assert.match(implicitStatus.stdout, /@Human/);
+  const writeAttempt = run(withPath(file, ['express', '--force', 'blocked']), legacyEnv);
+  assert.equal(writeAttempt.status, 2);
+  assert.match(writeAttempt.stderr, /@human is reserved/i);
 });

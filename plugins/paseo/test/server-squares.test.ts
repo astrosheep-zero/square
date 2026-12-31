@@ -4,8 +4,15 @@ import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
-import { Square } from "@astrosheep/square";
-import { listWorkspaceSquares, loadOlderHistory, resolveSquarePath, watchSquare } from "../server/squares.ts";
+import { localUserOwner, Square, type ActivityId } from "@astrosheep/square";
+import {
+  leaveSquareAsHuman,
+  listWorkspaceSquares,
+  loadOlderHistory,
+  resolveSquarePath,
+  sendSquareMessage,
+  watchSquare,
+} from "../server/squares.ts";
 import { squaresWatchSub, type WatchEvent } from "../shared/viewer-rpc.ts";
 
 // The test runner isolates this file in a process. Both the writer and the
@@ -67,6 +74,7 @@ test("watch spans snapshot and stream, refreshes presence and shuts down on abor
   try {
     const initial = await next();
     assert.equal(initial.type, "snapshot");
+    assert.equal(initial.humanStanding, false);
     assert.equal(initial.hardCap, 12);
     assert.equal(initial.activities[0].kind, "join");
     const say = await next();
@@ -97,4 +105,65 @@ test("a missing or invalid file refuses setup with an ordinary readable error", 
   writeFileSync(path, "not a square");
   await assert.rejects(watch, { name: "Error", message: /invalid square/i });
   await assert.rejects(loadOlderHistory({ path }), { name: "Error", message: /invalid square/i });
+});
+
+test("human composer sends with force, drains unread, marks live replies read when standing, and leaves cleanly", { timeout: 10_000 }, async t => {
+  const path = join(root, "human-chat.square");
+  const square = await Square.build({ path, markdown: "Human chat", ledgerLocation });
+  t.after(() => square.close());
+  const { participant: rei } = await square.join("rei", { owner: "test:rei-chat" });
+
+  await assert.rejects(sendSquareMessage({ path, body: "   " }), { message: /blank/i });
+  assert.equal((await square.status()).standingCount, 1, "blank send never joins");
+
+  const first = await sendSquareMessage({ path, body: "@rei check heel seat" });
+  assert.equal(first.activity.actor, "human");
+  assert.deepEqual(first.activity.mentions, ["rei"]);
+  assert.equal(first.standingCount, 2);
+  assert.equal(first.consumed, 0);
+  assert.deepEqual((await rei.pending()).activities.map(a => a.id), [first.activity.id]);
+
+  // @rei replies directly to @human; sending again forces through and drains @human's unread.
+  const reiReply = await rei.express("@human clearance is 0.34mm", { reply: first.activity.id as ActivityId, force: true });
+  const humanOwner = localUserOwner();
+  const humanSeat = await square.participant("human", { owner: humanOwner });
+  assert.deepEqual((await humanSeat.pending()).activities.map(a => a.id), [reiReply.activity.id]);
+
+  const second = await sendSquareMessage({ path, body: "@rei looks good", reply: reiReply.activity.id });
+  assert.equal(second.activity.reply, reiReply.activity.id);
+  assert.equal(second.consumed, 1);
+  assert.deepEqual((await humanSeat.pending()).activities, []);
+
+  // While @human is standing with the viewer open, incoming speech to @human is also marked read.
+  const controller = new AbortController();
+  const events = new EventEmitter();
+  const queue = on(events, "push", { signal: t.signal });
+  const next = async (): Promise<WatchEvent> => (await queue.next()).value[0];
+  const cleanup = await watchSquare({ path }, {
+    signal: controller.signal,
+    async push(event) {
+      events.emit("push", squaresWatchSub.event.parse(event));
+    },
+  });
+  try {
+    const snapshot = await next();
+    assert.equal(snapshot.type, "snapshot");
+    assert.equal(snapshot.humanStanding, true);
+    await rei.express("@human locking mesh now", { force: true });
+    assert.equal((await next()).type, "activity");
+    // Wait briefly for post-push drain to settle.
+    for (let i = 0; i < 20 && (await humanSeat.pending()).activities.length > 0; i += 1) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.deepEqual((await humanSeat.pending()).activities, []);
+  } finally {
+    controller.abort();
+    await cleanup();
+    await queue.return?.();
+  }
+
+  const left = await leaveSquareAsHuman({ path });
+  assert.equal(left.left, true);
+  assert.equal(left.standingCount, 1);
+  assert.equal((await leaveSquareAsHuman({ path })).left, false);
 });

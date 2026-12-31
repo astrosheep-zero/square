@@ -74,7 +74,9 @@ export interface WakeAddress {
 export function isWakeRouteKind(value: unknown): value is WakeRouteKind {
   return typeof value === 'string' && (WAKE_ROUTE_KINDS as readonly string[]).includes(value);
 }
+export const HUMAN_PARTICIPANT_NAME = 'human';
 export function sameName(a: string, b: string): boolean { return nameKey(a) === nameKey(b); }
+export function isReservedHumanName(name: string): boolean { return sameName(name, HUMAN_PARTICIPANT_NAME); }
 export function participantIdentity(name: string): string {
   return `@${name}`;
 }

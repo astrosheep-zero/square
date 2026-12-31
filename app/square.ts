@@ -6,8 +6,9 @@ import { JOIN_HINT } from '../core/hints.js';
 import { InternalSquareError, SquareError, validateName, type Owner, type Seat } from '../core/model.js';
 import { checkControl, failure, squareLocation, type OperationControl, type SquareLocation, type UnreadActivitySummary } from '../core/neutral.js';
 import type { SendInput, SendResult } from '../core/ports.js';
+import { isLocalUserOwner } from '../core/owner.js';
 import { inSquareCount, presenceAnchor, requireJoinName, requireOwner } from '../core/runtime.js';
-import { participantIdentity } from '../core/square-values.js';
+import { isReservedHumanName, participantIdentity } from '../core/square-values.js';
 import { entryPresentation, queryParticipants, queryStatus,
   recoveryObservation, selectHistory, toPublicActivity, type Activity, type EntryPresentation, type HistoryContinuation,
   type ParticipantsResult, type PerceivedActivity, type StatusResult } from '../core/observations.js';
@@ -138,6 +139,9 @@ export class Square {
   async participant(name: string, { owner }: { readonly owner: Owner }): Promise<Participant> {
     validateName(name);
     requireOwner(owner);
+    if (isReservedHumanName(name) && !isLocalUserOwner(owner)) {
+      throw new SquareError('invalid_name', 'The participant name @human is reserved for a local human owner.');
+    }
     const seat = (await this.resource.artifact.read(facts => {
       const participant = facts.participant(name), seat = facts.seat(name);
       if (!participant?.joined || seat === undefined || seat.owner !== owner || seat.attachment !== 'attached') {
@@ -168,7 +172,11 @@ export class Square {
       checkControl(control);
       name = requireJoinName(requested);
       options = parseOperation('join', options);
-      const notificationMode = await ensureInitialDeliverySession(requireOwner(options.owner), options.wakeAddress, control?.signal, this.resource.ledgerLocation, this.resource.clock);
+      const owner = requireOwner(options.owner);
+      if (isReservedHumanName(name) && !isLocalUserOwner(owner)) {
+        throw new SquareError('invalid_name', 'The participant name @human is reserved for a local human owner.');
+      }
+      const notificationMode = await ensureInitialDeliverySession(owner, options.wakeAddress, control?.signal, this.resource.ledgerLocation, this.resource.clock);
       if (notificationMode === false)
         throw new SquareError('already_joined', `${participantIdentity(name)} is away; resume the host session first`, { reason: 'needs_seat' });
       await reconcile(this.resource, control?.signal);

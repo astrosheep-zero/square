@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useRpc, useSubscription, type PluginHostProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/react-native";
 import { MarkdownBlock } from "@astrosheep/paseo-ui/markdown";
@@ -14,12 +14,13 @@ import {
   type Typography,
 } from "@astrosheep/paseo-ui/theme";
 import { formatHandle, shortOrigin, timeLabel } from "../shared/card-format";
-import { squaresHistoryRpc, squaresWatchSub } from "../shared/viewer-rpc";
+import { squaresHistoryRpc, squaresLeaveRpc, squaresSendRpc, squaresWatchSub } from "../shared/viewer-rpc";
 import {
   appendLiveActivity,
   applySnapshot,
   buildViewerStream,
   prependOlderPage,
+  singleLineSnippet,
   type ReplyPreview,
   type ViewerState,
 } from "../shared/viewer-state";
@@ -275,8 +276,15 @@ export function SquareViewer({
   const [viewerWidth, setViewerWidth] = useState(layout.compact ? 360 : 720);
   const [activeFocusId, setActiveFocusId] = useState(focusId);
   const [seekSeq, setSeekSeq] = useState(0);
+  const [draft, setDraft] = useState("");
+  const [replyTarget, setReplyTarget] = useState<ReplyPreview | undefined>(undefined);
+  const [sending, setSending] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [sendError, setSendError] = useState("");
+  const [sendNotices, setSendNotices] = useState(() => [] as string[]);
 
   const scroll = useRef<ScrollView>(null);
+  const inputRef = useRef<TextInput>(null);
   const viewport = useRef({ pinned: true, height: 0, offset: 0, prepending: false });
   const rowOffsets = useRef(new Map<string, number>());
   const seeking = useRef(focusId);
@@ -306,6 +314,8 @@ export function SquareViewer({
   }, [focusKey, focusId, scrollToKnownRow]);
 
   const history = useRpc(squaresHistoryRpc);
+  const sendMessage = useRpc(squaresSendRpc);
+  const leaveSquare = useRpc(squaresLeaveRpc);
   const subscription = useSubscription(squaresWatchSub, { path: squarePath, cwd }, event => {
     if (event.type === "snapshot") {
       rowOffsets.current.clear();
@@ -361,6 +371,57 @@ export function SquareViewer({
     () => (state?.participants ?? []).filter(p => p.presence === "done"),
     [state?.participants],
   );
+  const humanStanding = Boolean(state?.humanStanding);
+
+  const insertMention = useCallback((name: string) => {
+    if (name.toLowerCase() === "human") return;
+    const token = formatHandle(name);
+    setDraft(current => {
+      if (current.endsWith(`${token} `)) return current;
+      const prefix = current.length === 0 || /\s$/.test(current) ? current : `${current} `;
+      return `${prefix}${token} `;
+    });
+    inputRef.current?.focus();
+  }, []);
+
+  const handleSend = useCallback(async () => {
+    if (sending || draft.trim().length === 0) return;
+    setSending(true);
+    setSendError("");
+    setSendNotices([]);
+    try {
+      const res = await sendMessage({
+        path: squarePath,
+        cwd,
+        body: draft,
+        ...(replyTarget ? { reply: replyTarget.id } : {}),
+      });
+      setDraft("");
+      setReplyTarget(undefined);
+      setSendNotices(res.notices);
+      viewport.current.pinned = true;
+      setUnreadNew(0);
+      // Let the authoritative live watch stream append join/say in monotonic index order.
+      scroll.current?.scrollToEnd({ animated: true });
+    } catch (error) {
+      setSendError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSending(false);
+    }
+  }, [cwd, draft, replyTarget, sendMessage, sending, squarePath]);
+
+  const handleLeave = useCallback(async () => {
+    if (leaving) return;
+    setLeaving(true);
+    setSendError("");
+    try {
+      await leaveSquare({ path: squarePath, cwd });
+    } catch (error) {
+      setSendError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLeaving(false);
+    }
+  }, [cwd, leaveSquare, leaving, squarePath]);
 
   const twoColumn = !layout.compact && viewerWidth >= 500;
   const statusKind =
@@ -435,10 +496,19 @@ export function SquareViewer({
                 <Text style={{ ...type.sm, color: palette.faint }}>nobody standing right now</Text>
               ) : (
                 standing.map(({ name, presence }) => (
-                  <View
+                  <Pressable
                     key={name}
-                    accessibilityLabel={`${name}, ${presence}`}
-                    style={{ flexDirection: "row", alignItems: "center", gap: 5 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${name}, ${presence}. Tap to mention`}
+                    disabled={name.toLowerCase() === "human"}
+                    onPress={() => insertMention(name)}
+                    hitSlop={hitSlop}
+                    style={({ pressed }) => ({
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 5,
+                      opacity: pressed ? 0.65 : 1,
+                    })}
                   >
                     <PresenceMark
                       kind={presence === "watching" ? "watching" : presence === "away" ? "away" : "active"}
@@ -452,7 +522,7 @@ export function SquareViewer({
                     >
                       {formatHandle(name)}
                     </Text>
-                  </View>
+                  </Pressable>
                 ))
               )}
             </ScrollView>
@@ -518,6 +588,7 @@ export function SquareViewer({
         </Text>
       )}
 
+      <View style={{ flex: 1, position: "relative" }}>
       {state && (
         <ScrollView
           ref={scroll}
@@ -525,7 +596,7 @@ export function SquareViewer({
           contentContainerStyle={{
             paddingHorizontal: padX,
             paddingTop: 8,
-            paddingBottom: 44,
+            paddingBottom: 40,
             maxWidth: 820,
             width: "100%",
             alignSelf: "center",
@@ -615,17 +686,35 @@ export function SquareViewer({
             const fadeSurface = focused ? palette.focusWash : colors.surface0;
 
             const refBadge = (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Focus ${row.id}`}
-                hitSlop={hitSlop}
-                onPress={() => setActiveFocusId(current => (current === row.id ? undefined : row.id))}
-                style={[chipStyle, { flexShrink: 0 }]}
-              >
-                <Text numberOfLines={1} style={{ ...type.monoSm, color: focused ? palette.warm : palette.theme.colors.accent }}>
-                  {row.id}
-                </Text>
-              </Pressable>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0 }}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Reply to ${row.id}`}
+                  hitSlop={hitSlop}
+                  onPress={() => {
+                    setReplyTarget({
+                      id: row.id,
+                      author: speaker,
+                      ...(singleLineSnippet(row.body, 80) ? { snippet: singleLineSnippet(row.body, 80) } : {}),
+                    });
+                    inputRef.current?.focus();
+                  }}
+                  style={({ pressed }) => ({ opacity: pressed ? 0.55 : 0.72, paddingHorizontal: 2 })}
+                >
+                  <Text style={{ ...type.monoSm, color: palette.faint }}>↩</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Focus ${row.id}`}
+                  hitSlop={hitSlop}
+                  onPress={() => setActiveFocusId(current => (current === row.id ? undefined : row.id))}
+                  style={[chipStyle, { flexShrink: 0 }]}
+                >
+                  <Text numberOfLines={1} style={{ ...type.monoSm, color: focused ? palette.warm : palette.theme.colors.accent }}>
+                    {row.id}
+                  </Text>
+                </Pressable>
+              </View>
             );
             const replyBar = replyPreview ? (
               <InlineReplyBar reply={replyPreview} onSeek={seekToActivity} palette={palette} type={type} />
@@ -745,6 +834,142 @@ export function SquareViewer({
             ↓ {unreadNew} new
           </Text>
         </Pressable>
+      )}
+      </View>
+
+      {state && (
+        <View
+          style={{
+            borderTopWidth: hairlineWidth,
+            borderTopColor: colors.border,
+            backgroundColor: colors.surface0,
+            paddingHorizontal: padX,
+            paddingVertical: layout.compact ? 7 : 9,
+          }}
+        >
+          <View style={{ maxWidth: 820, width: "100%", alignSelf: "center", gap: 5 }}>
+            {replyTarget && (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Text style={{ ...type.monoSm, color: palette.warm, flexShrink: 0 }}>↩</Text>
+                <Text numberOfLines={1} style={{ ...type.sm, color: colors.foregroundMuted, flex: 1, minWidth: 0 }}>
+                  {replyTarget.author ? `${replyTarget.author} ` : ""}
+                  <Text style={{ color: palette.faint }}>{replyTarget.snippet ?? replyTarget.id}</Text>
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel reply"
+                  hitSlop={hitSlop}
+                  onPress={() => setReplyTarget(undefined)}
+                  style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+                >
+                  <Icon name="X" size={12} color={palette.faint} />
+                </Pressable>
+              </View>
+            )}
+
+            {!!sendError && (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Text numberOfLines={1} ellipsizeMode="tail" selectable style={{ ...type.sm, color: colors.statusDanger, flex: 1, minWidth: 0 }}>
+                  {sendError}
+                </Text>
+                <Pressable accessibilityRole="button" accessibilityLabel="Dismiss error" hitSlop={hitSlop} onPress={() => setSendError("")}>
+                  <Icon name="X" size={12} color={palette.faint} />
+                </Pressable>
+              </View>
+            )}
+
+            {sendNotices.length > 0 && !sendError && (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Text numberOfLines={1} ellipsizeMode="tail" style={{ ...type.sm, color: palette.warm, flex: 1, minWidth: 0 }}>
+                  {sendNotices.join(" · ")}
+                </Text>
+                <Pressable accessibilityRole="button" accessibilityLabel="Dismiss notice" hitSlop={hitSlop} onPress={() => setSendNotices([])}>
+                  <Icon name="X" size={12} color={palette.faint} />
+                </Pressable>
+              </View>
+            )}
+
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "flex-end",
+                gap: 8,
+                borderWidth: hairlineWidth,
+                borderColor: colors.border,
+                borderRadius: 4,
+                backgroundColor: colors.surface1,
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+              }}
+            >
+              <TextInput
+                ref={inputRef}
+                multiline
+                value={draft}
+                onChangeText={setDraft}
+                editable={!sending}
+                placeholder="Speak as @human…"
+                placeholderTextColor={palette.faint}
+                accessibilityLabel="Message to send as @human"
+                onKeyPress={event => {
+                  if (platform !== "web") return;
+                  const native = event.nativeEvent as { key?: string; shiftKey?: boolean };
+                  if (native.key === "Escape" && replyTarget) {
+                    setReplyTarget(undefined);
+                  } else if (native.key === "Enter" && !native.shiftKey) {
+                    (event as { preventDefault?: () => void }).preventDefault?.();
+                    void handleSend();
+                  }
+                }}
+                style={{
+                  ...type.body,
+                  flex: 1,
+                  minWidth: 0,
+                  color: colors.foreground,
+                  maxHeight: 110,
+                  paddingVertical: 2,
+                }}
+              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Send as @human"
+                disabled={sending || draft.trim().length === 0}
+                onPress={() => void handleSend()}
+                hitSlop={hitSlop}
+                style={({ pressed }) => [
+                  chipStyle,
+                  {
+                    paddingHorizontal: 7,
+                    paddingVertical: 4,
+                    opacity: sending || draft.trim().length === 0 ? 0.35 : pressed ? 0.72 : 1,
+                  },
+                ]}
+              >
+                <Icon name="ArrowUp" size={13} color={palette.theme.colors.accent} />
+              </Pressable>
+            </View>
+
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <Text style={{ ...type.monoSm, color: palette.faint }}>
+                @human{humanStanding ? " · in the square" : " · joins on send"}
+              </Text>
+              {humanStanding && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Step out of the square"
+                  disabled={leaving}
+                  hitSlop={hitSlop}
+                  onPress={() => void handleLeave()}
+                  style={({ pressed }) => ({ opacity: leaving ? 0.45 : pressed ? 0.65 : 1 })}
+                >
+                  <Text style={{ ...type.monoSm, color: colors.foregroundMuted }}>
+                    {leaving ? "Stepping out…" : "Step out"}
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+          </View>
+        </View>
       )}
     </View>
   );

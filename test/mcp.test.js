@@ -11,7 +11,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { akumaDeliveryOwner } from '../dist/index.js';
-import { Square, selectOwnSeat, discover } from '../dist/api/square-api.js';
+import { Square, selectOwnSeat, discover, localUserOwner } from '../dist/api/square-api.js';
 import { createArtifactPort } from '../dist/artifact/artifact.js';
 import { createSquareMcpServer } from '../dist/surfaces/mcp.js';
 import { beginClaudeMcpCall, endClaudeMcpCall } from '../dist/hosts/claude-mcp-context.js';
@@ -588,4 +588,49 @@ test('square mcp-server starts without a fixed location and speaks newline-delim
   assert.match(help.stdout, /^Usage: square mcp-server$/m);
   assert.match(help.stdout, /Participant tools accept as on each call/);
   assert.match(help.stdout, /_meta\.threadId/);
+});
+
+test('MCP and Pi refuse the reserved @human participant name on join and writes while read status stays allowed', async (t) => {
+  const { cwd, squarePath, env, server } = await fixture('reserved');
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const { client, close } = await connectedClient(server);
+  t.after(close);
+  for (const as of ['human', 'Human', 'HUMAN']) {
+    const result = await client.callTool({ name: 'join', arguments: { location: squarePath, as } });
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /@human is reserved/i);
+  }
+  const tools = new Map();
+  squarePiExtension({ registerTool: tool => tools.set(tool.name, tool), registerFlag() {}, getFlag() {}, on() {} });
+  const piJoin = await tools.get('square_join').execute(
+    'test',
+    { location: squarePath, as: 'Human' },
+    undefined,
+    undefined,
+    { cwd, sessionManager: { getSessionId: () => 'reserved-pi' } },
+  );
+  assert.equal(piJoin.isError, true);
+  assert.match(piJoin.content[0].text, /@human is reserved/i);
+
+  // Even if an MCP server runs under the same localUserOwner as Paseo, it must not write through @human.
+  const humanOwner = localUserOwner('terminal');
+  const square = await Square.at({ path: squarePath });
+  t.after(() => square.close());
+  await square.join('human', { owner: humanOwner });
+  const userClient = await connectedClient(createSquareMcpServer({ cwd, env, owner: humanOwner }));
+  t.after(userClient.close);
+  for (const [name, args] of [
+    ['express', { location: squarePath, as: 'human', body: 'spoof', force: true }],
+    ['express', { location: squarePath, body: 'implicit spoof', force: true }],
+    ['perceive', { location: squarePath }],
+    ['done', { location: squarePath }],
+  ]) {
+    const result = await userClient.client.callTool({ name, arguments: args });
+    assert.equal(result.isError, true, `${name}: ${JSON.stringify(result)}`);
+    assert.match(result.content[0].text, /@human is reserved/i);
+  }
+  const statusExplicit = await userClient.client.callTool({ name: 'status', arguments: { location: squarePath, as: 'human' } });
+  assert.equal(statusExplicit.isError, undefined, statusExplicit.content[0].text);
+  const statusImplicit = await userClient.client.callTool({ name: 'status', arguments: { location: squarePath } });
+  assert.equal(statusImplicit.isError, undefined, statusImplicit.content[0].text);
 });

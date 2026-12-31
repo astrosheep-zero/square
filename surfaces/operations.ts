@@ -1,12 +1,14 @@
 import { z } from 'zod/v4';
 import { attentionShape, body, buildShape, checkReplace, expressShape, historyShape, issueText, joinShape, listShape, location, muteShape,
   participant, perceiveShape, requiredParticipant, viewer, type AttentionInput, type ExpressInput, type PerceiveOptions } from '../core/operation-inputs.js';
-import { parseParticipantList, SquareError, type Owner, type WakeAddress } from '../core/model.js';
+import { parseParticipantList, SquareError, validateName, type Owner, type WakeAddress } from '../core/model.js';
 import { BUILD_HINT } from '../core/hints.js';
 import { enclosingSquareDir } from '../core/neutral.js';
 import { akumaDeliveryOwner, requireAkumaActor } from '../core/owner.js';
+import { requireOwner } from '../core/runtime.js';
+import { isReservedHumanName } from '../core/square-values.js';
 import type { Square } from '../api/square-api.js';
-import type { DiscoveryResult, ExpressResult, HistoryResult, JoinResult, LifecycleResult, ListenerChangeResult, MuteResult, OperationControl, PerceiveResult, SquareBuildInput, StatusResult } from '../api/types.js';
+import type { DiscoveryResult, ExpressResult, HistoryResult, JoinResult, LifecycleResult, ListenerChangeResult, MuteResult, OperationControl, Participant, PerceiveResult, SquareBuildInput, StatusResult } from '../api/types.js';
 
 export type Input = Record<string, unknown>;
 interface OperationText {
@@ -136,6 +138,46 @@ function discoveryWorldRoot({ owner, wakeAddress }: ReturnType<Identity>): strin
   } catch { /* A malformed route is not an actor binding. */ }
 }
 
+const RESERVED_HUMAN_SURFACE_ERROR = 'The participant name @human is reserved for the human and cannot be used from MCP or CLI.';
+
+export async function selectAgentSeat(
+  square: Pick<Square, 'participant' | 'seatsOf'>,
+  owner: Owner | undefined,
+  requested?: string,
+): Promise<Participant> {
+  if (requested !== undefined) {
+    if (isReservedHumanName(requested)) {
+      throw new SquareError('invalid_name', RESERVED_HUMAN_SURFACE_ERROR);
+    }
+    return square.participant(requested, { owner: requireOwner(owner) });
+  }
+  const caller = requireOwner(owner);
+  const seats = await square.seatsOf(caller);
+  const nonHuman = seats.filter(seat => !isReservedHumanName(seat.name));
+  if (nonHuman.length === 1) return square.participant(nonHuman[0].name, { owner: caller });
+  if (seats.length > 0 && nonHuman.length === 0) {
+    throw new SquareError('invalid_name', RESERVED_HUMAN_SURFACE_ERROR);
+  }
+  throw new SquareError('invalid_args', nonHuman.length > 1
+    ? 'Square needs an explicit participant name: this owner holds multiple names'
+    : 'Square needs one unambiguous participant name');
+}
+
+async function selectStatusViewer(
+  square: Pick<Square, 'seatsOf'>,
+  identity: Identity,
+  requested?: string,
+): Promise<string | undefined> {
+  if (requested !== undefined) {
+    validateName(requested);
+    return requested;
+  }
+  const owner = identity().owner;
+  if (owner === undefined) return undefined;
+  const seats = await square.seatsOf(requireOwner(owner));
+  return seats.length === 1 ? seats[0].name : undefined;
+}
+
 export const OPERATIONS: readonly Operation[] = [
   operation('list', 'Find squares in .square/ (including the enclosing git repo or Keiyaku world). See your joined names and what is waiting for them.', listShape,
   { location: false, group: 'host', aliases: ['ls'], fields: { after: { once: true, value: 'path' } } }, async (binding, options, control) => {
@@ -156,8 +198,12 @@ export const OPERATIONS: readonly Operation[] = [
   operation('join', 'Step into the square under your name and see what was said most recently.', joinShape,
   { as: requiredParticipant }, (binding, { as, location, ...options }, control) =>
     inSquare(binding, { location }, control, async square => {
+      const name = binding.api.requireJoinName(as);
+      if (isReservedHumanName(name)) {
+        throw new SquareError('invalid_name', RESERVED_HUMAN_SURFACE_ERROR);
+      }
       const identity = binding.identity();
-      const result = await square.join(binding.api.requireJoinName(as), { ...identity, owner: binding.api.requireOwner(identity.owner), ...options }, control);
+      const result = await square.join(name, { ...identity, owner: binding.api.requireOwner(identity.owner), ...options }, control);
       return binding.text.join(result);
     })),
   operation('express', 'Speak or act in the square. Plain words, half-formed ideas and *actions* all belong here. Said to no one in particular, your words reach those who listen to you.', expressShape,
@@ -173,14 +219,14 @@ export const OPERATIONS: readonly Operation[] = [
     if (binding.surface === 'cli') return cliExpression(binding, input);
     const { body, as, location, metadata: _metadata, ...options } = input;
     return inSquare(binding, { location }, control, async square => binding.text.express(
-      await (await binding.api.selectOwnSeat(square, binding.identity().owner, as)).express(body, options, control)));
+      await (await selectAgentSeat(square, binding.identity().owner, as)).express(body, options, control)));
   }),
   operation('perceive', 'Take in what reached you since you last looked: mentions, replies, and words from those you listen to.', perceiveShape,
   { as: participant, fields: { ids: idHint, from: fromHint, wait: { value: 'duration' } }, check: checkReplace,
     interrupted: (location, text) => text.perceiveStopped(location),
   }, (binding, { location, as, ...options }, control) =>
     inSquare(binding, { location }, control, async square => {
-      const result = await (await binding.api.selectOwnSeat(square, binding.identity().owner, as)).perceive(options, {
+      const result = await (await selectAgentSeat(square, binding.identity().owner, as)).perceive(options, {
         ...control, onProgress(progress) {
           control.onProgress?.(progress);
           if (progress.kind === 'perceive-started' && progress.replacementRequested)
@@ -202,18 +248,18 @@ export const OPERATIONS: readonly Operation[] = [
     { name: 'unlisten', fixed: { state: 'neutral' }, summary: "Return to direct attention from one participant." },
     { name: 'ignore', fixed: { state: 'ignore' }, summary: "Stop hearing one participant's future activity." },
   ] }, (binding, { location, as, ...input }, control) => inSquare(binding, { location }, control, async (square, location) =>
-    binding.text.attention(location, input.state, await (await binding.api.selectOwnSeat(square, binding.identity().owner, as)).attention(input, control)))),
+    binding.text.attention(location, input.state, await (await selectAgentSeat(square, binding.identity().owner, as)).attention(input, control)))),
   operation('done', 'Step out of the square.', {}, {
     as: participant, cliShape: { body: z.string().optional().describe('Leave with these parting words.') }, fields: { body: bodyHint },
   }, async (binding, { location, as, body }, control) => {
     if (binding.stdin && (body === '-' || (!body && !binding.stdin.tty))) body = await binding.stdin.read();
     return inSquare(binding, { location }, control, async square =>
-      binding.text.done(await (await binding.api.selectOwnSeat(square, binding.identity().owner, as)).done(body, control)));
+      binding.text.done(await (await selectAgentSeat(square, binding.identity().owner, as)).done(body, control)));
   }),
   operation('status', 'Look around the square: who is here, the latest activity, and who you listen to.', {}, {
     as: viewer,
   }, (binding, { location, as }, control) => inSquare(binding, { location }, control, async (square, location) => {
-    const viewer = (await binding.api.selectOwnSeat(square, binding.identity().owner, as, { optional: true }))?.name;
+    const viewer = await selectStatusViewer(square, binding.identity, as);
     return binding.text.status(location, await square.status({ viewer }, control));
   })),
   operation('mute', 'Pause or resume automatic notifications. Whatever reaches you stays waiting for perceive.', muteShape,
@@ -224,7 +270,7 @@ export const OPERATIONS: readonly Operation[] = [
     if (location === undefined) return binding.text.mute(undefined,
       await binding.api.muteDeliveryLedger({ duration, ledgerLocation: binding.ledgerLocation, clock: binding.clock }, control));
     return inSquare(binding, { location }, control, async (square, location) => binding.text.mute(location,
-      await (await binding.api.selectOwnSeat(square, binding.identity().owner, as)).mute({ duration }, control)));
+      await (await selectAgentSeat(square, binding.identity().owner, as)).mute({ duration }, control)));
   }),
 ];
 

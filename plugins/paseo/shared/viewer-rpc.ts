@@ -64,6 +64,7 @@ const status = z.object({
     name: z.string(),
     presence: z.enum(["active", "watching", "away", "done", "never-joined"]),
   })),
+  humanStanding: z.boolean().optional(),
   hardCap: z.number().nullable(),
   throttlePerMinute: z.number().optional(),
 });
@@ -77,3 +78,31 @@ export const squaresWatchSub = defineSubscription({
   ]),
 });
 export type WatchEvent = SubscriptionEvent<typeof squaresWatchSub>;
+
+export const squaresSendRpc = defineRpc({
+  name: "squares.send",
+  input: z.object({
+    path: z.string(),
+    cwd: z.string().optional(),
+    body: z.string(),
+    reply: z.string().regex(/^act\/\d+$/).optional(),
+  }),
+  output: z.object({
+    activity: squareActivitySchema,
+    standingCount: z.number(),
+    notices: z.array(z.string()),
+    consumed: z.number(),
+  }),
+});
+
+export const squaresLeaveRpc = defineRpc({
+  name: "squares.leave",
+  input: z.object({
+    path: z.string(),
+    cwd: z.string().optional(),
+  }),
+  output: z.object({
+    left: z.boolean(),
+    standingCount: z.number(),
+  }),
+});

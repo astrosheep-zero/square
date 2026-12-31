@@ -5,11 +5,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isSquareError, type SquareError } from '../core/model.js';
-import { selectOwnSeat, type Square } from '../api/square-api.js';
+import type { Square } from '../api/square-api.js';
 import type { ActivityId, OperationError, OperationControl, ExpressOptions, Owner } from '../api/types.js';
 import { formatRefusal, withPathOutput } from '../surfaces/presentation.js';
 import { isExpressGate, renderExpression, renderFailureLines } from '../surfaces/operation-presentation.js';
-import type { ExpressFromCli } from '../surfaces/operations.js';
+import { selectAgentSeat, type ExpressFromCli } from '../surfaces/operations.js';
 import { readStdin } from './context.js';
 
 export function saveActivityDraft(squarePath: string, name: string, body: string, now = Date.now()): string {
@@ -45,7 +45,7 @@ export async function executeExpression(open: (control?: OperationControl) => Pr
     const owner = resolveOwner();
     if (invalidReply !== undefined) throw invalidReply;
     square = await open({ signal: controller.signal });
-    const participant = await selectOwnSeat(square, owner, requestedName);
+    const participant = await selectAgentSeat(square, owner, requestedName);
     name = participant.name;
     attempted = true;
     const outcome = await participant.express(rawInput?.replace(/\r\n/g, '\n').trim(), opts, {
