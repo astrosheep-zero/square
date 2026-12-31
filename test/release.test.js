@@ -10,6 +10,7 @@ import { harnessTargets } from '../dist/hosts/harness.js';
 import { SQUARE_IDENTITY } from '../dist/hosts/identity.js';
 
 const root = path.join(import.meta.dirname, '..');
+const pluginSkillPaths = ['antigravity', 'claude', 'codex'].map((host) => `plugins/${host}/skills/square/SKILL.md`);
 
 test('generated release artifacts expose the current identity and supported hosts', () => {
   const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -39,8 +40,6 @@ test('generated release artifacts expose the current identity and supported host
   assert.equal(watch.timeout, 86400);
   assert.equal(codexHooks.hooks.Interrupt[0].hooks[0].command, 'square codex-interrupt');
   const paseoPlugin = JSON.parse(fs.readFileSync(path.join(root, 'plugins', 'paseo', 'paseo-plugin.json'), 'utf8'));
-  const squareSkill = fs.readFileSync(path.join(root, 'skills', 'square', 'SKILL.md'), 'utf8');
-  const claudeSkill = fs.readFileSync(path.join(root, 'plugins', 'claude', 'skills', 'square', 'SKILL.md'), 'utf8');
 
   assert.equal(packageJson.name, '@astrosheep/square');
   assert.equal(packageJson.dependencies['@getpaseo/client'], undefined);
@@ -96,9 +95,13 @@ test('generated release artifacts expose the current identity and supported host
   const openCodeLeaf = path.join(root, 'dist/packages/agent-delivery/src/opencode-native.js');
   assert.equal(fs.existsSync(openCodeLeaf), true);
   assert.match(fs.readFileSync(path.join(root, 'dist', 'plugins', 'opencode', 'index.js'), 'utf8'), /\.\.\/\.\.\/packages\/agent-delivery\/src\/opencode-native\.js/);
-  assert.equal(claudeSkill, squareSkill);
-  assert.match(squareSkill, /history.*only way to look back/i);
-  assert.match(squareSkill, /Never read or parse the binary Square artifact directly/);
+  const squareSkill = fs.readFileSync(path.join(root, 'skills', 'square', 'SKILL.md'));
+  for (const file of pluginSkillPaths) {
+    assert.ok(squareSkill.equals(fs.readFileSync(path.join(root, file))), `outdated Square skill: ${file}`);
+  }
+  const skillText = squareSkill.toString('utf8');
+  assert.match(skillText, /history.*only way to look back/i);
+  assert.match(skillText, /Never read or parse the binary Square artifact directly/);
   assert.match(codexPlugin.interface.defaultPrompt, /join.*perceive.*express.*done/i);
   assert.deepEqual(
     harnessTargets().map(({ name, capabilities }) => [name, capabilities]),
@@ -126,6 +129,7 @@ test('packed root ships its plugin entries and SDK-free shared transports', asyn
   assert.ok(packed.files.some((entry) => entry.path === leafPath.replace(/\.js$/, '.d.ts')));
   assert.ok(packed.files.some((entry) => entry.path === entryPath));
   for (const file of [
+    ...pluginSkillPaths,
     'plugins/antigravity/plugin.json',
     'plugins/antigravity/mcp_config.json',
     'plugins/antigravity/hooks.json',

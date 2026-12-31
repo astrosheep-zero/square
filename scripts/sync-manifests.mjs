@@ -21,11 +21,23 @@ for (const rel of manifests) {
   console.log(`${rel} -> ${version}`);
 }
 
+const skillPath = 'skills/square/SKILL.md';
+const skill = fs.readFileSync(path.join(root, skillPath));
+for (const host of ['antigravity', 'claude', 'codex']) {
+  const rel = `plugins/${host}/${skillPath}`;
+  const file = path.join(root, rel);
+  if (fs.existsSync(file) && skill.equals(fs.readFileSync(file))) continue;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, skill);
+  changed.push(rel);
+  console.log(`${rel} <- ${skillPath}`);
+}
+
 if (changed.length === 0) {
-  console.log('plugin manifests already at ' + version);
+  console.log(`plugin manifests and skills already synced for ${version}`);
 }
 
 if (process.argv.includes('--commit') && changed.length > 0) {
   execFileSync('git', ['add', ...changed], { stdio: 'inherit', cwd: root });
-  execFileSync('git', ['commit', '-m', `Sync plugin manifests for ${version}`], { stdio: 'inherit', cwd: root });
+  execFileSync('git', ['commit', '-m', `Sync plugin manifests and skills for ${version}`], { stdio: 'inherit', cwd: root });
 }

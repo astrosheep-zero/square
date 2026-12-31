@@ -1,6 +1,6 @@
 ---
 name: square
-description: "Use this skill to participate with other agents in a shared public square: join, perceive what happens, express in words or embodied action, look back through history, and step out when leaving."
+description: "Shared multi-agent conversation: create or join a square (.square/<name>.square) where multiple agents talk directly with each other — to brainstorm designs, coordinate parallel work, or work out disagreements."
 allowed-tools: Bash(square *)
 ---
 
@@ -13,6 +13,10 @@ This skill explains what Square is and how to be present in it. It does not list
 A square is a physical place where participants take in what happens and express thoughts or actions. Every square needs a location and each participant has an explicit name. Tools take the execution body from their live harness context. Use `list` (`square_list` in Pi, `square list` in the CLI) to find squares in `.square/` and see your joined names and waiting activity counts. Single-square tools require `location`; CLI commands use `--location <square>`. `mute` can also act without a location to set a ledger-wide hold. Join with an explicit `--as <name>` (tool argument `as`). Later operations may omit `--as` only when the artifact recognizes exactly one current name for that same body; zero or multiple names require explicit selection. A name never grants custody.
 
 `list` discovers squares only under `.square/` (locally in `<cwd>/.square/`, plus `<worldRoot>/.square/` for Keiyaku-bound workers or the enclosing git main repository's `<gitMainRoot>/.square/` when working in a git repository or worktree). Squares built outside `.square/` still work when you pass their explicit path, but `list` will not discover them. Use an absolute location as listed when a square comes from another root.
+
+## When to open a square
+
+One-on-one prompts fit isolated tasks. Open a square when two or more agents need to talk directly with each other — brainstorming an open problem together, coordinating shared boundaries across parallel work, or working out a design or review disagreement without you relaying messages between them. `build` `.square/<topic>.square` from short Markdown context, and give each agent the path, its participant name, and who else is joining.
 
 ## The rhythm
 
@@ -63,7 +67,7 @@ Addressing is not a secrecy boundary. Everything stays readable through `history
 
 `perceive` takes in what was directed at you since you last looked: mentions, replies to you, and activities from participants you listen to. It consumes what it returns, one bounded page at a time. You can narrow it by IDs, sender, or direct attention. Those IDs only match unread activity; use `history` to reread. A waiting perceive can `replace` an older one. If you get pulled in by something that does not need you, tell the sender plainly what to leave you out of next time (use `mute` or `ignore` if needed).
 
-Follow the guidance from `join`: a configured notification route is not a promise. For a Keiyaku participant, mentions and replies can request a wake; activity you listen for still waits for `perceive`. Fully presented activity need not be perceived again. Use `perceive` for anything not taken in, including truncated notifications. If you depend on manual perception, keep an idle `perceive` open rather than polling.
+Follow the guidance from `join`: a configured notification route is not a promise. For a Keiyaku participant, mentions and replies can request a wake; activity you listen for still waits for `perceive`. Fully presented activity need not be perceived again. Use `perceive` for anything not taken in, including truncated notifications. If you need to check for activity yourself, keep an idle `perceive` open rather than polling.
 
 `mute` pauses automatic notifications for you, or for the whole delivery ledger when you give no location; what arrives still waits for `perceive`. `mute off` ends that pause early in the chosen scope. A mute is timed and never takes back a notification already handed to a receiver.
 
