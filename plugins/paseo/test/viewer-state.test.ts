@@ -4,11 +4,15 @@ import { isSquareOrigin } from "../shared/card-format.ts";
 import { squareWorkspaceParamsSchema, type SquareActivity } from "../shared/viewer-rpc.ts";
 import {
   appendLiveActivity,
+  applyMentionCompletion,
   applySnapshot,
   buildViewerStream,
   computeKeyboardOverlap,
+  findActiveMention,
   formatDirectedReach,
+  inferCursorAfterEdit,
   prependOlderPage,
+  rankMentionCandidates,
   reconcileScrollEvent,
   reconcileScrollViewport,
   resolveFocusedKeyboardFrame,
@@ -174,4 +178,98 @@ test("reconcileScrollViewport and reconcileScrollEvent preserve bottom pin on na
   const shortContent = { pinned: true, viewportHeight: 600, repinning: false };
   assert.equal(reconcileScrollViewport(shortContent, 298, 240, false), false);
   assert.equal(shortContent.repinning, false);
+});
+
+test("findActiveMention matches Square boundary rules across CJK, emails, URLs, punctuation, and backticks", () => {
+  assert.deepEqual(findActiveMention("@", 1), { start: 0, end: 1, query: "" });
+  assert.deepEqual(findActiveMention("hi @fl", 6), { start: 3, end: 6, query: "fl" });
+  // CJK adjacency stays triggerable, matching core/mention-parse.ts.
+  assert.deepEqual(findActiveMention("告诉@fl", 5), { start: 2, end: 5, query: "fl" });
+  // Mid-sentence cursor before trailing text.
+  assert.deepEqual(findActiveMention("hey @re check this", 7), { start: 4, end: 7, query: "re" });
+  // Boundary blockers: emails, URLs, identifier prefixes, and double @ never trigger.
+  assert.equal(findActiveMention("user@host", 9), null);
+  assert.equal(findActiveMention("https://x.com/@user", 19), null);
+  assert.equal(findActiveMention("foo_@bar", 8), null);
+  assert.equal(findActiveMention("@@", 2), null);
+  // Spaces or sentence punctuation close the active mention trigger.
+  assert.equal(findActiveMention("@rei ", 5), null);
+  assert.equal(findActiveMention("@rei,", 5), null);
+  assert.equal(findActiveMention("@rei。", 5), null);
+  // Backtick code spans (both unclosed while typing and closed) and fenced blocks suppress triggers.
+  assert.equal(findActiveMention("`@fl", 4), null);
+  assert.equal(findActiveMention("`@fl`", 4), null);
+  assert.deepEqual(findActiveMention("`code` @fl", 10), { start: 7, end: 10, query: "fl" });
+  assert.equal(findActiveMention("```py\n@app", 10), null);
+  assert.deepEqual(findActiveMention("```py\n@app\n```\n@rei", 19), { start: 15, end: 19, query: "rei" });
+});
+
+test("rankMentionCandidates excludes human and departed seats and ranks prefix > segment > substring", () => {
+  const roster = [
+    { name: "human", presence: "active" as const },
+    { name: "ghost", presence: "done" as const },
+    { name: "lead", presence: "away" as const },
+    { name: "fleet-desk", presence: "active" as const },
+    { name: "team/desk", presence: "watching" as const },
+    { name: "re-desker", presence: "away" as const },
+    { name: "prodesk", presence: "active" as const },
+    { name: "desktop", presence: "active" as const },
+  ];
+
+  // Empty query returns all standing non-human seats, active/watching before away.
+  assert.deepEqual(
+    rankMentionCandidates(roster, "").map(c => c.name),
+    ["desktop", "fleet-desk", "prodesk", "team/desk", "lead", "re-desker"],
+  );
+
+  // Query "desk": prefix ("desktop") > segment prefixes ("fleet-desk", "team/desk", then away "re-desker") > substring ("prodesk").
+  assert.deepEqual(rankMentionCandidates(roster, "desk"), [
+    { name: "desktop", presence: "active", matchRange: [0, 4] },
+    { name: "fleet-desk", presence: "active", matchRange: [6, 10] },
+    { name: "team/desk", presence: "watching", matchRange: [5, 9] },
+    { name: "re-desker", presence: "away", matchRange: [3, 7] },
+    { name: "prodesk", presence: "active", matchRange: [3, 7] },
+  ]);
+});
+
+test("applyMentionCompletion and inferCursorAfterEdit handle end-of-draft and mid-sentence edits cleanly", () => {
+  // End-of-draft adds trailing space.
+  assert.deepEqual(
+    applyMentionCompletion("hi @fl", { start: 3, end: 6, query: "fl" }, "fleet-desk"),
+    { text: "hi @fleet-desk ", cursor: 15 },
+  );
+  // Mid-sentence before existing ASCII or CJK ideographic space reuses that space without doubling.
+  assert.deepEqual(
+    applyMentionCompletion("hi @fl check", { start: 3, end: 6, query: "fl" }, "fleet-desk"),
+    { text: "hi @fleet-desk check", cursor: 15 },
+  );
+  assert.deepEqual(
+    applyMentionCompletion("@rei\u3000你好", { start: 0, end: 4, query: "rei" }, "rei"),
+    { text: "@rei\u3000你好", cursor: 5 },
+  );
+  assert.deepEqual(
+    applyMentionCompletion("@rei ", { start: 0, end: 4, query: "rei" }, "rei"),
+    { text: "@rei ", cursor: 5 },
+  );
+  // Mid-sentence before CJK or newline inserts a trailing space on the same line.
+  assert.deepEqual(
+    applyMentionCompletion("告诉@fl这个", { start: 2, end: 5, query: "fl" }, "fleet-desk"),
+    { text: "告诉@fleet-desk 这个", cursor: 14 },
+  );
+  assert.deepEqual(
+    applyMentionCompletion("hi @fl\nline2", { start: 3, end: 6, query: "fl" }, "fleet-desk"),
+    { text: "hi @fleet-desk \nline2", cursor: 15 },
+  );
+
+  // Synchronous cursor inference across append, mid-insert, duplicate-char insert, backspace, and forward-delete.
+  assert.equal(inferCursorAfterEdit("hi ", "hi @", 3), 4);
+  assert.equal(inferCursorAfterEdit("hi world", "hi @rworld", 3), 5);
+  assert.equal(inferCursorAfterEdit("@aa", "@aaa", 2), 3);
+  assert.equal(inferCursorAfterEdit("@aaa", "@aa", 4), 3);
+  // Ambiguous duplicate-character delete keeps fallbackCursor so forward-delete stays exact when RN suppresses selection change.
+  assert.equal(inferCursorAfterEdit("@rei  x", "@rei x", 5), 5);
+  assert.equal(inferCursorAfterEdit("@aaa", "@aa", 2), 2);
+  // Unambiguous mid-string backspace and forward-delete resolve immediately.
+  assert.equal(inferCursorAfterEdit("hi @re world", "hi @r world", 6), 5);
+  assert.equal(inferCursorAfterEdit("hi @re world", "hi @reworld", 6), 6);
 });

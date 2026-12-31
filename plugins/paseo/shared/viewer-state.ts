@@ -10,6 +10,213 @@ export interface ReplyPreview {
   snippet?: string;
 }
 
+export interface MentionTrigger {
+  start: number;
+  end: number;
+  query: string;
+}
+
+export interface MentionCandidate {
+  name: string;
+  presence: "active" | "watching" | "away";
+  matchRange?: [number, number];
+}
+
+const MENTION_BOUNDARY_BLOCKER = /[A-Za-z0-9_\-/@]/;
+const MENTION_QUERY_STOP = /[\s`,.:;!?()[\]{}"'<>。，、；：！？（）【】「」『』《》]/;
+
+/**
+ * Checks whether `targetIndex` falls inside a closed or unclosed Markdown backtick code span
+ * or fenced code block, matching Square's own mention scanner and suppressing autocomplete
+ * while typing inline code or decorators.
+ */
+function isInsideBacktickCodeSpan(text: string, targetIndex: number): boolean {
+  let index = 0;
+  while (index < targetIndex) {
+    if (text[index] !== "`") {
+      index += 1;
+      continue;
+    }
+    let runEnd = index;
+    while (runEnd < text.length && text[runEnd] === "`") runEnd += 1;
+    const runLength = runEnd - index;
+    let scan = runEnd;
+    let closeStart = -1;
+    let closeEnd = -1;
+    while (scan < text.length) {
+      if (text[scan] !== "`") {
+        scan += 1;
+        continue;
+      }
+      let end = scan;
+      while (end < text.length && text[end] === "`") end += 1;
+      if (end - scan === runLength) {
+        closeStart = scan;
+        closeEnd = end;
+        break;
+      }
+      scan = end;
+    }
+    if (closeStart === -1) return true;
+    if (targetIndex >= runEnd && targetIndex < closeStart) return true;
+    index = closeEnd;
+  }
+  return false;
+}
+
+/**
+ * Infers the collapsed cursor index synchronously after a text edit so autocomplete updates on
+ * the same commit as `onChangeText` without making React Native `TextInput.selection` controlled.
+ * On shrinking edits where both Backspace and Forward-Delete produce the exact same string,
+ * keeps `fallbackCursor` (the only value for which RN suppresses `onSelectionChange`, while a
+ * real Backspace moves the caret and fires `onSelectionChange` to refine it).
+ */
+export function inferCursorAfterEdit(prev: string, next: string, fallbackCursor: number): number {
+  if (prev === next) return Math.max(0, Math.min(next.length, fallbackCursor));
+  const minLen = Math.min(prev.length, next.length);
+  const clamped = Math.max(0, Math.min(prev.length, fallbackCursor));
+  const delta = next.length - prev.length;
+  if (delta < 0) {
+    const canForwardDelete =
+      clamped - delta <= prev.length &&
+      prev.slice(0, clamped) + prev.slice(clamped - delta) === next;
+    if (canForwardDelete) return clamped;
+    const canBackspace =
+      clamped + delta >= 0 &&
+      prev.slice(0, clamped + delta) + prev.slice(clamped) === next;
+    if (canBackspace) return clamped + delta;
+  }
+  const maxPrefix = delta < 0 ? Math.min(minLen, Math.max(0, clamped + delta)) : Math.min(minLen, clamped);
+  let prefix = 0;
+  while (prefix < maxPrefix && prev[prefix] === next[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < prev.length - prefix &&
+    suffix < next.length - prefix &&
+    prev[prev.length - 1 - suffix] === next[next.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  return next.length - suffix;
+}
+
+/**
+ * Finds an active `@` mention query ending at `cursor`, following Square's mention boundary rules
+ * (CJK-fluent adjacency, no triggers on emails, URLs, `@@`, punctuation, or code spans).
+ */
+export function findActiveMention(text: string, cursor: number): MentionTrigger | null {
+  if (cursor <= 0 || cursor > text.length) return null;
+  let atIndex = -1;
+  for (let i = cursor - 1; i >= 0; i -= 1) {
+    const ch = text[i]!;
+    if (ch === "@") {
+      atIndex = i;
+      break;
+    }
+    if (MENTION_QUERY_STOP.test(ch)) return null;
+  }
+  if (atIndex === -1) return null;
+  const previous = text[atIndex - 1];
+  if (previous !== undefined && MENTION_BOUNDARY_BLOCKER.test(previous)) return null;
+  if (isInsideBacktickCodeSpan(text, atIndex)) return null;
+  return { start: atIndex, end: cursor, query: text.slice(atIndex + 1, cursor) };
+}
+
+/**
+ * Filters standing non-human participants and ranks them for `@` autocomplete:
+ * exact prefix > segment prefix (after `/`, `-`, `_`) > substring, preferring active/watching over away.
+ */
+export function rankMentionCandidates(
+  participants: readonly { name: string; presence: string }[],
+  query: string,
+): MentionCandidate[] {
+  const q = query.toLowerCase();
+  const scored: { candidate: MentionCandidate; tier: number; presenceRank: number }[] = [];
+
+  for (const participant of participants) {
+    if (
+      participant.presence !== "active" &&
+      participant.presence !== "watching" &&
+      participant.presence !== "away"
+    ) {
+      continue;
+    }
+    if (participant.name.toLowerCase() === "human") continue;
+    const presenceRank = participant.presence === "away" ? 1 : 0;
+
+    if (q.length === 0) {
+      scored.push({
+        candidate: { name: participant.name, presence: participant.presence },
+        tier: 0,
+        presenceRank,
+      });
+      continue;
+    }
+
+    const lower = participant.name.toLowerCase();
+    let tier = -1;
+    let matchStart = -1;
+    if (lower.startsWith(q)) {
+      tier = 0;
+      matchStart = 0;
+    } else {
+      for (let idx = 1; idx <= lower.length - q.length; idx += 1) {
+        if ((lower[idx - 1] === "/" || lower[idx - 1] === "-" || lower[idx - 1] === "_") && lower.startsWith(q, idx)) {
+          tier = 1;
+          matchStart = idx;
+          break;
+        }
+      }
+      if (tier === -1) {
+        const sub = lower.indexOf(q);
+        if (sub > 0) {
+          tier = 2;
+          matchStart = sub;
+        }
+      }
+    }
+    if (tier === -1) continue;
+    const matchRange: [number, number] | undefined =
+      lower.length === participant.name.length ? [matchStart, matchStart + q.length] : undefined;
+    scored.push({
+      candidate: {
+        name: participant.name,
+        presence: participant.presence,
+        ...(matchRange ? { matchRange } : {}),
+      },
+      tier,
+      presenceRank,
+    });
+  }
+
+  scored.sort(
+    (a, b) =>
+      a.tier - b.tier ||
+      a.presenceRank - b.presenceRank ||
+      a.candidate.name.localeCompare(b.candidate.name),
+  );
+  return scored.map(entry => entry.candidate);
+}
+
+/**
+ * Replaces an active `@query` span with `@name ` while avoiding duplicate horizontal spaces when
+ * completing before an existing ASCII, tab, or CJK ideographic space.
+ */
+export function applyMentionCompletion(
+  text: string,
+  trigger: MentionTrigger,
+  name: string,
+): { text: string; cursor: number } {
+  const before = text.slice(0, trigger.start);
+  const after = text.slice(trigger.end);
+  const reusesFollowingSpace = /^[ \t\u3000]/.test(after);
+  const inserted = reusesFollowingSpace ? `@${name}` : `@${name} `;
+  return {
+    text: `${before}${inserted}${after}`,
+    cursor: trigger.start + inserted.length + (reusesFollowingSpace ? 1 : 0),
+  };
+}
+
 export interface KeyboardFrame {
   screenY: number;
   height: number;

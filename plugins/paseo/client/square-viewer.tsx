@@ -8,6 +8,7 @@ import {
   fontWeights,
   hairlineWidth,
   hitSlop,
+  isDarkTheme,
   typography,
   withAlpha,
   type PluginPlatform,
@@ -17,15 +18,20 @@ import { formatHandle, shortOrigin, timeLabel } from "../shared/card-format";
 import { squaresHistoryRpc, squaresLeaveRpc, squaresSendRpc, squaresWatchSub } from "../shared/viewer-rpc";
 import {
   appendLiveActivity,
+  applyMentionCompletion,
   applySnapshot,
   buildViewerStream,
   computeKeyboardOverlap,
+  findActiveMention,
+  inferCursorAfterEdit,
   prependOlderPage,
+  rankMentionCandidates,
   reconcileScrollEvent,
   reconcileScrollViewport,
   resolveFocusedKeyboardFrame,
   singleLineSnippet,
   type KeyboardState,
+  type MentionCandidate,
   type ReplyPreview,
   type ViewerState,
 } from "../shared/viewer-state";
@@ -261,6 +267,166 @@ function CollapsibleUtterance({
   );
 }
 
+function MentionLabel({
+  name,
+  matchRange,
+  palette,
+  type,
+  colors,
+}: {
+  name: string;
+  matchRange?: [number, number];
+  palette: SquarePalette;
+  type: Typography;
+  colors: PluginHostProps["theme"]["colors"];
+}) {
+  if (!matchRange) {
+    return (
+      <Text numberOfLines={1} style={{ ...type.base, flex: 1, minWidth: 0, color: colors.foreground, fontWeight: fontWeights.medium }}>
+        <Text style={{ color: palette.faint }}>@</Text>
+        {name}
+      </Text>
+    );
+  }
+  const [start, end] = matchRange;
+  return (
+    <Text numberOfLines={1} style={{ ...type.base, flex: 1, minWidth: 0, color: colors.foregroundMuted }}>
+      <Text style={{ color: palette.faint }}>@</Text>
+      {name.slice(0, start)}
+      <Text style={{ color: colors.foreground, fontWeight: fontWeights.semibold }}>{name.slice(start, end)}</Text>
+      {name.slice(end)}
+    </Text>
+  );
+}
+
+function MentionAutocomplete({
+  candidates,
+  selectedIndex,
+  keyboardScrollSeq,
+  resetKey,
+  onSelect,
+  onHover,
+  palette,
+  type,
+  colors,
+  compact,
+  platform,
+  padX,
+}: {
+  candidates: readonly MentionCandidate[];
+  selectedIndex: number;
+  keyboardScrollSeq: number;
+  resetKey: string;
+  onSelect: (name: string) => void;
+  onHover: (index: number) => void;
+  palette: SquarePalette;
+  type: Typography;
+  colors: PluginHostProps["theme"]["colors"];
+  compact: boolean;
+  platform: PluginPlatform;
+  padX: number;
+}) {
+  const listRef = useRef<ScrollView>(null);
+  const selectedIndexRef = useRef(selectedIndex);
+  selectedIndexRef.current = selectedIndex;
+  const candidateCountRef = useRef(candidates.length);
+  candidateCountRef.current = candidates.length;
+  const dark = isDarkTheme(palette.theme);
+  const rowHeight = compact ? 40 : 34;
+  const maxHeight = compact ? 168 : 210;
+  const activeBg = withAlpha(palette.theme.colors.accent, dark ? 0.16 : 0.11);
+
+  useEffect(() => {
+    listRef.current?.scrollTo({ y: 0, animated: false });
+  }, [resetKey]);
+
+  useEffect(() => {
+    const contentHeight = candidateCountRef.current * (rowHeight + 2) + 6;
+    if (platform !== "web" || keyboardScrollSeq === 0 || contentHeight <= maxHeight) return;
+    listRef.current?.scrollTo({
+      y: Math.max(0, selectedIndexRef.current * (rowHeight + 2) - rowHeight * 2),
+      animated: false,
+    });
+  }, [keyboardScrollSeq, maxHeight, platform, rowHeight]);
+
+  return (
+    <View
+      pointerEvents="box-none"
+      style={{
+        position: "absolute",
+        left: padX,
+        right: padX,
+        bottom: 6,
+      }}
+    >
+      <View
+        style={{
+          maxWidth: 820,
+          width: "100%",
+          alignSelf: "center",
+          backgroundColor: colors.surface1,
+          borderColor: colors.border,
+          borderWidth: hairlineWidth,
+          borderRadius: palette.card.borderRadius,
+          boxShadow: palette.card.boxShadow,
+          maxHeight,
+          overflow: "hidden",
+        }}
+      >
+        <ScrollView
+          ref={listRef}
+          showsVerticalScrollIndicator={false}
+          {...(platform === "web" ? {} : { keyboardShouldPersistTaps: "handled" as const })}
+          contentContainerStyle={{ padding: 4, gap: 2 }}
+        >
+          {candidates.map((candidate, index) => {
+            const isSelected = platform === "web" && index === selectedIndex;
+            return (
+              <Pressable
+                key={candidate.name}
+                accessibilityRole="button"
+                accessibilityLabel={`Mention ${formatHandle(candidate.name)}, ${candidate.presence}`}
+                onPress={() => onSelect(candidate.name)}
+                {...(platform === "web"
+                  ? ({
+                      onMouseDown: (event: { preventDefault?: () => void }) => event.preventDefault?.(),
+                      onHoverIn: () => onHover(index),
+                    } as Record<string, unknown>)
+                  : {})}
+                style={({ pressed }) => ({
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 8,
+                  minHeight: rowHeight,
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                  borderRadius: 3,
+                  backgroundColor: pressed || isSelected ? activeBg : "transparent",
+                  ...(isSelected
+                    ? { borderLeftWidth: 2, borderLeftColor: palette.theme.colors.accent, paddingLeft: 8 }
+                    : {}),
+                })}
+              >
+                <PresenceMark kind={candidate.presence} palette={palette} />
+                <MentionLabel
+                  name={candidate.name}
+                  matchRange={candidate.matchRange}
+                  palette={palette}
+                  type={type}
+                  colors={colors}
+                />
+                <Text style={{ ...type.monoSm, color: palette.faint, flexShrink: 0 }}>
+                  {candidate.presence}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+    </View>
+  );
+}
+
 export function SquareViewer({
   squarePath,
   cwd,
@@ -294,6 +460,11 @@ export function SquareViewer({
   const [sendError, setSendError] = useState("");
   const [sendNotices, setSendNotices] = useState(() => [] as string[]);
   const [keyboardInset, setKeyboardInset] = useState(0);
+  const [inputFocused, setInputFocused] = useState(false);
+  const [selection, setSelection] = useState({ start: 0, end: 0 });
+  const [selectedMentionIndex, setSelectedMentionIndex] = useState(0);
+  const [mentionNavSeq, setMentionNavSeq] = useState(0);
+  const [dismissedMentionStart, setDismissedMentionStart] = useState(-1);
 
   const rootRef = useRef<View>(null);
   const rootBoxRef = useRef({ width: 0, height: 0 });
@@ -301,6 +472,9 @@ export function SquareViewer({
   const inputFocusedRef = useRef(false);
   const keyboardMeasureSeq = useRef(0);
   const composerEditSeq = useRef(0);
+  const draftRef = useRef("");
+  const selectionRef = useRef({ start: 0, end: 0 });
+  const cancelCursorMoveRef = useRef<(() => void) | undefined>(undefined);
   const scroll = useRef<ScrollView>(null);
   const contentRef = useRef<View>(null);
   const inputRef = useRef<TextInput>(null);
@@ -513,27 +687,105 @@ export function SquareViewer({
   );
   const humanStanding = Boolean(state?.humanStanding);
 
+  const activeMention = useMemo(
+    () => (inputFocused && selection.start === selection.end ? findActiveMention(draft, selection.start) : null),
+    [draft, inputFocused, selection.end, selection.start],
+  );
+  const mentionCandidates = useMemo(
+    () => (activeMention ? rankMentionCandidates(standing, activeMention.query) : []),
+    [activeMention, standing],
+  );
+  const mentionMenuOpen =
+    activeMention !== null &&
+    activeMention.start !== dismissedMentionStart &&
+    mentionCandidates.length > 0;
+  const safeSelectedMentionIndex =
+    mentionCandidates.length > 0 ? Math.min(selectedMentionIndex, mentionCandidates.length - 1) : 0;
+
+  useEffect(() => {
+    setSelectedMentionIndex(0);
+    setMentionNavSeq(0);
+  }, [activeMention?.start, activeMention?.query]);
+
+  useEffect(() => {
+    if (dismissedMentionStart !== -1 && (activeMention === null || activeMention.start !== dismissedMentionStart)) {
+      setDismissedMentionStart(-1);
+    }
+  }, [activeMention, dismissedMentionStart]);
+
+  const cancelPendingCursorMove = useCallback(() => {
+    cancelCursorMoveRef.current?.();
+    cancelCursorMoveRef.current = undefined;
+  }, []);
+
+  useEffect(() => cancelPendingCursorMove, [cancelPendingCursorMove]);
+
+  const updateSelection = useCallback((start: number, end: number) => {
+    const prev = selectionRef.current;
+    selectionRef.current = { start, end };
+    if (prev.start !== start || prev.end !== end) {
+      setSelection({ start, end });
+    }
+  }, []);
+
+  const acceptMention = useCallback((name: string) => {
+    const prevText = draftRef.current;
+    const trigger = findActiveMention(prevText, selectionRef.current.start) ?? activeMention;
+    if (!trigger) return;
+    cancelPendingCursorMove();
+    const { text: nextText, cursor: nextCursor } = applyMentionCompletion(prevText, trigger, name);
+    composerEditSeq.current += 1;
+    draftRef.current = nextText;
+    setDraft(nextText);
+    updateSelection(nextCursor, nextCursor);
+    setDismissedMentionStart(-1);
+    setSelectedMentionIndex(0);
+    if (nextCursor < nextText.length || nextText === prevText) {
+      const timer = setTimeout(() => {
+        cancelCursorMoveRef.current = undefined;
+        const node = inputRef.current as
+          | (TextInput & { setSelectionRange?: (start: number, end: number) => void })
+          | null;
+        if (node && typeof node.setSelectionRange === "function") {
+          node.setSelectionRange(nextCursor, nextCursor);
+        } else {
+          node?.setSelection?.(nextCursor, nextCursor);
+        }
+      }, 0);
+      cancelCursorMoveRef.current = () => clearTimeout(timer);
+    }
+    if (platform === "web") inputRef.current?.focus();
+  }, [activeMention, cancelPendingCursorMove, platform, updateSelection]);
+
   const insertMention = useCallback((name: string) => {
     if (name.toLowerCase() === "human") return;
+    cancelPendingCursorMove();
     const token = formatHandle(name);
     composerEditSeq.current += 1;
-    setDraft(current => {
-      if (current.endsWith(`${token} `)) return current;
+    const current = draftRef.current;
+    if (!current.endsWith(`${token} `)) {
       const prefix = current.length === 0 || /\s$/.test(current) ? current : `${current} `;
-      return `${prefix}${token} `;
-    });
+      const next = `${prefix}${token} `;
+      draftRef.current = next;
+      setDraft(next);
+      updateSelection(next.length, next.length);
+    }
     inputRef.current?.focus();
-  }, []);
+  }, [cancelPendingCursorMove, updateSelection]);
 
   const handleSend = useCallback(async () => {
     if (sending || draft.trim().length === 0) return;
+    cancelPendingCursorMove();
     const body = draft;
     const reply = replyTarget;
     const sendEpoch = ++composerEditSeq.current;
     setSending(true);
     setSendError("");
     setSendNotices([]);
+    draftRef.current = "";
     setDraft("");
+    updateSelection(0, 0);
+    setDismissedMentionStart(-1);
     setReplyTarget(undefined);
     try {
       const res = await sendMessage({
@@ -550,14 +802,16 @@ export function SquareViewer({
       scroll.current?.scrollToEnd({ animated: true });
     } catch (error) {
       if (composerEditSeq.current === sendEpoch) {
+        draftRef.current = body;
         setDraft(body);
+        updateSelection(body.length, body.length);
         setReplyTarget(reply);
       }
       setSendError(error instanceof Error ? error.message : String(error));
     } finally {
       setSending(false);
     }
-  }, [beginManualScroll, cwd, draft, replyTarget, sendMessage, sending, squarePath]);
+  }, [beginManualScroll, cancelPendingCursorMove, cwd, draft, replyTarget, sendMessage, sending, squarePath, updateSelection]);
 
   const handleLeave = useCallback(async () => {
     if (leaving) return;
@@ -1040,7 +1294,7 @@ export function SquareViewer({
         </ScrollView>
       )}
 
-      {unreadNew > 0 && (
+      {unreadNew > 0 && !mentionMenuOpen && (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Jump to ${unreadNew} new activities`}
@@ -1068,6 +1322,23 @@ export function SquareViewer({
             ↓ {unreadNew} new
           </Text>
         </Pressable>
+      )}
+
+      {mentionMenuOpen && activeMention && (
+        <MentionAutocomplete
+          candidates={mentionCandidates}
+          selectedIndex={safeSelectedMentionIndex}
+          keyboardScrollSeq={mentionNavSeq}
+          resetKey={`${activeMention.start}:${activeMention.query}`}
+          onSelect={acceptMention}
+          onHover={setSelectedMentionIndex}
+          palette={palette}
+          type={type}
+          colors={colors}
+          compact={layout.compact}
+          platform={platform}
+          padX={padX}
+        />
       )}
       </View>
 
@@ -1144,28 +1415,83 @@ export function SquareViewer({
                 multiline
                 value={draft}
                 onChangeText={text => {
+                  cancelPendingCursorMove();
+                  const node = inputRef.current as
+                    | (TextInput & { selectionStart?: number; selectionEnd?: number })
+                    | null;
+                  const liveStart = typeof node?.selectionStart === "number" ? node.selectionStart : undefined;
+                  const liveEnd = typeof node?.selectionEnd === "number" ? node.selectionEnd : liveStart;
+                  const fallback = inferCursorAfterEdit(draftRef.current, text, selectionRef.current.start);
+                  const nextStart = liveStart !== undefined ? Math.max(0, Math.min(text.length, liveStart)) : fallback;
+                  const nextEnd = liveEnd !== undefined ? Math.max(0, Math.min(text.length, liveEnd)) : nextStart;
                   composerEditSeq.current += 1;
+                  draftRef.current = text;
                   setDraft(text);
+                  updateSelection(nextStart, nextEnd);
+                }}
+                onSelectionChange={event => {
+                  if (cancelCursorMoveRef.current !== undefined) return;
+                  const { start, end } = event.nativeEvent.selection;
+                  updateSelection(start, end);
                 }}
                 placeholder="Speak as @human…"
                 placeholderTextColor={palette.faint}
                 accessibilityLabel="Message to send as @human"
                 onFocus={() => {
                   inputFocusedRef.current = true;
+                  setInputFocused(true);
                   syncKeyboardInset();
                 }}
                 onBlur={() => {
                   inputFocusedRef.current = false;
+                  setInputFocused(false);
                   keyboardMeasureSeq.current += 1;
                   setKeyboardInset(prev => (prev === 0 ? prev : 0));
                 }}
                 onKeyPress={event => {
                   if (platform !== "web") return;
-                  const native = event.nativeEvent as { key?: string; shiftKey?: boolean };
+                  const native = event.nativeEvent as {
+                    key?: string;
+                    keyCode?: number;
+                    shiftKey?: boolean;
+                    ctrlKey?: boolean;
+                    metaKey?: boolean;
+                    altKey?: boolean;
+                    isComposing?: boolean;
+                  };
+                  const keyCode = native.keyCode ?? (event as { keyCode?: number }).keyCode;
+                  if (native.isComposing || native.key === "Process" || keyCode === 229) return;
+                  const unmodifiedEnter =
+                    native.key === "Enter" && !native.shiftKey && !native.ctrlKey && !native.metaKey && !native.altKey;
+                  if (mentionMenuOpen) {
+                    if (native.key === "ArrowDown") {
+                      (event as { preventDefault?: () => void }).preventDefault?.();
+                      setSelectedMentionIndex(index => (index + 1) % mentionCandidates.length);
+                      setMentionNavSeq(seq => seq + 1);
+                      return;
+                    }
+                    if (native.key === "ArrowUp") {
+                      (event as { preventDefault?: () => void }).preventDefault?.();
+                      setSelectedMentionIndex(index => (index - 1 + mentionCandidates.length) % mentionCandidates.length);
+                      setMentionNavSeq(seq => seq + 1);
+                      return;
+                    }
+                    if (native.key === "Tab" || unmodifiedEnter) {
+                      (event as { preventDefault?: () => void }).preventDefault?.();
+                      const chosen = mentionCandidates[safeSelectedMentionIndex];
+                      if (chosen) acceptMention(chosen.name);
+                      return;
+                    }
+                    if (native.key === "Escape") {
+                      (event as { preventDefault?: () => void }).preventDefault?.();
+                      if (activeMention) setDismissedMentionStart(activeMention.start);
+                      return;
+                    }
+                  }
                   if (native.key === "Escape" && replyTarget) {
                     composerEditSeq.current += 1;
                     setReplyTarget(undefined);
-                  } else if (native.key === "Enter" && !native.shiftKey) {
+                  } else if (unmodifiedEnter) {
                     (event as { preventDefault?: () => void }).preventDefault?.();
                     void handleSend();
                   }
