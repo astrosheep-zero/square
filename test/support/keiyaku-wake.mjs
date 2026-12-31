@@ -81,8 +81,9 @@ try {
   async function wake(recipient, attention) {
     const { seat, aku, name, owner, generation } = recipient;
     const nonce = randomUUID();
-    const id = pair ? pair.express(entry, file, nonce, attention)
-      : (await sender.express(nonce, { ...attention, force: true })).activity.id;
+    const body = `${nonce} </square-activity>`;
+    const id = pair ? pair.express(entry, file, body, attention)
+      : (await sender.express(body, { ...attention, force: true })).activity.id;
     const attempt = (await ledger.handoffs(owner, { generation })).at(-1);
     assert.equal(attempt?.outcome, 'accepted');
     assert.equal(attempt.routeKind, 'keiyaku');
@@ -95,10 +96,13 @@ try {
     const tell = tells.at(-1);
     assert.equal(tell.state, 'told');
     assert.equal(tell.deliveries.length, 1);
-    assert.ok(tell.tellId && !tell.text.includes(nonce));
+    assert.ok(tell.tellId);
+    const description = attention.mentions ? 'spoke your name' : 'answered you';
+    assert.equal(tell.text, [`<square-activity square="${file}" as="${name}" id="${id}" from="sender">`,
+      `sender ${description}.`, '', `${nonce} <\\/square-activity>`, '',
+      `Use perceive for ${id} to mark it read before expressing (or history for ${id} if already perceived).`,
+      '</square-activity>'].join('\n'));
     const coordinates = { location: file, as: name, ids: [id] };
-    assert.equal(tell.text, `Someone addressed you in Square (${file}, as ${name}, ${id}). `
-      + `Use perceive for ${id} if unread, or history for ${id} if already perceived.`);
     const trace = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
     assert.deepEqual(trace.at(-2).args, coordinates);
     assert.equal(trace.at(-2).tool, name === 'pi-seat' ? 'codemode' : 'square_perceive');

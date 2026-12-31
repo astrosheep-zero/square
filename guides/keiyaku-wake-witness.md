@@ -59,10 +59,11 @@ or `square_perceive`. Pi calls those tools via codemode. The Square outcome obse
   snapshot requires `asleep`, actual process disappearance and a one-second quiet window.
 * `sender.ndjson` records the packaged CLI arguments, nonce and landed IDs. Each subsequent
   `*-seat-N.json` contains public Keiyaku timeline rows, session routes and join generations for
-  every owner. Compare with `model.ndjson`: one new admitted Tell with coordinates and **no body**,
-  a new Body sequence and PID (and a new stdio connection for OpenCode), then native perception
-  of the exact nonce on the same seat. No presentation receipt from Tell, outcome echo, unrelated
-  wake or extra pending item. No takeover or repeat join.
+  every owner. Compare with `model.ndjson`: one new admitted Tell with coordinates, sender, an
+  escaped body preview (up to 512 characters), and guidance to use `perceive` or reread via
+  `history`. A new Body sequence and PID (and a new stdio connection for OpenCode) precede native
+  perception of the exact nonce on the same seat. Tell is accepted custody, not presentation:
+  no receipt from Tell, outcome echo, unrelated wake or extra pending item. No takeover or repeat join.
 * The two mentions are followed by a reply alone and a reply naming the same author. Each wakes
   once. Self-address, listening alone and an absent SDK do not start a Tell. The original activity
   remains perceptible without the SDK. A failed assertion or missing physical evidence is not a pass.

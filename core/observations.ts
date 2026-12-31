@@ -37,6 +37,7 @@ export interface PresenceClassification {
   readonly classificationByName: Readonly<Record<string, 'here' | 'lingering' | 'away' | 'done' | 'not-joined'>>;
 }
 export interface StatusResult extends ParticipantsResult {
+  readonly context: readonly string[];
   /** Present when a viewer resolves; an empty list means they listen to nobody. */
   readonly listening?: readonly string[];
   readonly hardCap: number | null;
@@ -192,7 +193,7 @@ export function queryStatus(facts: SquareRead, now: number, viewer = ''): Status
   });
   const canonicalViewer = facts.participant(viewer)?.name ?? viewer;
   return {
-    ...presence, now, hardCap: header.hardCap,
+    ...presence, now, hardCap: header.hardCap, context: header.preamble,
     ...(header.throttlePerMinute === undefined ? {} : { throttlePerMinute: header.throttlePerMinute }),
     ...(listener === undefined ? {} : { listening: listener.listening }),
     participants: participants.filter((p) => p.presence !== 'never-joined'),

@@ -15,15 +15,18 @@ export const witnessModel = (square, log) => createServer(async (req, res) => {
     const { model, messages, tools } = JSON.parse(body);
     const seat = Object.hasOwn(models, model) ? models[model] : undefined;
     if (!seat) throw new Error('Unexpected fixture model');
+    const joinPrompt = `Square witness join ${seat}`;
+    const header = `<square-activity square="${square}" as="${seat}" id="`;
     const start = messages.findLastIndex(message => message.role === 'user' &&
-      (text(message).includes(`Square witness join ${seat}`) || text(message).includes('Someone addressed you in Square (')));
+      (text(message).includes(joinPrompt) || text(message).includes(header)));
     const input = start === -1 ? '' : text(messages[start]);
-    const isJoin = input.includes(`Square witness join ${seat}`);
+    const isJoin = !input.includes(header) && input.includes(joinPrompt);
     const args = { location: square, as: seat };
     if (tools?.length && !isJoin) {
-      const id = input.match(/Use perceive for (act\/(?:0|[1-9]\d*)) if unread/u)?.[1];
-      if (!id || !input.includes(`Someone addressed you in Square (${square}, as ${seat}, ${id}).`))
-        throw new Error('Unexpected fixture input or mention coordinates');
+      const offset = input.indexOf(header);
+      const id = offset === -1 ? undefined : input.slice(offset + header.length).match(/^(act\/(?:0|[1-9]\d*))" from="sender">/u)?.[1];
+      if (!id || !input.includes(`Use perceive for ${id} to mark it read before expressing (or history for ${id} if already perceived).`))
+        throw new Error('Unexpected fixture wake header or guidance');
       args.ids = [id];
     }
     const operation = isJoin ? 'join' : 'perceive';

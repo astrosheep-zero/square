@@ -50,7 +50,9 @@ test('CLI joins, refuses a foreign body, and takes over the same name', async (t
   assert.equal(built.status, 0, built.stderr);
   const square = await Square.at({ path: file });
   t.after(() => square.close());
-  assert.equal((await square.status()).hardCap, null, 'build defaults to unlimited');
+  const status = await square.status();
+  assert.equal(status.hardCap, null, 'build defaults to unlimited');
+  assert.deepEqual(status.context, ['## Topic', '', 'Ownership']);
 
   const owner = harnessOwner({ channel: 'codex', session: 'alice-body' });
   const joined = run(withName(file, 'Alice', ['join']), { env: { CODEX_THREAD_ID: 'alice-body' } });

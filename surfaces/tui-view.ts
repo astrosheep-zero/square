@@ -7,7 +7,8 @@ import { style } from './tty-style.js';
 export interface TuiSquareEntry { readonly path: string; readonly name: string }
 export interface TuiFrameOptions { cols: number; rows: number; now: number; isTTY: boolean }
 
-type Presence = Pick<StatusResult, 'participants' | 'standingCount'>;
+type Presence = Pick<StatusResult, 'participants'>
+  & Partial<Pick<StatusResult, 'orderedHereNames' | 'lingeringCount' | 'classificationByName'>>;
 export interface TuiState extends Presence {
   readonly squares: readonly TuiSquareEntry[];
   readonly selectedIndex: number;
@@ -18,7 +19,7 @@ export interface TuiState extends Presence {
 }
 
 export function createTuiState(squares: readonly TuiSquareEntry[], selectedIndex = 0): TuiState {
-  return { squares, selectedIndex, connection: 'connecting', participants: [], standingCount: 0,
+  return { squares, selectedIndex, connection: 'connecting', participants: [],
     activities: [], scrollOffset: 0, unseen: 0 };
 }
 
@@ -26,8 +27,9 @@ export function selectTuiSquare(state: TuiState, index: number): TuiState {
   return index === state.selectedIndex || !state.squares[index] ? state : createTuiState(state.squares, index);
 }
 
-export function applyTuiStatus(state: TuiState, { participants, standingCount }: Presence): TuiState {
-  return { ...state, standingCount, participants: participants.filter(p => p.presence !== 'done' && p.presence !== 'never-joined') };
+export function applyTuiStatus(state: TuiState, { participants, orderedHereNames, lingeringCount, classificationByName }: Presence): TuiState {
+  return { ...state, orderedHereNames, lingeringCount, classificationByName,
+    participants: participants.filter(p => p.presence !== 'done' && p.presence !== 'never-joined') };
 }
 
 export function applyTuiSnapshot(state: TuiState, status: Presence, activities: readonly Activity[]): TuiState {
@@ -101,17 +103,26 @@ export function renderTuiFrame(state: TuiState, frame: TuiFrameOptions): string 
     const label = tuiText(name).replaceAll('\n', ' ');
     return state.squares.length === 1 ? label : `${i === state.selectedIndex ? '● ' : ''}[${i + 1}] ${label}`;
   });
-  const status = ` — ${state.standingCount} in the square · ${state.connection}`;
+  const participants = new Map(state.participants.map(p => [p.name, p]));
+  const hereNames = state.orderedHereNames ?? state.participants.filter(p => {
+    const classification = state.classificationByName?.[p.name];
+    return classification === undefined ? p.presence === 'watching' || p.presence === 'active' : classification === 'here';
+  }).map(p => p.name);
+  const here = hereNames.flatMap(name => {
+    const p = participants.get(name);
+    return p?.presence === 'watching' ? [`◎ ${name}`] : p?.presence === 'active' ? [`● ${name}`] : [];
+  });
+  const idle = state.lingeringCount ?? state.participants.filter(p => state.classificationByName?.[p.name] === 'lingering').length;
+  const away = state.participants.filter(p => (state.classificationByName?.[p.name] ?? p.presence) === 'away').length;
+  const status = ` — ${here.length} here` + (idle ? ` · ${idle} idle` : '')
+    + (away ? ` · ${away} away` : '') + ` · ${state.connection}`;
   const strip = tabs.join('  ') + status;
   const selected = tabs[state.selectedIndex] ?? '';
   const latest = state.activities.at(-1);
   const age = latest ? ` · last activity ${formatRelativeTime(latest.at, now)}` : '';
   const header = [strip + age, strip, selected + status, `${selected} · ${state.connection}`]
     .find(line => clip(line) === line) ?? clip(selected);
-  const presence = state.participants.map(p => {
-    const glyph = p.presence === 'watching' ? '◎' : p.presence === 'active' ? '●' : '○';
-    return `${glyph} ${p.name}`;
-  }).join('  ') || '○ nobody nearby';
+  const presence = here.join('  ') || '○ nobody active right now';
   const { offset, visible } = viewport(state, frame, state.scrollOffset);
   const unseen = offset && state.unseen ? `↓ ${state.unseen} new · ` : '';
   const footer = `${unseen}↑/↓ scroll · tab switch · r refresh · q quit`;

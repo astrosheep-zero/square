@@ -1,4 +1,4 @@
-import { PAGE_CAP, parseActivityId, PERCEIVE_DEFAULT_LIMIT } from './square-core.js';
+import { formatActivityId, PAGE_CAP, parseActivityId, PERCEIVE_DEFAULT_LIMIT, type ActivityId } from './square-core.js';
 import { terminalStatusFor } from './runtime.js';
 import { SquareError, type HydratedAct } from './model.js';
 import { resolveKnownName } from './decisions.js';
@@ -12,6 +12,7 @@ export type PerceiveReason = 'drained' | 'idle' | 'capped' | 'quorum' | 'replace
 export interface PerceiveSelection {
   readonly participant: string;
   readonly activities: readonly PerceivedActivity[];
+  readonly alreadyPerceivedIds?: readonly ActivityId[];
   readonly remaining: number;
   readonly standingCount: number;
   readonly now: number;
@@ -29,8 +30,15 @@ export function perceiveFilter(options: PerceiveOptions): DirectedFilter {
 export function observePerceiveSelection(facts: SquareRead, participant: string, activities: readonly HydratedAct[], filter: DirectedFilter, at: number): PerceiveSelection {
   if (!Number.isFinite(at)) throw new SquareError('invalid_args', 'Perceive time must be a finite number.');
   const counts = facts.participantCounts(), header = facts.header(), current = facts.participant(participant)!;
+  let alreadyPerceivedIds: ActivityId[] | undefined;
+  if (filter.indexes?.length) {
+    const returned = new Set(activities.map(activity => activity.index));
+    alreadyPerceivedIds = [...new Set(filter.indexes)].filter(index =>
+      !returned.has(index) && facts.receipt(participant, index) !== undefined).map(formatActivityId);
+  }
   return {
     participant, activities: activities.map(activity => toPerceivedActivity(facts, activity, participant)),
+    ...(alreadyPerceivedIds?.length ? { alreadyPerceivedIds } : {}),
     remaining: facts.directedCount(participant, filter), standingCount: counts.joined, now: at,
     ownActivityCount: current.sayCount, hardCap: header.hardCap,
     terminalStatus: terminalStatusFor(current, header.hardCap, counts),

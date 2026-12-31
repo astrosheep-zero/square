@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { stripVTControlCharacters } from 'node:util';
@@ -38,14 +39,19 @@ test('scroll clamps at both ends and new wrapped activities preserve the reading
   assert.match(renderTuiFrame(end, frame), /long\n  arrival/);
 });
 
-test('tabs show the selected square’s standing participants and never carry activity across squares', () => {
-  const state = applyTuiStatus(snapshot(say(1, 'in alpha')), { standingCount: 3, participants: [
+test('tabs show only who is here and never carry activity or presence across squares', () => {
+  const presence = { standingCount: 4, participants: [
     { name: 'alice', presence: 'active', activityCount: 1 }, { name: 'bob', presence: 'watching' },
-    { name: 'carol', presence: 'away' }, { name: 'dan', presence: 'done' },
-  ] });
-  assert.match(renderTuiFrame(state, frame), /\[1\] alpha  \[2\] beta — 3 in the square · live .*30s ago\n● alice  ◎ bob  ○ carol\n/);
+    { name: 'carol', presence: 'away' }, { name: 'dan', presence: 'done' }, { name: 'eve', presence: 'active' },
+  ] };
+  const state = applyTuiStatus(snapshot(say(1, 'in alpha')), {
+    ...presence, orderedHereNames: ['bob', 'alice'], lingeringCount: 1,
+    classificationByName: { alice: 'here', bob: 'here', carol: 'away', dan: 'done', eve: 'lingering' },
+  });
+  assert.match(renderTuiFrame(state, frame), /\[1\] alpha  \[2\] beta — 2 here · 1 idle · 1 away · live .*30s ago\n◎ bob  ● alice\n/);
+  assert.match(renderTuiFrame(applyTuiStatus(state, presence), frame), /3 here · 1 away · live .*\n● alice  ◎ bob  ● eve\n/);
   const other = selectTuiSquare(state, 1);
-  assert.match(renderTuiFrame(other, frame), /● \[2\] beta .*connecting\n○ nobody nearby/);
+  assert.match(renderTuiFrame(other, frame), /● \[2\] beta — 0 here · connecting\n○ nobody active right now/);
   assert.deepEqual(other.activities, []);
 });
 
@@ -58,7 +64,8 @@ test('plain tui follows discovered history through live activity without consumi
   const { participant: alice } = await square.join('alice', { owner: 'test:alice' });
   const { participant: bob } = await square.join('bob', { owner: 'test:bob' });
   const initial = await alice.express('before watching @bob');
-  const child = spawn(process.execPath, [CLI, 'tui', '--plain', '--last', '1'], { cwd, env: testEnv() });
+  const child = spawn(process.execPath, [CLI, 'tui', '--cwd', path.basename(cwd), '--plain', '--last', '1'],
+    { cwd: path.dirname(cwd), env: testEnv() });
   t.after(() => child.kill());
   const closed = once(child, 'close');
   let stdout = '', stderr = '', live;
@@ -69,7 +76,7 @@ test('plain tui follows discovered history through live activity without consumi
     if (stdout.includes('while watching @bob')) child.kill('SIGINT');
   }
   assert.deepEqual(await closed, [130, null], stderr);
-  assert.match(stdout, /^· \.square\/studio.square — 2 in the square\n\n● @alice/);
+  assert.ok(stdout.startsWith(`· ${path.basename(cwd)}/.square/studio.square — 2 in the square\n\n● @alice`));
   assert.deepEqual(stdout.match(/act\/\d+/g), [initial.activity.id, live.activity.id]);
   assert.deepEqual((await bob.pending()).activities.map(a => a.id), [initial.activity.id, live.activity.id]);
 });
@@ -80,11 +87,14 @@ test('tui distinguishes empty discovery from an unavailable location and refuses
   const empty = tui();
   assert.equal(empty.status, 0, empty.stderr);
   assert.equal(empty.stdout, '○ no squares found in .square/\n');
-  const missing = run(withPath(file, ['tui', '--last', '0']));
+  const target = realpathSync(path.dirname(file));
+  const missing = run(withPath(path.basename(file), ['tui', '--cwd', path.basename(target), '--last', '0']),
+    { cwd: path.dirname(target) });
   assert.equal(missing.status, 2);
-  assert.equal(missing.stderr, `square not found: ${file}\n`);
+  assert.equal(missing.stderr, `square not found: ${path.join(target, path.basename(file))}\n`);
   const unknown = tui('--wat');
   assert.equal(unknown.status, 2);
   assert.match(unknown.stderr, /check help for tui/);
+  assert.match(run(['help', 'tui']).stdout, /--cwd <dir>/);
   for (const last of ['-1', String(PAGE_CAP + 1)]) assert.equal(tui('--last', last).status, 2);
 });

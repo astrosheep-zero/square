@@ -78,6 +78,8 @@ export interface PendingResult {
 }
 export interface PerceiveResult {
   readonly activities: readonly PerceivedActivity[];
+  /** Explicitly requested IDs that were already read, in request order. */
+  readonly alreadyPerceivedIds?: readonly ActivityId[];
   readonly remaining: number;
   readonly reason: PerceiveReason;
   /** Occasional participant-facing nudge; not part of any activity. */

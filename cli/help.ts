@@ -20,9 +20,9 @@ const COMMANDS: readonly CommandHelp[] = [
     details: ['Squares under .square/ are discovered by list and auto-create .square/.gitignore.', '', 'Options:', '  --cap <N|unlimited>  Set a per-participant activity cap (default unlimited).', '  --template <name>    Append a packaged activity guide.', '  --throttle <N>       Allow at most N public activities per minute.', '  -f, --force          Replace an existing artifact.'],
   },
   {
-    names: ['tui'], usage: 'tui [--last <N>] [--plain]', usesSquare: true, group: 'host',
+    names: ['tui'], usage: 'tui [--cwd <dir>] [--last <N>] [--plain]', usesSquare: true, group: 'host',
     summary: 'Watch live activity without joining or marking anything perceived.',
-    details: ['Without --location, start with the most recently active square in .square/.', 'Scroll with ↑/↓, switch with Tab, refresh with r and quit with q.', '', 'Options:', '  --last <N>  Show the last N activities first (default 30, maximum 100; 0 for live only).', '  --plain     Print a live stream until Ctrl+C (automatic when piped).'],
+    details: ['Without --location, start with the most recently active square in .square/.', 'Scroll with ↑/↓, switch with Tab, refresh with r and quit with q.', '', 'Options:', '  --cwd <dir> Resolve discovery and relative locations from this directory.', '  --last <N>  Show the last N activities first (default 30, maximum 100; 0 for live only).', '  --plain     Print a live stream until Ctrl+C (automatic when piped).'],
   },
   {
     names: ['stream'], usage: 'stream [--ndjson [--for <name>] [--last <N> | --after <id>]]', usesSquare: true, hiddenFromIndex: true,

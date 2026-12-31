@@ -6,6 +6,7 @@ import type { DeliveryCard, DeliveryTransport, DeliveryTransportContext, Transpo
 import { akumaDeliveryOwner, requireAkumaActor } from '../core/owner.js';
 import { formatActivityId } from '../core/square-core.js';
 import { parseSquarePostKey } from '../core/delivery-key.js';
+import { formatSquareActivityNotification, STRUCTURED_ACTIVITY_PREVIEW } from '../core/notification-text.js';
 
 type KeiyakuSdk = typeof import('@astrosheep/keiyaku');
 export type KeiyakuWakeProblem = 'unavailable' | 'undelivered';
@@ -28,6 +29,24 @@ export async function loadKeiyaku(): Promise<KeiyakuSdk | undefined> {
   return sdk as KeiyakuSdk;
 }
 
+function wakePrompt(card: DeliveryCard, location: string, recipient: string, id: string): string {
+  const { kind, author, reach, body } = card.details ?? {};
+  if (kind === 'presentation' && typeof author === 'string' && author.trim()
+    && (reach === 'mention' || reach === 'reply' || reach === 'attention' || reach === 'bell')) {
+    const text = typeof body === 'string' ? body : '';
+    const metadataOnly = !text.trim() && card.text.includes(`\n\n${STRUCTURED_ACTIVITY_PREVIEW}\n\n`);
+    return formatSquareActivityNotification({
+      square: location, recipient, id, from: author, reach, body: text, metadataOnly, clipMode: 'codepoint',
+      closingNote: full => (full
+        ? `Use perceive for ${id} to mark it read before expressing`
+        : `Use perceive for ${id} to take in the ${metadataOnly ? 'structured' : 'full'} activity`)
+        + ` (or history for ${id} if already perceived).`,
+    }).text;
+  }
+  return `Someone addressed you in Square (${location}, as ${recipient}, ${id}). `
+    + `Use perceive for ${id} if unread, or history for ${id} if already perceived.`;
+}
+
 /** Only Square's producer loop authorizes this route, from landed mentions and replies. */
 export class KeiyakuWakeTransport implements DeliveryTransport {
   readonly kind = 'keiyaku';
@@ -38,9 +57,7 @@ export class KeiyakuWakeTransport implements DeliveryTransport {
     const location = card.key[1];
     const post = location && path.isAbsolute(location) ? parseSquarePostKey(location, card.key) : undefined;
     if (post?.kind !== 'activity') return 'not-capable';
-    const id = formatActivityId(post.index);
-    const prompt = `Someone addressed you in Square (${location}, as ${post.recipientKey}, ${id}). `
-      + `Use perceive for ${id} if unread, or history for ${id} if already perceived.`;
+    const prompt = wakePrompt(card, location, post.recipientKey, formatActivityId(post.index));
     const current = () => !context.signal.aborted && Date.now() < context.deadline;
     let sdk: KeiyakuSdk, target: Akuma;
     try {

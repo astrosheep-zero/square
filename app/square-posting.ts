@@ -7,12 +7,13 @@ import { ensureDeliverySession, isProducerDispatchRoute } from '../ledger/sessio
 import { retainDeliveryLedger } from '../ledger/delivery-lifetime.js';
 import type { CardPresentation } from '../plugins/paseo/shared/card-presentation.js';
 import { coreDone } from '../core/decisions.js';
-import { SquareError, activityMetadataHasContent, nameKey, type DirectedNotificationRoute, type Owner, type Seat } from '../core/model.js';
+import { SquareError, activityMetadataHasContent, nameKey, type Owner, type Seat } from '../core/model.js';
 import type { SquareArtifactPort, SquarePost, SquareRead } from '../core/ports.js';
 import { readSquareHostObservations, seatMuteKey, deliverySessionsForSeats } from './square-notification-mute.js';
 import type { OperationControl } from '../core/neutral.js';
 import { formatActivityId } from '../core/square-core.js';
 import { isWakeRouteKind } from '../core/square-values.js';
+import { formatSquareActivityNotification } from '../core/notification-text.js';
 
 export type JoinNotificationMode = 'manual' | 'configured' | 'directed-wake';
 
@@ -88,23 +89,8 @@ const openLedger = (ledgerLocation: string, clock: () => number, signal?: AbortS
 function requireFiniteClock(clock: () => number): void {
   if (!Number.isFinite(clock())) throw new SquareError('invalid_args', 'Square time must be a finite number.');
 }
-const ATTENTION_BODY_MAX = 512;
 function displayAttentionPath(squarePath: string): string {
   return squarePath.startsWith(homedir()) ? `~${squarePath.slice(homedir().length)}` : squarePath;
-}
-function activityDescription(actor: string, route: DirectedNotificationRoute): string {
-  switch (route) {
-    case 'mention': return `${actor} spoke your name`;
-    case 'reply': return `${actor} answered you`;
-    case 'attention': return `${actor} spoke · you’re listening`;
-    case 'bell': return `${actor} rang the bell`;
-  }
-}
-function escapeSquareTags(text: string): string {
-  return text.replace(/<(\/?)(square-|channel-|system-reminder)/gi, '<\\$1$2');
-}
-function escapeAttribute(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 /** One producer card: finished model text, rich body and the coverage the claim settles. */
 function renderPost(location: string, post: SquarePost, replyTo?: string): { text: string; full: boolean; details?: CardPresentation } {
@@ -112,23 +98,11 @@ function renderPost(location: string, post: SquarePost, replyTo?: string): { tex
   const origin = displayAttentionPath(location), ref = formatActivityId(post.index), route = post.route!;
   const rawBody = post.body ?? '';
   const metadataOnly = !rawBody.trim() && activityMetadataHasContent(post.metadata);
-  const normalized = metadataOnly ? '(structured activity)' : rawBody.replace(/\r\n/g, '\n');
-  const remaining = normalized.length - ATTENTION_BODY_MAX;
-  const full = !metadataOnly && remaining <= 0;
-  // Historical wire bytes: the first pass can expose an adjacent CRLF pair, so the preview repeats it.
-  const previewBody = normalized.replace(/\r\n/g, '\n');
-  const preview = previewBody.length <= ATTENTION_BODY_MAX ? previewBody : `${previewBody.slice(0, ATTENTION_BODY_MAX).trimEnd()}…`;
-  const attributes = [
-    `square="${escapeAttribute(origin)}"`,
-    `as="${escapeAttribute(post.recipient)}"`,
-    `id="${escapeAttribute(ref)}"`,
-    `from="${escapeAttribute(post.from)}"`,
-    ...(remaining > 0 ? [`truncated="${remaining} more chars"`] : []),
-  ];
-  const text = [`<square-activity ${attributes.join(' ')}>`, `${activityDescription(post.from, route)}.`, '', escapeSquareTags(preview),
-    '', full ? 'Heard in full — no need to perceive.'
+  const { text, full } = formatSquareActivityNotification({
+    square: origin, recipient: post.recipient, id: ref, from: post.from, reach: route, body: rawBody, metadataOnly, clipMode: 'legacy-utf16',
+    closingNote: full => full ? 'Heard in full — no need to perceive.'
       : `Use perceive for ${ref} to take in the ${metadataOnly ? 'structured' : 'full'} activity.`,
-    '</square-activity>'].join('\n');
+  });
   return { text, full, details: { kind: 'presentation', origin, ref, author: post.from, label: 'express',
     body: rawBody, at: post.at, reach: route, recipient: post.recipient, ...(replyTo === undefined ? {} : { replyTo }) } };
 }

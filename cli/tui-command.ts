@@ -3,18 +3,19 @@ import path from 'node:path';
 import { emitKeypressEvents, type Key } from 'node:readline';
 import { discover, PAGE_CAP, type Activity, type Square } from '../api/square-api.js';
 import { isSquareError } from '../core/model.js';
+import { squareLocation } from '../core/neutral.js';
 import { renderEventCli, withPathOutput } from '../surfaces/presentation.js';
 import { appendTuiActivity, applyTuiSnapshot, applyTuiStatus, createTuiState, renderTuiFrame,
   scrollTui, selectTuiSquare, tuiText, type TuiSquareEntry } from '../surfaces/tui-view.js';
 import { commandClock, fail, parseNonNegativeInteger, requireValue, usage, withSquare,
   type CommandContext, type CommandSpec } from './context.js';
 
-interface TuiIntent { last: number; plain: boolean }
+interface TuiIntent { last: number; plain: boolean; cwd?: string }
 const empty = '○ no squares found in .square/\n';
 
 async function squares({ cwd, squarePath }: CommandContext, signal?: AbortSignal): Promise<TuiSquareEntry[]> {
   const entry = (file: string) => ({ path: file, name: path.basename(file, '.square') });
-  if (squarePath !== undefined) return [entry(squarePath)];
+  if (squarePath !== undefined) return [entry(squareLocation({ cwd, path: squarePath }))];
   const { items } = await discover({ cwd }, { limit: 20 }, { signal });
   return items.map(item => entry(path.resolve(cwd, item.path)));
 }
@@ -104,12 +105,9 @@ async function interactive(context: CommandContext, entries: TuiSquareEntry[], l
       state = state.activities.length ? applyTuiStatus(state, status) : applyTuiSnapshot(state, status, activities);
       draw();
       for await (const activity of live) {
-        if (['join', 'done', 'listen', 'ignore', 'unlisten'].includes(activity.kind)) {
-          const status = await square.status({}, { signal });
-          signal.throwIfAborted();
-          state = applyTuiStatus(state, status);
-        }
-        state = appendTuiActivity(state, activity, frame());
+        const status = await square.status({}, { signal });
+        signal.throwIfAborted();
+        state = appendTuiActivity(applyTuiStatus(state, status), activity, frame());
         draw();
       }
     }, { signal });
@@ -161,18 +159,22 @@ async function interactive(context: CommandContext, entries: TuiSquareEntry[], l
 
 export const tuiCommand: CommandSpec<TuiIntent> = {
   parse(argv, context) {
-    let last = 30, plain = false;
+    let last = 30, plain = false, cwd: string | undefined;
     for (let i = 0; i < argv.length; i++) {
       if (argv[i] === '--plain') plain = true;
-      else if (argv[i] === '--last') {
+      else if (argv[i] === '--cwd') {
+        cwd = requireValue(argv, i, '--cwd');
+        i++;
+      } else if (argv[i] === '--last') {
         last = parseNonNegativeInteger(requireValue(argv, i, '--last'), 'last');
         if (last > PAGE_CAP) fail(`Invalid last: maximum is ${PAGE_CAP}.`);
         i++;
       } else usage(context.command);
     }
-    return { last, plain };
+    return { last, plain, cwd };
   },
-  async execute({ last, plain }, context) {
+  async execute({ last, plain, cwd }, context) {
+    if (cwd !== undefined) context = { ...context, cwd: path.resolve(context.cwd, cwd) };
     const entries = await squares(context);
     if (!entries.length) { process.stdout.write(empty); return; }
     if (!plain && process.stdout.isTTY) return interactive(context, entries, last);
