@@ -166,7 +166,7 @@ function CollapsibleUtterance({
     if (focused) setExpanded(true);
   }, [focused]);
 
-  const lineHeight = type.body.lineHeight ?? 21;
+  const lineHeight = type.base.lineHeight ?? 21;
   const collapsedMaxHeight = Math.round(lineHeight * 5 + 2);
   const overflows = contentHeight > collapsedMaxHeight + Math.round(lineHeight * 0.85);
   const collapsed = overflows && !expanded;
@@ -520,7 +520,7 @@ export function SquareViewer({
               {twoColumn && <Text style={{ ...type.sm, color: colors.foregroundMuted }}>Squares</Text>}
             </Pressable>
           )}
-          <View style={{ width: 5, height: 5, backgroundColor: palette.theme.colors.accent, flexShrink: 0 }} />
+          <View style={{ width: 6, height: 6, borderRadius: palette.seal.borderRadius, backgroundColor: palette.theme.colors.accent, flexShrink: 0 }} />
           <Text
             numberOfLines={1}
             style={{ ...type.base, flex: 1, minWidth: 0, color: colors.foreground, fontWeight: fontWeights.semibold }}
@@ -844,7 +844,7 @@ export function SquareViewer({
                         <>
                           <Text
                             numberOfLines={1}
-                            style={{ ...type.sm, color: palette.name, fontWeight: fontWeights.semibold }}
+                            style={{ ...type.base, color: palette.name, fontWeight: fontWeights.semibold }}
                           >
                             {speaker}
                           </Text>
@@ -872,7 +872,7 @@ export function SquareViewer({
                     {!grouped && (
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 3 }}>
                         <Text numberOfLines={1} style={{ ...type.sm, flex: 1, minWidth: 0 }}>
-                          <Text style={{ color: palette.name, fontWeight: fontWeights.semibold }}>{speaker}</Text>
+                          <Text style={{ ...type.base, color: palette.name, fontWeight: fontWeights.semibold }}>{speaker}</Text>
                           {directedTo !== undefined && (
                             <Text style={{ color: palette.warm, fontWeight: fontWeights.medium }}> {directedTo}</Text>
                           )}
@@ -1010,7 +1010,7 @@ export function SquareViewer({
                   }
                 }}
                 style={{
-                  ...type.body,
+                  ...type.base,
                   flex: 1,
                   minWidth: 0,
                   color: colors.foreground,

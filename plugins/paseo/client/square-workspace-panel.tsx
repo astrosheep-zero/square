@@ -148,8 +148,9 @@ export function SquareWorkspacePanel({ workspaceId, params, revision, tab, theme
                     {livePeople > 0 ? (
                       <View
                         style={{
-                          width: 5,
-                          height: 5,
+                          width: 6,
+                          height: 6,
+                          borderRadius: palette.seal.borderRadius,
                           backgroundColor: active
                             ? palette.theme.colors.accent
                             : withAlpha(colors.foregroundMuted, 0.6),
@@ -159,9 +160,10 @@ export function SquareWorkspacePanel({ workspaceId, params, revision, tab, theme
                     ) : (
                       <View
                         style={{
-                          width: 5,
-                          height: 5,
-                          borderWidth: 0.9,
+                          width: 6,
+                          height: 6,
+                          borderRadius: palette.seal.borderRadius,
+                          borderWidth: 1,
                           borderColor: withAlpha(colors.foregroundMuted, 0.45),
                           flexShrink: 0,
                         }}

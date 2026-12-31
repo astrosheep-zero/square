@@ -73,6 +73,24 @@ test("square palette maps cleanly into @astrosheep/paseo-ui/markdown", () => {
     type,
   );
   assert.equal("borderRadius" in styles.inlineCode, false);
-  const rendered = renderBlocks(lexer("**bold** *leans back* `code`"), styles, "sq");
+  const compact = createMarkdownStyles(
+    {
+      text: palette.body,
+      muted: palette.theme.colors.foregroundMuted,
+      heading: palette.theme.colors.foreground,
+      strong: palette.theme.colors.foreground,
+      em: palette.action,
+      link: palette.theme.colors.accent,
+      code: palette.code,
+      inlineCodeBg: palette.inlineCode,
+      codeBg: palette.theme.colors.surface0,
+      border: palette.theme.colors.border,
+    },
+    type,
+    undefined,
+    "sm",
+  );
+  assert.equal(compact.text.fontSize, type.sm.fontSize);
+  const rendered = renderBlocks(lexer("**bold** *leans back* `code`"), compact, "sq");
   assert.equal(textOf(rendered), "bold leans back code");
 });

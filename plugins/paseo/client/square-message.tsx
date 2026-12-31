@@ -61,17 +61,18 @@ interface ActivityCardRow {
   time?: string;
 }
 
-/** Unboxed mineral seal: crisp 0px-radius ■ / □ square or minimal ◎ / ○ perceive mark. */
+/** Unboxed mineral square seal: crisp 0px-radius ■ / □ marks across every Square card. */
 function SquareMark({ kind, palette }: { kind: StampKind; palette: SquarePalette }) {
   const { accent, foregroundMuted } = palette.theme.colors;
+  const radius = palette.seal.borderRadius;
   if (kind === "outgoing") {
     return (
       <View
         style={{
-          width: 5.5,
-          height: 5.5,
-          borderRadius: palette.seal.borderRadius,
-          borderWidth: 1.15,
+          width: 6,
+          height: 6,
+          borderRadius: radius,
+          borderWidth: 1.25,
           borderColor: accent,
           flexShrink: 0,
         }}
@@ -82,17 +83,17 @@ function SquareMark({ kind, palette }: { kind: StampKind; palette: SquarePalette
     return (
       <View
         style={{
-          width: 7,
-          height: 7,
-          borderRadius: 3.5,
-          borderWidth: 0.9,
+          width: 6,
+          height: 6,
+          borderRadius: radius,
+          borderWidth: 1,
           borderColor: accent,
           alignItems: "center",
           justifyContent: "center",
           flexShrink: 0,
         }}
       >
-        <View style={{ width: 2.5, height: 2.5, borderRadius: 1.25, backgroundColor: accent }} />
+        <View style={{ width: 2, height: 2, borderRadius: radius, backgroundColor: accent }} />
       </View>
     );
   }
@@ -100,11 +101,11 @@ function SquareMark({ kind, palette }: { kind: StampKind; palette: SquarePalette
     return (
       <View
         style={{
-          width: 5.5,
-          height: 5.5,
-          borderRadius: 3,
-          borderWidth: 0.9,
-          borderColor: withAlpha(foregroundMuted, 0.65),
+          width: 6,
+          height: 6,
+          borderRadius: radius,
+          borderWidth: 1,
+          borderColor: withAlpha(foregroundMuted, 0.55),
           flexShrink: 0,
         }}
       />
@@ -113,9 +114,9 @@ function SquareMark({ kind, palette }: { kind: StampKind; palette: SquarePalette
   return (
     <View
       style={{
-        width: 5,
-        height: 5,
-        borderRadius: palette.seal.borderRadius,
+        width: 6,
+        height: 6,
+        borderRadius: radius,
         backgroundColor: kind === "direct" ? palette.warm : accent,
         flexShrink: 0,
       }}
@@ -302,9 +303,9 @@ function IncomingSquareCard({
   const overrides = useMemo(() => squareMarkdownOverrides(palette), [palette]);
   const open = overflows && expanded;
   const collapsed = overflows && !open;
-  const bodyLineHeight = type.body.lineHeight ?? 21;
+  const bodyLineHeight = type.sm.lineHeight ?? 17;
   const lone = rows.length === 1 ? rows[0] : undefined;
-  const collapsedMaxHeight = Math.round(bodyLineHeight * 4 + (lone || rows.length === 0 ? 4 : 28));
+  const collapsedMaxHeight = Math.round(bodyLineHeight * 4 + (lone || rows.length === 0 ? 4 : 26));
   const extraCount = rows.length > 1 ? rows.length - 1 : 0;
   const resolvedStamp = stamp ?? (rows.some(row => row.direct) ? "direct" : "incoming");
   const rightMeta = headerMeta ?? (lone?.time ? undefined : rows.length > 1 ? String(rows.length) : undefined);
@@ -421,6 +422,7 @@ function IncomingSquareCard({
                   text={lone.body}
                   tokens={tokens}
                   type={type}
+                  prose="sm"
                   overrides={overrides}
                   openLinks={!collapsed}
                 />
@@ -457,6 +459,7 @@ function IncomingSquareCard({
                   text={row.body}
                   palette={palette}
                   type={type}
+                  prose="sm"
                   author={row.author}
                   reach={row.label}
                   reachColor={row.direct ? palette.warm : palette.faint}
@@ -515,7 +518,7 @@ function HollowMarkdownCard({
   const overrides = useMemo(() => squareMarkdownOverrides(palette), [palette]);
   const open = overflows && expanded;
   const collapsed = overflows && !open;
-  const collapsedMaxHeight = Math.round((type.body.lineHeight ?? 21) * 4 + 2);
+  const collapsedMaxHeight = Math.round((type.sm.lineHeight ?? 17) * 4 + 2);
   const errorColor = readableColor(theme.colors.statusDanger, {
     surface0: surface,
     foreground: palette.theme.colors.foreground,
@@ -596,6 +599,7 @@ function HollowMarkdownCard({
                 text={body}
                 tokens={tokens}
                 type={type}
+                prose="sm"
                 overrides={overrides}
                 openLinks={!collapsed}
               />

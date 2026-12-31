@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Pressable, Text, View } from "react-native";
-import { MarkdownBlock, type MarkdownTokens } from "@astrosheep/paseo-ui/markdown";
+import { MarkdownBlock, type MarkdownProse, type MarkdownTokens } from "@astrosheep/paseo-ui/markdown";
 import { fontWeights, hitSlop, withAlpha, type Typography } from "@astrosheep/paseo-ui/theme";
 import { squareRefChipStyle, type SquarePalette } from "./palette";
 
@@ -68,7 +68,7 @@ export function SquareByline({
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom }}>
       <Text numberOfLines={1} style={{ ...type.sm, flex: 1, minWidth: 0 }}>
-        {author !== undefined && <Text style={{ ...type.base, color: palette.name, fontWeight: fontWeights.semibold }}>{author}</Text>}
+        {author !== undefined && <Text style={{ ...type.sm, color: palette.name, fontWeight: fontWeights.semibold }}>{author}</Text>}
         {reach !== undefined && <Text style={{ fontWeight: fontWeights.medium, color: reachColor ?? palette.warm }}>{author === undefined ? "" : " "}{reach}</Text>}
         {time !== undefined && <Text style={{ color: palette.faint, fontVariant: ["tabular-nums"] }}>
           {author !== undefined || reach !== undefined ? "  " : ""}{time}
@@ -99,10 +99,11 @@ export function SquareByline({
   );
 }
 
-export function SquareMarkdownBody({ text, palette, type, author, reach, reachColor, reference, onPressReference, time, openLinks = true }: {
+export function SquareMarkdownBody({ text, palette, type, prose = "sm", author, reach, reachColor, reference, onPressReference, time, openLinks = true }: {
   text: string;
   palette: SquarePalette;
   type: Typography;
+  prose?: MarkdownProse;
   author?: string;
   reach?: string;
   reachColor?: string;
@@ -131,6 +132,7 @@ export function SquareMarkdownBody({ text, palette, type, author, reach, reachCo
         text={text}
         tokens={tokens}
         type={type}
+        prose={prose}
         overrides={overrides}
         openLinks={openLinks}
       />

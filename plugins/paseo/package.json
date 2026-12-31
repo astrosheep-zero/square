@@ -8,7 +8,7 @@
     "test": "node --experimental-strip-types --test test/*.test.ts"
   },
   "dependencies": {
-    "@astrosheep/paseo-ui": "^0.2.1",
+    "@astrosheep/paseo-ui": "^0.3.0",
     "@astrosheep/square": "^0.7.5",
     "marked": "^17.0.6"
   },
