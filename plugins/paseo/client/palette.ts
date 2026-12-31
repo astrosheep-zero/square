@@ -85,15 +85,13 @@ export function squareOutgoingPillColors(theme: PluginTheme): { bg: string; fg: 
     : { bg: "#2c3138", fg: "#f7f8fa" };
 }
 
-/** Own speech: full-width open-ground receipt with a solid graphite/silver left bar — pure achromatic contrast against incoming's filled stone slip. */
+/** Own speech: full-width open-ground receipt with a uniform hairline border — clean hollow contrast against incoming's filled stone slip. */
 export function squareOutgoingChrome(theme: PluginTheme): ViewStyle {
   const dark = isDarkTheme(theme);
   return {
     backgroundColor: squareOutgoingSurface(theme),
     borderColor: dark ? "#363d44" : "#d0d5dc",
     borderWidth: hairlineWidth,
-    borderLeftWidth: 2.5,
-    borderLeftColor: dark ? "#c8cdd4" : "#2c3138",
     borderRadius: 4,
   };
 }
