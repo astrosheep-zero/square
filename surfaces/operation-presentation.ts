@@ -23,15 +23,12 @@ function listDisplay(value: string): string {
   return truncated.remaining === 0 ? truncated.text : `${truncated.text}…`;
 }
 
-export function renderSquareList(data: DiscoveryResult, { now, cwd }: { now: number; cwd?: string }): string {
+export function renderSquareList(data: DiscoveryResult, { now, cwd, joined, unread }: {
+  now: number; cwd?: string; joined?: boolean; unread?: boolean;
+}): string {
   const { items, stopped, remaining, next } = data;
-  if (data.total === 0) {
-    return ['(no squares found)',
-      style('dim', `· ${EMPTY_LIST_HINT}`),
-      ...(data.ledgerMutedUntil === undefined ? [] : [style('dim', `  · notifications paused until ${formatTimestamp(data.ledgerMutedUntil)}`)]),
-      ...(stopped ? [style('dim', '○ the walk stopped early — deeper squares may still be hiding')] : [])].join('\n') + '\n';
-  }
-  const lines = ['squares'];
+  const lines = data.total > 0 ? ['squares'] : joined || unread ? ['(no matching squares found)']
+    : ['(no squares found)', style('dim', `· ${EMPTY_LIST_HINT}`)];
   if (data.ledgerMutedUntil !== undefined)
     lines.push(style('dim', `  · notifications paused until ${formatTimestamp(data.ledgerMutedUntil)}`));
   for (const item of items) {
@@ -57,8 +54,10 @@ export function renderSquareList(data: DiscoveryResult, { now, cwd }: { now: num
   }
   if (remaining > 0) {
     const more = stopped ? 'more squares' : `${remaining} more ${remaining === 1 ? 'square' : 'squares'}`;
-    const workspace = cwd === undefined ? '' : `cwd ${cwd} and `;
-    lines.push(`· ${more}${next === undefined ? '' : ` — use list with ${workspace}after ${next}`}`);
+    const continuation = next === undefined ? '' : ' — use list with ' + [
+      cwd === undefined ? undefined : `cwd ${cwd}`, joined ? 'joined' : undefined, unread ? 'unread' : undefined, `after ${next}`,
+    ].filter(Boolean).join(' and ');
+    lines.push(`· ${more}${continuation}`);
   }
   if (stopped) lines.push(style('dim', '○ the walk stopped early — deeper squares may still be hiding'));
   return lines.join('\n') + '\n';
@@ -162,16 +161,15 @@ export function renderStatusResult(squarePath: string, data: StatusResult): stri
   }
   const cap = data.hardCap === null ? 'unlimited' : `${data.hardCap} each`;
   const visible = data.latestActivity === undefined
-    ? { text: '', bodyClipped: false }
+    ? undefined
     : renderAmbientEventFacts(data.latestActivity, {
         now: data.now,
         preview: 200,
         perception: data.latestPerception,
+        replyTo: data.latestReplyTo,
       });
-  const latest = visible.text === ''
-    ? [data.latestActivity === undefined
-      ? '  ○ no public activity yet'
-      : '  · the latest words were meant for other ears']
+  const latest = visible === undefined
+    ? ['  ○ no public activity yet']
     : [`  ${visible.text.replace(/\n/g, '\n  ')}`];
   // Presence events after the latest public act: otherwise the roster can say someone is
   // here while the latest line shows them leaving, with nothing to reconcile the two.
@@ -179,7 +177,7 @@ export function renderStatusResult(squarePath: string, data: StatusResult): stri
     latest.push(style('dim', `  → ${participantIdentity(activity.actor)} ${rejoined ? 'stepped back in' : 'stepped in'} · ${formatRelativeTime(activity.at, data.now)}`));
   }
   if (data.joinCount > 3) latest.push(style('dim', `  → … ${data.joinCount - 3} more stepped in`));
-  if (visible.bodyClipped && data.latestActivity !== undefined) {
+  if (visible?.bodyClipped && data.latestActivity !== undefined) {
     const { id, body = '' } = data.latestActivity;
     const fullLen = [...body].length;
     const limit = fullLen > HISTORY_DEFAULT_MAX_CHARS ? ` with maxChars ${fullLen}` : '';

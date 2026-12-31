@@ -97,6 +97,7 @@ const KNOWN_PERCEIVE_HINTS = new Set([
   "quiet is welcome too — listening is being here",
   "reply to an activity (act/N) to answer its author directly",
   "want to follow one voice without being called over? listen to them; unlisten once you've heard enough",
+  "want to follow one voice without being called over? listen (attention with state listen); unlisten (state neutral) once you've heard enough",
 ]);
 
 function unindentActivityBody(lines: readonly string[]): string {

@@ -61,6 +61,51 @@ test('list scans recursively inside .square/ and ignores bare cwd/*.square and .
   }
 });
 
+test('list filters membership and unread activity before paging and preserves both in the next hint', async (t) => {
+  const cwd = tempRoot(t);
+  const owner = 'test:list-filters';
+  for (const [index, kind] of ['older', 'newer', 'quiet', 'unjoined'].entries()) {
+    const file = path.join(cwd, '.square', `${kind}.square`);
+    const square = await Square.build({ path: file, markdown: '' });
+    try {
+      if (kind !== 'unjoined') await square.join('reader', { owner });
+      if (kind === 'older' || kind === 'newer') {
+        const { participant } = await square.join('speaker', { owner: 'test:speaker' });
+        await participant.express('waiting for reader', { mentions: ['reader'] });
+      }
+    } finally { await square.close(); }
+    fs.utimesSync(file, 1_700_000_000 + index, 1_700_000_000 + index);
+  }
+  const joined = await discover({ cwd }, { owner, joined: true });
+  assert.deepEqual(joined.items.map(item => item.path), ['.square/quiet.square', '.square/newer.square', '.square/older.square']);
+  const unread = { owner, unread: true, limit: 1 };
+  const first = await discover({ cwd }, unread);
+  assert.equal(first.total, 2);
+  assert.equal(first.remaining, 1);
+  assert.equal(first.next, '.square/newer.square');
+  const cli = run(['--owner', owner, 'list', '--cwd', cwd, '--joined', '--unread', '--limit', '1']);
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.ok(cli.stdout.endsWith(`use list with cwd ${cwd} and joined and unread and after ${first.next}\n`), cli.stdout);
+
+  const anchor = await Square.at({ path: path.join(cwd, first.next) });
+  try {
+    const reader = await anchor.participant('reader', { owner });
+    assert.equal((await reader.perceive()).activities.length, 1);
+  } finally { await anchor.close(); }
+  const second = await discover({ cwd }, { ...unread, after: first.next });
+  assert.equal(second.total, 1);
+  assert.deepEqual(second.items.map(item => item.path), ['.square/older.square']);
+});
+
+test('list eligibility filters require an owner in the SDK', async (t) => {
+  const cwd = tempRoot(t);
+  for (const filter of [{ joined: true }, { unread: true }]) {
+    await assert.rejects(discover({ cwd }, filter), {
+      code: 'invalid_args', message: 'list with joined or unread requires an owner identity',
+    });
+  }
+});
+
 test('pure-fs git repo and worktree discovery finds main repo .square/ without child processes, and non-git dirs never climb up', async (t) => {
   const root = tempRoot(t);
 

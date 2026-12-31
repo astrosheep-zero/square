@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { sameName } from '../core/model.js';
+import { nameKey, sameName } from '../core/model.js';
 import { truncateChars } from '../core/neutral.js';
 import { participantIdentity } from '../core/square-values.js';
 import { MAX_IDENTITY_SET_SIZE, type Perception } from '../core/square-core.js';
@@ -74,6 +74,7 @@ export function renderPresenceLines(recent: readonly ParticipantSummary[], now: 
 }
 
 const BODY_PREVIEW_LENGTH = 200;
+const AMBIENT_PRESENCE_PREVIEW_CHARS = 100;
 
 export function previewBodyFacts(body: string, maxLen = BODY_PREVIEW_LENGTH): { text: string; clipped: boolean } {
   const preview = truncateChars(body, maxLen);
@@ -97,7 +98,7 @@ function bodySuffix(body: string): string {
 
 interface RenderedEvent {
   text: string;
-  /** The rendered body was cut short by `preview`. */
+  /** The rendered body was cut short. */
   bodyClipped: boolean;
 }
 
@@ -155,29 +156,37 @@ export function renderEventCli(
 
 function renderPresenceOnlySay(
   event: Activity,
-  opts: { now?: number } = {}
-): string {
-  const targets = event.reach === 'bell' ? [] : event.mentions;
-  const meta = style('dim', ` · ${event.id} · ${formatRelativeTime(event.at, opts.now)}`);
-  if (targets.length === 0) {
-    return `● ${participantIdentity(event.actor)}${meta}`;
+  { now, replyTo }: { now?: number; replyTo?: string }
+): RenderedEvent {
+  const mentions = event.reach === 'bell' ? [] : event.mentions;
+  const targets: string[] = [];
+  const seen = new Set([nameKey(event.actor)]);
+  for (const target of [...mentions, replyTo]) {
+    if (target === undefined) continue;
+    const key = nameKey(target);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    targets.push(target);
   }
-  const visibleTargets = targets.slice(0, MAX_IDENTITY_SET_SIZE).map((name) => participantIdentity(name));
-  const remainingTargets = targets.length - visibleTargets.length;
-  const dest = ` ${[
-    ...visibleTargets,
-    ...(remainingTargets === 0 ? [] : [`${remainingTargets} ${remainingTargets === 1 ? 'other' : 'others'}`]),
-  ].join(' and ')}`;
-  return `● ${participantIdentity(event.actor)}${meta}\n${style('dim', `  talked to${dest}`)}`;
+  const meta = style('dim', ` · ${event.id} · ${formatRelativeTime(event.at, now)}`);
+  const compact = (event.body ?? '').replace(/\s+/g, ' ').trim();
+  const { text, remaining } = truncateChars(compact || (event.metadata === undefined ? '' : '(structured activity)'), AMBIENT_PRESENCE_PREVIEW_CHARS);
+  const preview = remaining === 0 ? text : `${text}…`;
+  const visibleTargets = targets.slice(0, MAX_IDENTITY_SET_SIZE).map(participantIdentity);
+  const hidden = targets.length - visibleTargets.length;
+  if (hidden > 0) visibleTargets.push(`${hidden} ${hidden === 1 ? 'other' : 'others'}`);
+  const dest = targets.length === 0 ? '' : style('dim', `talked to ${visibleTargets.join(' and ')}`);
+  const line = [dest, preview].filter(Boolean).join(' · ');
+  return { text: `● ${participantIdentity(event.actor)}${meta}${bodySuffix(line)}`, bodyClipped: remaining > 0 };
 }
 
 export function renderAmbientEventFacts(
-  event: Activity,
-  opts: { now?: number; preview?: number; mention?: string; perception?: Perception } = {}
+  event: Activity & { readonly replyTo?: string },
+  opts: { now?: number; preview?: number; mention?: string; perception?: Perception; replyTo?: string } = {}
 ): RenderedEvent {
   if (event.kind !== 'say') return renderEventCliFacts(event, opts);
   if (opts.perception === undefined) throw new Error('Ambient say rendering requires a settled perception');
-  if (opts.perception === 'presence') return { text: renderPresenceOnlySay(event, opts), bodyClipped: false };
+  if (opts.perception === 'presence') return renderPresenceOnlySay(event, { now: opts.now, replyTo: opts.replyTo ?? event.replyTo });
   return renderEventCliFacts(event, opts);
 }
 

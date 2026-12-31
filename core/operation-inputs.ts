@@ -5,6 +5,8 @@ import { parseDurationMs, parseTimeOrRelative } from './time.js';
 import { compileSearchPattern, historySearch } from './search.js';
 import { SquareError, type ActivityMetadata, type Owner, type WakeAddress } from './model.js';
 
+export function stripLeadingAt(value: string): string { return value.startsWith('@') ? value.slice(1) : value; }
+
 export const location = z.string().describe('Path to the .square file.');
 export const requiredParticipant = z.string().describe('Your name in the square.');
 export const participant = requiredParticipant.optional().describe(requiredParticipant.description!);
@@ -18,13 +20,15 @@ export const buildShape = {
   throttlePerMinute: z.int().positive().optional().describe('Maximum public activities per minute.'),
   template: z.string().optional().describe('Packaged guide to append to the warmup.'),
 };
-const ids = z.array(activityId).optional().describe('Only these activity IDs, like ["act/12"].');
+const ids = z.array(activityId).optional().describe('Only these activity IDs, like act/12.');
 const pageLimit = z.number().int().min(1).max(PAGE_CAP).optional();
 const duration = z.string().refine(value => parseDurationMs(value) !== undefined, 'must be a positive duration like 30s');
 export const listShape = {
   depth: z.number().int().min(0).max(MAX_LIST_DEPTH).optional().describe('How many directory levels inside .square/ to explore (default 4).'),
   limit: pageLimit.describe('How many squares per page (default 20).'),
   after: z.string().min(1).optional().describe('Continue after this square path, as listed.'),
+  joined: z.boolean().optional().describe('Only squares where you are currently standing.'),
+  unread: z.boolean().optional().describe('Only squares with unread activity waiting for you.'),
 };
 export const viewer = z.string().optional().describe('Whose listening to show.');
 const doneBody = z.literal('').optional();
@@ -59,7 +63,7 @@ export const historyShape = {
   before: bound.describe('Only activity before this activity ID, ISO timestamp or lookback duration.'),
   context: z.number().int().min(0).max(PAGE_CAP).optional().describe('Activities before and after each match.'),
   limit: pageLimit.describe('Matches per page (default 10); ignored with ids.'),
-  maxChars: z.number().int().min(0).optional().describe('Characters per body (default 1000).'),
+  maxChars: z.number().int().min(0).optional().describe('Characters per body (default 8192).'),
 };
 export const attentionShape = {
   target: z.string().describe('The participant to turn toward or away from.'),

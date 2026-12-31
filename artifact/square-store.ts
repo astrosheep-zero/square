@@ -1,4 +1,5 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { validateActivityMetadata, activityMetadataHasContent, type ActivityMetadata, type ActivityObservation, type HardCap, type Seat, type StoredAct, type HydratedAct, type WatchLease } from '../core/model.js';
@@ -14,6 +15,10 @@ import { type Row, encode, key, invalidArtifact, requireFact, integer, finite, s
 export const APPLICATION_ID = 0x53515245;
 export const CURRENT_USER_VERSION = 13;
 
+export function rejectSquareDirectory(location: string): void {
+    if (fs.statSync(path.resolve(location), { throwIfNoEntry: false })?.isDirectory())
+        throw new SquareError('invalid_args', `Expected a .square file, not a directory: ${location}`);
+}
 export function requireSquareExtension(location: string): void {
     if (!location.endsWith('.square')) throw new SquareError('invalid_args', `Square artifacts must use the .square extension: ${location}`);
 }
@@ -26,6 +31,7 @@ export function storageError(error: unknown, location: string): unknown {
 }
 /** Private storage opening; never creates a missing file. */
 export function openExistingSquareDatabase(location: string, readOnly = false): DatabaseSync {
+    rejectSquareDirectory(location);
     requireSquareExtension(location);
     const uri = pathToFileURL(path.resolve(location));
     uri.searchParams.set('mode', readOnly ? 'ro' : 'rw');

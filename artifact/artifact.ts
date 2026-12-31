@@ -13,7 +13,7 @@ import { wrapSquareWrite, type LandingWriter } from '../core/square-domain.js';
 import {
     createSqliteDriver, initializeSqlite, exportSqliteState, inspectSqlite, emptyRuntimeState,
     validateSquareFraming, resetSquareSqlite, APPLICATION_ID, CURRENT_USER_VERSION,
-    abort, openExistingSquareDatabase, requireSquareExtension, storageError, type SquareState,
+    abort, openExistingSquareDatabase, rejectSquareDirectory, requireSquareExtension, storageError, type SquareState,
 } from './square-store.js';
 import { readStorageRevision } from '../storage/sqlite-framing.js';
 import { invalidArtifact } from '../storage/sqlite-values.js';
@@ -67,6 +67,8 @@ async function ensureSquareGitignore(squareDir: string): Promise<void> {
 }
 /** File build owns publication and CLI conflict semantics, not host resources. */
 export async function createSquare(location: string, options: BuildOptions, snippet: string, signal?: AbortSignal): Promise<void> {
+    abort(signal);
+    rejectSquareDirectory(location);
     const state = prepareSquareBuild(options, snippet);
     if (options.force) {
         await writeSquareFile(location, state, signal);

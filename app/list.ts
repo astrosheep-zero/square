@@ -225,13 +225,18 @@ export async function discoverAllSquares(root: string, options: Omit<DiscoveryOp
 
 /** Bounded deterministic discovery restricted to `.square/` directories. */
 export async function discoverSquares(root: string, options: DiscoveryOptions = {}, control?: OperationControl): Promise<DiscoveryResult> {
+  if ((options.joined || options.unread) && options.owner === undefined)
+    throw new SquareError('invalid_args', 'list with joined or unread requires an owner identity');
   const limit = options.limit ?? DEFAULT_LIST_LIMIT;
-  const { items: sorted, stopped, ledgerMutedUntil } = await collectSquares(root, options, control);
-  const anchor = options.after === undefined ? -1 : sorted.findIndex(item => item.path === options.after);
-  const page = options.after === undefined ? sorted : anchor === -1 ? [] : sorted.slice(anchor + 1);
+  const { items, stopped, ledgerMutedUntil } = await collectSquares(root, options, control);
+  const anchor = options.after === undefined ? -1 : items.findIndex(item => item.path === options.after);
+  const matches = (item: SquareListItem) => options.unread ? Boolean(item.joined?.some(seat => seat.pending > 0))
+    : options.joined ? (item.joined?.length ?? 0) > 0 : true;
+  const total = items.filter(matches).length;
+  const page = (options.after === undefined ? items : anchor === -1 ? [] : items.slice(anchor + 1)).filter(matches);
   const selected = page.slice(0, limit);
   const remaining = page.length - selected.length;
-  return { items: selected, total: sorted.length, stopped, remaining,
+  return { items: selected, total, stopped, remaining,
     ...(remaining > 0 ? { next: selected.at(-1)!.path } : {}),
     ...(ledgerMutedUntil === undefined ? {} : { ledgerMutedUntil }) };
 }

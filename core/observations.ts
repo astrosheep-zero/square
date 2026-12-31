@@ -23,6 +23,7 @@ export interface Activity {
 }
 export interface PerceivedActivity extends Activity {
   readonly perception: Perception;
+  readonly replyTo?: string;
   readonly via?: DirectedNotificationRoute;
 }
 export interface EntryPresentation {
@@ -45,6 +46,7 @@ export interface StatusResult extends ParticipantsResult {
   readonly throttlePerMinute?: number;
   readonly latestActivity?: Activity;
   readonly latestPerception?: Perception;
+  readonly latestReplyTo?: string;
   /** Active all-owner delivery hold; seats may still have independent holds. */
   readonly ledgerMutedUntil?: number;
   readonly knownParticipantCount: number;
@@ -64,7 +66,7 @@ export interface HistoryContinuation {
 }
 
 export const HISTORY_DEFAULT_LIMIT = 10;
-export const HISTORY_DEFAULT_MAX_CHARS = 1000;
+export const HISTORY_DEFAULT_MAX_CHARS = 1024 * 8;
 const STATUS_HERE_WINDOW_MS = 30 * 60_000;
 const NON_READ = ['join', 'done', 'say', 'listen', 'ignore', 'unlisten'] as const;
 
@@ -87,10 +89,19 @@ export function toPublicActivity(stored: HydratedAct): Activity {
     ...(stored.kind === 'say' && stored.reply !== undefined ? { reply: formatActivityId(stored.reply) } : {}),
     ...(stored.kind === 'read' ? { through: formatActivityId(stored.through) } : {}) };
 }
+function repliedToAuthor(facts: SquareRead, stored: StoredAct | undefined): string | undefined {
+  if (stored?.kind !== 'say' || stored.reply === undefined) return undefined;
+  const author = facts.activity(stored.reply)?.actor;
+  return author === undefined || sameName(author, stored.actor) ? undefined : author;
+}
+function perceivedActivity(facts: SquareRead, stored: HydratedAct, viewer: string): PerceivedActivity {
+  const replyTo = repliedToAuthor(facts, stored);
+  return { ...toPublicActivity(stored), perception: perceiveActivity(facts, stored, viewer),
+    ...(replyTo === undefined ? {} : { replyTo }) };
+}
 export function toPerceivedActivity(facts: SquareRead, stored: HydratedAct, viewer: string): PerceivedActivity {
   const via = facts.directedAt(viewer, stored.index)?.route;
-  return { ...toPublicActivity(stored), perception: perceiveActivity(facts, stored, viewer),
-    ...(via === undefined ? {} : { via }) };
+  return { ...perceivedActivity(facts, stored, viewer), ...(via === undefined ? {} : { via }) };
 }
 export function parseRequiredActivityId(id: ActivityId): number {
   const index = parseActivityId(id);
@@ -121,21 +132,25 @@ export function selectHistory(facts: SquareRead, query: HistoryQuery, now: numbe
   const matches = selected.items.map(head => head.index);
   const context = query.context ?? 0;
   const expanded = context === 0 ? matches : facts.contextIndexes(matches, context, context);
+  const maxChars = query.maxChars ?? HISTORY_DEFAULT_MAX_CHARS;
+  const clipped: Record<ActivityId, number> = {};
   const activities = facts.activities(expanded).filter(activity => (query.ids !== undefined || activity.kind !== 'read')
     && (afterIndex === undefined || activity.index > afterIndex) && (beforeIndex === undefined || activity.index < beforeIndex)
     && (afterAt === undefined || activity.at > afterAt) && (beforeAt === undefined || activity.at < beforeAt))
-    .map(activity => clipHistoryBody(activity, query.maxChars ?? HISTORY_DEFAULT_MAX_CHARS));
+    .map(activity => {
+      if (!('body' in activity) || activity.body === undefined || activity.body.length <= maxChars) return activity;
+      const { text, remaining } = truncateChars(activity.body, maxChars);
+      if (remaining === 0) return activity;
+      const total = maxChars + remaining;
+      clipped[formatActivityId(activity.index)] = total;
+      return { ...activity, body: `${text}\n… ${total} characters total` };
+    });
   const anchor = direction === 'before' ? matches[0] : matches.at(-1);
   const continuation: HistoryContinuation | undefined = selected.hasMore && indexes === undefined && anchor !== undefined
     ? { direction, cursor: formatActivityId(anchor), limit } : undefined;
   const totalMatches = recipient === undefined ? facts.activityCount(filter) : facts.directedCount(recipient, directedFilter);
-  return { activities, totalMatches, ...(continuation === undefined ? {} : { continuation }) };
-}
-
-function clipHistoryBody(activity: HydratedAct, maxChars: number): HydratedAct {
-  if (!('body' in activity) || activity.body === undefined || activity.body.length <= maxChars) return activity;
-  const clipped = truncateChars(activity.body, maxChars);
-  return clipped.remaining === 0 ? activity : { ...activity, body: `${clipped.text}\n… ${maxChars + clipped.remaining} characters total` };
+  return { activities, totalMatches, maxChars, ...(Object.keys(clipped).length === 0 ? {} : { clipped }),
+    ...(continuation === undefined ? {} : { continuation }) };
 }
 export function recoveryObservation(facts: SquareRead, name: string, now: number) {
   const known = resolveKnownName(facts, name);
@@ -148,7 +163,7 @@ export function entryPresentation(facts: SquareRead, name: string): EntryPresent
   return { joinedBefore: facts.activityCount({ kinds: ['join'], actors: [name] }) > 1,
     scene: header.warmup.join('\n').trim(),
     joinContext: header.preamble.join('\n').trim(),
-    recentActivities: facts.activities(heads.map((head) => head.index)).map((activity) => ({ ...toPublicActivity(activity), perception: perceiveActivity(facts, activity, name) })) };
+    recentActivities: facts.activities(heads.map(head => head.index)).map(activity => perceivedActivity(facts, activity, name)) };
 }
 function classifyPresence(participants: readonly ParticipantSummary[], now: number): PresenceClassification {
   const standing = (participant: ParticipantSummary) => participant.presence === 'active' || participant.presence === 'watching';
@@ -185,6 +200,7 @@ export function queryStatus(facts: SquareRead, now: number, viewer = ''): Status
   const indexes = [...(latest === undefined ? [] : [latest.index]), ...joinHeads.map(head => head.index)];
   const hydrated = new Map(facts.activities(indexes).map(activity => [activity.index, activity]));
   const latestAct = latest === undefined ? undefined : hydrated.get(latest.index);
+  const latestReplyTo = repliedToAuthor(facts, latestAct);
   const joins = joinHeads.flatMap(head => {
     const activity = hydrated.get(head.index);
     return activity === undefined ? [] : [{
@@ -202,6 +218,7 @@ export function queryStatus(facts: SquareRead, now: number, viewer = ''): Status
     attentionNames: participants.filter((p) => canonicalViewer === '' || nameKey(p.name) === nameKey(canonicalViewer)).map((p) => p.name),
     ...(latestAct === undefined || latestAct.kind === 'read' ? {} : {
       latestActivity: toPublicActivity(latestAct), latestPerception: perceiveActivity(facts, latestAct, canonicalViewer),
+      ...(latestReplyTo === undefined ? {} : { latestReplyTo }),
     }),
   };
 }

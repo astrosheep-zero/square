@@ -93,10 +93,10 @@ test('status suggests a history limit only when the clipped body exceeds the his
     assert.match(literal, /more chars fits without clipping/);
     assert.doesNotMatch(literal, /use history/);
 
-    const fits = await alice.express('🟦'.repeat(1000), { force: true });
+    const fits = await alice.express('🟦'.repeat(8192), { force: true });
     assert.ok(status().includes(`· use history for ${fits.activity.id} to read the full body`));
-    const longer = await alice.express('🟦'.repeat(1001), { force: true });
-    assert.ok(status().includes(`· use history for ${longer.activity.id} with maxChars 1001 to read the full body`));
+    const longer = await alice.express('🟦'.repeat(8193), { force: true });
+    assert.ok(status().includes(`· use history for ${longer.activity.id} with maxChars 8193 to read the full body`));
   });
 });
 
@@ -113,6 +113,30 @@ test('missing locations stay quiet and point at discovery', () => {
     assert.match(listed.stdout, /no squares found/);
     assert.equal(fs.existsSync(path.join(cwd, '.square')), false);
   } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
+});
+
+test('bare list tolerates incomplete CLI identity but membership filters do not', (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'square-list-identity-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const options = { cwd, env: { CLAUDE_CODE_CHILD_SESSION: '1' } };
+  const bare = run(['list'], options);
+  assert.equal(bare.status, 0, bare.stderr);
+  for (const flag of ['--joined', '--unread']) {
+    const filtered = run(['list', flag], options);
+    assert.notEqual(filtered.status, 0, filtered.stdout);
+    assert.match(filtered.stderr, /Harness identity is incomplete/);
+  }
+});
+
+test('directory locations explain what to pass to both readers and builders', (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'square-directory-location-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(cwd, '.square'));
+  for (const args of [['history'], ['build'], ['build', '--force']]) {
+    const result = run(withPath('.square', args), { cwd, input: 'Context' });
+    assert.equal(result.status, 2, result.stdout + result.stderr);
+    assert.match(result.stderr, /Expected a \.square file, not a directory: .*\.square/);
+  }
 });
 
 test('an unknown history option points at its help', async () => {
@@ -150,6 +174,13 @@ test('scoped help resolves aliases and refuses unknown commands', () => {
   assert.deepEqual(helpRequest(['perceive', '--help']), { command: 'perceive' });
   assert.match(renderSubcommandHelp('perceive'), /--mention\s+Only what was addressed to you/);
   assert.match(renderSubcommandHelp('ls'), /Aliases: list/);
+  for (const command of ['build', 'stream', 'doctor', 'migrate']) {
+    assert.ok(renderSubcommandHelp(command).startsWith(`Usage: square --location <square> ${command}`));
+  }
+  for (const command of ['tui', 'harness']) assert.match(renderSubcommandHelp(command), /^Usage: square \[--location <square>\]/);
+  assert.doesNotMatch(renderSubcommandHelp('done'), /<body/);
+  assert.match(renderSubcommandHelp('express'), /<body \| ->\s+What you say or do/);
+  assert.match(renderSubcommandHelp('history'), /--ids .*like act\/12/);
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'square-help-'));
   try {
     const missing = path.join(cwd, 'missing.square');

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod/v4';
 import { attentionShape, body, buildShape, checkReplace, expressShape, historyShape, issueText, joinShape, listShape, location, muteShape,
-  participant, perceiveShape, requiredParticipant, viewer, type AttentionInput, type ExpressInput, type PerceiveOptions } from '../core/operation-inputs.js';
+  participant, perceiveShape, requiredParticipant, stripLeadingAt, viewer, type AttentionInput, type ExpressInput, type PerceiveOptions } from '../core/operation-inputs.js';
 import { parseParticipantList, SquareError, validateName, type Owner, type WakeAddress } from '../core/model.js';
 import { BUILD_HINT } from '../core/hints.js';
 import { enclosingSquareDir } from '../core/neutral.js';
@@ -14,7 +14,7 @@ import type { DiscoveryResult, ExpressResult, HistoryResult, JoinResult, Lifecyc
 export type Input = Record<string, unknown>;
 interface OperationText {
   build(result: Awaited<ReturnType<typeof buildSquare>>): string;
-  list(result: DiscoveryResult, options: { now: number; cwd?: string }): string;
+  list(result: DiscoveryResult, options: { now: number; cwd?: string; joined?: boolean; unread?: boolean }): string;
   join(result: JoinResult): string;
   express(result: ExpressResult): string;
   perceive(result: PerceiveResult, options: PerceiveOptions, host?: StatusResult): string;
@@ -44,7 +44,7 @@ export interface OperationBinding {
 }
 
 type Coordinates = { location?: string; as?: string };
-type FieldHint = { short?: string; flag?: string; positional?: boolean; value?: string; repeat?: boolean; split?: (value: string) => string[]; once?: boolean };
+type FieldHint = { short?: string; flag?: string; positional?: boolean; value?: string; repeat?: boolean; split?: (value: string) => string[]; once?: boolean; hidden?: boolean };
 interface CliHints {
   fields?: Record<string, FieldHint>;
   prepare?: (input: Input, stdinIsTTY: boolean) => void;
@@ -91,7 +91,12 @@ function operation<S extends z.ZodRawShape, C extends z.ZodRawShape = {}>(
   const cliSchema = z.strictObject({ ...fields, ...hints.cliShape }).superRefine(check(true));
   return { name, summary, group: hints.group ?? 'participant', ...hints, inputSchema, cliSchema,
     projections: hints.projections ?? [{ name, aliases: hints.aliases }],
-    async run(binding, args, control) { return await run(binding, args as Parameters<typeof run>[1], control) ?? ''; } };
+    async run(binding, args, control) {
+      const input = args as Parameters<typeof run>[1];
+      // The CLI has already normalized its global --as flag.
+      return await run(binding, binding.surface === 'tool' && input.as !== undefined
+        ? { ...input, as: stripLeadingAt(input.as) } : input, control) ?? '';
+    } };
 }
 
 export function inputFailure(error: z.ZodError): SquareError {
@@ -186,11 +191,11 @@ export const OPERATIONS: readonly Operation[] = [
   { location: false, group: 'host', aliases: ['ls'], fields: { after: { once: true, value: 'path' }, cwd: { once: true, value: 'dir' } } }, async (binding, { cwd: requestedCwd, ...options }, control) => {
     let identity: ReturnType<Identity> = {};
     try { identity = binding.identity(); }
-    catch (error) { if (binding.surface !== 'cli') throw error; }
+    catch (error) { if (binding.surface !== 'cli' || options.joined || options.unread) throw error; }
     const { cwd: bindingCwd, ledgerLocation, clock } = binding;
     const cwd = requestedCwd === undefined ? bindingCwd : path.resolve(bindingCwd ?? process.cwd(), requestedCwd);
     const result = await binding.api.discover({ cwd }, { ...options, owner: identity.owner, worldRoot: discoveryWorldRoot(identity), ledgerLocation, clock }, control);
-    return binding.text.list(result, { now: clock(), cwd: requestedCwd === undefined ? undefined : cwd });
+    return binding.text.list(result, { now: clock(), cwd: requestedCwd === undefined ? undefined : cwd, joined: options.joined, unread: options.unread });
   }),
   // The dedicated CLI build keeps stdin and CLI-only --force.
   operation('build', 'Create a new square from Markdown without joining or replacing anything. Prefer .square/<name>.square so list discovers it.', buildShape,
@@ -212,7 +217,7 @@ export const OPERATIONS: readonly Operation[] = [
     })),
   operation('express', 'Speak or act in the square. Plain words, half-formed ideas and *actions* all belong here. Said to no one in particular, your words reach those who listen to you.', expressShape,
   { as: participant, fields: { body: bodyHint, mentions: { flag: '--mention', repeat: true, value: 'name', split: name => name === '' ? [] : [name] }, reply: { value: 'activity-id' }, force: { short: '-f' }, metadata: { value: 'json' } },
-    cliShape: { body: body.optional(), metadata: z.string().refine(text => { try { JSON.parse(text); return true; } catch { return false; } }, 'must be JSON').optional().describe('Attach a JSON object to the activity.') },
+    cliShape: { body: body.optional().describe(body.description!), metadata: z.string().refine(text => { try { JSON.parse(text); return true; } catch { return false; } }, 'must be JSON').optional().describe('Attach a JSON object to the activity.') },
     prepare(input, tty) { if (input.body === undefined && input.metadata === undefined && !tty) input.body = '-'; },
     cliCheck(input, issue) { if (input.body === undefined && input.metadata === undefined) issue('body', 'is required unless metadata is supplied'); },
     invalid(input, error, binding) {
@@ -220,6 +225,7 @@ export const OPERATIONS: readonly Operation[] = [
       if (error.facts?.reason === 'invalid_reply') return cliExpression(binding, input, error);
     },
   }, (binding, input, control) => {
+    input = { ...input, mentions: input.mentions?.map(stripLeadingAt) };
     if (binding.surface === 'cli') return cliExpression(binding, input);
     const { body, as, location, metadata: _metadata, ...options } = input;
     return inSquare(binding, { location }, control, async square => binding.text.express(
@@ -228,8 +234,9 @@ export const OPERATIONS: readonly Operation[] = [
   operation('perceive', 'Take in what reached you since you last looked: mentions, replies, and words from those you listen to.', perceiveShape,
   { as: participant, fields: { ids: idHint, from: fromHint, wait: { value: 'duration' } }, check: checkReplace,
     interrupted: (location, text) => text.perceiveStopped(location),
-  }, (binding, { location, as, ...options }, control) =>
+  }, (binding, { location, as, from, ...input }, control) =>
     inSquare(binding, { location }, control, async square => {
+      const options = { ...input, from: from?.map(stripLeadingAt) };
       const result = await (await selectAgentSeat(square, binding.identity().owner, as)).perceive(options, {
         ...control, onProgress(progress) {
           control.onProgress?.(progress);
@@ -244,17 +251,20 @@ export const OPERATIONS: readonly Operation[] = [
   operation('history', 'Look back at what was said without taking anything in.', historyShape,
   { fields: { ids: idHint, context: { short: '-C' }, from: fromHint,
     after: { value: 'id-or-time' }, before: { value: 'id-or-time' }, to: { value: 'name' } } },
-  (binding, { location, as: _as, ...query }, control) => inSquare(binding, { location }, control, async (square, location) =>
-    binding.text.history(location, await square.history(query, control)))),
-  operation('attention', 'Turn toward someone or away from them: listen, ignore, or return to neutral.', attentionShape,
+  (binding, { location, as: _as, from, to, ...query }, control) => inSquare(binding, { location }, control, async (square, location) => {
+    const senders = from?.map(stripLeadingAt);
+    senders?.forEach(validateName);
+    return binding.text.history(location, await square.history({ ...query, from: senders, to: to === undefined ? undefined : stripLeadingAt(to) }, control));
+  })),
+  operation('attention', 'Listen to, ignore, or return to neutral (unlisten) for one participant.', attentionShape,
   { as: participant, fields: { target: { positional: true, value: 'participant' } }, projections: [
     { name: 'listen', fixed: { state: 'listen' }, summary: "Turn an ear toward one participant's future activity." },
     { name: 'unlisten', fixed: { state: 'neutral' }, summary: "Return to direct attention from one participant." },
     { name: 'ignore', fixed: { state: 'ignore' }, summary: "Stop hearing one participant's future activity." },
   ] }, (binding, { location, as, ...input }, control) => inSquare(binding, { location }, control, async (square, location) =>
-    binding.text.attention(location, input.state, await (await selectAgentSeat(square, binding.identity().owner, as)).attention(input, control)))),
+    binding.text.attention(location, input.state, await (await selectAgentSeat(square, binding.identity().owner, as)).attention({ ...input, target: stripLeadingAt(input.target) }, control)))),
   operation('done', 'Step out of the square.', {}, {
-    as: participant, cliShape: { body: z.string().optional().describe('Leave with these parting words.') }, fields: { body: bodyHint },
+    as: participant, cliShape: { body: z.string().optional() }, fields: { body: { ...bodyHint, hidden: true } },
   }, async (binding, { location, as, body }, control) => {
     if (binding.stdin && (body === '-' || (!body && !binding.stdin.tty))) body = await binding.stdin.read();
     return inSquare(binding, { location }, control, async square =>

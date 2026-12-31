@@ -1,11 +1,12 @@
 import { CLI_OPERATIONS } from '../surfaces/operations.js';
+import { LOCATION_REQUIRED_COMMANDS } from './context.js';
 
 interface CommandHelp {
   names: readonly string[];
   usage: string;
   summary: string;
   group?: 'participant' | 'host' | 'maintenance';
-  usesSquare?: boolean;
+  optionalLocation?: boolean;
   details?: readonly string[];
   hiddenFromIndex?: boolean;
 }
@@ -15,17 +16,17 @@ const COMMANDS: readonly CommandHelp[] = [
   { names: ['version'], usage: 'version', summary: 'Print the installed version.', hiddenFromIndex: true },
   { names: ['mcp-server'], usage: 'mcp-server', summary: 'Start the MCP stdio server.', hiddenFromIndex: true, details: ['Use list to find squares in .square/, or build to create one from Markdown without joining (prefer .square/<name>.square). Single-square tools require location on each call.', 'Participant tools accept as on each call; join requires an explicit name.', 'Session identity comes from request _meta.threadId (Codex) or _meta["ai.opencode/sessionID"] (OpenCode), falling back to the startup environment.'] },
   {
-    names: ['build'], usage: 'build [--cap <N|unlimited>] [--template <name>] [--throttle N] [-f] < body.md', usesSquare: true, group: 'host',
+    names: ['build'], usage: 'build [--cap <N|unlimited>] [--template <name>] [--throttle N] [-f] < body.md', group: 'host',
     summary: 'Create a square from Markdown on stdin (prefer .square/<name>.square so list discovers it).',
     details: ['Squares under .square/ are discovered by list and auto-create .square/.gitignore.', '', 'Options:', '  --cap <N|unlimited>  Set a per-participant activity cap (default unlimited).', '  --template <name>    Append a packaged activity guide.', '  --throttle <N>       Allow at most N public activities per minute.', '  -f, --force          Replace an existing artifact.'],
   },
   {
-    names: ['tui'], usage: 'tui [--cwd <dir>] [--last <N>] [--plain]', usesSquare: true, group: 'host',
+    names: ['tui'], usage: 'tui [--cwd <dir>] [--last <N>] [--plain]', optionalLocation: true, group: 'host',
     summary: 'Watch live activity without joining or marking anything perceived.',
     details: ['Without --location, start with the most recently active square in .square/.', 'Scroll with ↑/↓, switch with Tab, refresh with r and quit with q.', '', 'Options:', '  --cwd <dir> Resolve discovery and relative locations from this directory.', '  --last <N>  Show the last N activities first (default 30, maximum 100; 0 for live only).', '  --plain     Print a live stream until Ctrl+C (automatic when piped).'],
   },
   {
-    names: ['stream'], usage: 'stream [--ndjson [--for <name>] [--last <N> | --after <id>]]', usesSquare: true, hiddenFromIndex: true,
+    names: ['stream'], usage: 'stream [--ndjson [--for <name>] [--last <N> | --after <id>]]', hiddenFromIndex: true,
     summary: 'Follow activity without marking it perceived.',
     details: ['Options:', '  --ndjson       Emit one JSON event per line.', '  --for <name>   With --ndjson, emit notifications for one participant.', '  --last <N>     Emit the last N eligible activities first (default 10, maximum 100).', '  --after <id>   Resume after a canonical activity id (act/12).'],
   },
@@ -50,17 +51,18 @@ const COMMANDS: readonly CommandHelp[] = [
     details: ['Targets:', '  claude, codex, opencode, pi', '', 'Options:', '  --all  Remove every supported target.'],
   },
   {
-    names: ['harness'], usage: 'harness doctor [claude|codex|opencode|pi|delivery]', usesSquare: true, group: 'maintenance', hiddenFromIndex: true,
+    names: ['harness'], usage: 'harness doctor [claude|codex|opencode|pi|delivery]', optionalLocation: true, group: 'maintenance', hiddenFromIndex: true,
     summary: 'Diagnose installed agent-host support.',
     details: ['Targets:', '  claude, codex, opencode, pi  Diagnose one installed adapter.', '  delivery                      Diagnose pending delivery and recent wake-release reasons for the selected square.'],
   },
   {
-    names: ['migrate'], usage: 'migrate', usesSquare: true, group: 'maintenance',
+    names: ['migrate'], usage: 'migrate', group: 'maintenance',
     summary: 'Explicitly upgrade one offline Format12 artifact to Format13.',
     details: ['Stop all old writers first. Uses only the artifact; never opens or upgrades the host delivery ledger.', 'Format13 is fully validated read-only and left unchanged. Other versions are refused.', 'Usage: square --location ./example.square migrate'],
   },
-  { names: ['doctor'], usage: 'doctor', usesSquare: true, group: 'maintenance', summary: 'Validate artifact integrity.' },
-  ...CLI_OPERATIONS.map(({ fields, names, summary, operation }) => {
+  { names: ['doctor'], usage: 'doctor', group: 'maintenance', summary: 'Validate artifact integrity.' },
+  ...CLI_OPERATIONS.map(({ fields: allFields, names, summary, operation }) => {
+    const fields = allFields.filter(field => !field.hidden);
     const coordinates = ['location', 'as'].flatMap(key => fields.filter(field => field.key === key));
     const options = [...fields.filter(field => !coordinates.includes(field) && !field.positional), ...fields.filter(field => field.positional)];
     const usage = (field: typeof fields[number], separator: string) => {
@@ -95,8 +97,10 @@ export function renderSubcommandHelp(command: string): string | undefined {
   const definition = definitionFor(command);
   if (definition === undefined) return undefined;
   const aliases = definition.names.filter(name => name !== command);
+  const location = LOCATION_REQUIRED_COMMANDS.has(command) ? '--location <square> '
+    : definition.optionalLocation ? '[--location <square>] ' : '';
   return [
-    `Usage: square ${definition.usesSquare ? '[--location <square>] ' : ''}${definition.usage.replace('{command}', command)}`,
+    `Usage: square ${location}${definition.usage.replace('{command}', command)}`,
     ...(aliases.length > 0 ? [`Aliases: ${aliases.join(', ')}`] : []),
     '', definition.summary, ...(definition.details === undefined ? [] : ['', ...definition.details]),
     '', 'Help:', '  -h, --help  Show this command help.',

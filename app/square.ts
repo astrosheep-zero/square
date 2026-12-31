@@ -5,6 +5,7 @@ import { coreDone, decideJoin } from '../core/decisions.js';
 import { JOIN_HINT } from '../core/hints.js';
 import { InternalSquareError, SquareError, validateName, type Owner, type Seat } from '../core/model.js';
 import { checkControl, failure, squareLocation, type OperationControl, type SquareLocation, type UnreadActivitySummary } from '../core/neutral.js';
+import type { ActivityId } from '../core/square-core.js';
 import type { SendInput, SendResult } from '../core/ports.js';
 import { isLocalUserOwner } from '../core/owner.js';
 import { inSquareCount, presenceAnchor, requireJoinName, requireOwner } from '../core/runtime.js';
@@ -59,6 +60,8 @@ export interface HistoryResult {
   readonly sayNumbers: Readonly<Record<number, number>>;
   readonly presenceAnchors: Readonly<Record<number, readonly string[]>>;
   readonly totalMatches: number;
+  readonly maxChars: number;
+  readonly clipped?: Readonly<Record<ActivityId, number>>;
   readonly continuation?: HistoryContinuation;
 }
 /** Resolve once at the resource entry; internal operations never choose a ledger. */

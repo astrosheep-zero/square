@@ -5,6 +5,7 @@ import { codexWakeAddress } from '../hosts/codex-address.js';
 
 import { SquareError, type HardCap, type WakeAddress, validateName } from '../core/model.js';
 import { Square } from '../api/square-api.js';
+import { stripLeadingAt } from '../core/operation-inputs.js';
 import type { OperationControl } from '../api/types.js';
 
 function squareClock(env: NodeJS.ProcessEnv, clock?: () => number): () => number {
@@ -94,7 +95,7 @@ export function parseHardCap(value: string): HardCap {
   return parsed;
 }
 
-const LOCATION_REQUIRED_COMMANDS = new Set(['build', 'stream', 'doctor', 'migrate']);
+export const LOCATION_REQUIRED_COMMANDS = new Set(['build', 'stream', 'doctor', 'migrate']);
 
 export interface ParsedGlobalArgs {
   squarePath?: string;
@@ -119,7 +120,7 @@ export async function parseGlobalArgs(rawArgs: string[]): Promise<ParsedGlobalAr
       args.splice(index, 2);
       index -= 1;
     } else if (args[index] === '--as') {
-      name = requireValue(args, index, args[index]);
+      name = stripLeadingAt(requireValue(args, index, args[index]));
       args.splice(index, 2);
       index -= 1;
     }

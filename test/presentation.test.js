@@ -16,8 +16,30 @@ test('public activity rendering keeps reply ids, multiline bodies, and presence'
   assert.match(full, /first line\n  second line/);
   const presence = renderAmbientEventFacts(say, { now: 1000, perception: 'presence' });
   assert.equal(presence.bodyClipped, false);
-  assert.doesNotMatch(presence.text, /first line|second line/);
+  assert.match(presence.text, /\n  talked to @Bob · first line second line$/);
   assert.match(renderPresenceAnchor(['Alice', 'Bob']), /→ @Alice, @Bob were here/);
+});
+
+test('ambient presence clips compact Unicode text and identifies structured activity', () => {
+  const say = { id: 'act/9', kind: 'say', actor: 'Alice', body: `  ${'🟦'.repeat(100)}\n tail `, mentions: [], at: 0 };
+  const ambient = (event) => renderAmbientEventFacts(event, { now: 1000, preview: 200, perception: 'presence' });
+  const preview = ambient(say);
+  assert.equal(preview.bodyClipped, true);
+  assert.equal(preview.text.split('\n')[1], `  ${'🟦'.repeat(100)}…`);
+  const structured = ambient({ ...say, body: ' ', metadata: { signal: true }, mentions: ['Bob'] });
+  assert.match(structured.text, /\n  talked to @Bob · \(structured activity\)$/);
+  assert.equal(structured.bodyClipped, false);
+});
+
+test('ambient reply targets keep mention order and deduplicate participant names', () => {
+  const say = { id: 'act/9', kind: 'say', actor: 'Alice', body: 'a reply', mentions: ['Bob', 'Cara', 'BOB'], at: 0 };
+  const opts = { now: 0, perception: 'presence' };
+  const overlap = renderAmbientEventFacts(say, { ...opts, replyTo: 'bob' });
+  assert.match(overlap.text, /\n  talked to @Bob and @Cara · a reply$/);
+  const distinct = renderAmbientEventFacts({ ...say, replyTo: 'Dan' }, opts);
+  assert.match(distinct.text, /\n  talked to @Bob and @Cara and @Dan · a reply$/);
+  const self = renderAmbientEventFacts({ ...say, mentions: [], replyTo: 'ALICE' }, opts);
+  assert.match(self.text, /\n  a reply$/);
 });
 
 test('active perceive calls explain the existing lease and point to replacement', () => {

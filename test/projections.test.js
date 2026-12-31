@@ -174,7 +174,7 @@ test('history applies relative time bounds, pages matches before adding context,
   t.after(() => square.close());
   const { participant: alice } = await square.join('Alice', { owner: 'test:history-shapes' });
   now = 2000;
-  const first = (await alice.express('needle one')).activity;
+  const first = (await alice.express('needle 🟦🟦🟦')).activity;
   now = 2500;
   const neighbor = (await alice.express('other')).activity;
   now = 3000;
@@ -182,7 +182,11 @@ test('history applies relative time bounds, pages matches before adding context,
   now = 5000;
   const page = await square.history({ after: '4s', before: '1s', search: '/needle/', context: 1, limit: 1 });
   assert.deepEqual(page.activities.map(a => a.id), [first.id, neighbor.id]);
+  assert.equal(page.maxChars, 8192);
+  assert.equal(Object.hasOwn(page, 'clipped'), false);
   const single = await square.history({ ids: [first.id], maxChars: 6 });
+  assert.equal(single.maxChars, 6);
+  assert.deepEqual(single.clipped, { [first.id]: 10 });
   assert.equal(single.activities[0].body, 'needle\n… 10 characters total');
 });
 

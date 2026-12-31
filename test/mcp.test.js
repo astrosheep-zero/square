@@ -201,11 +201,15 @@ test('MCP list discovers without location and shows only the caller’s joined s
     assert.equal(cli.status, 0, cli.stderr);
     assert.equal(listed.content[0].text, cli.stdout);
     assert.equal((await rei.pending()).activities.length, 1, 'list does not consume');
+    assert.equal((await client.callTool({ name: 'list', arguments: { unread: true } })).content[0].text, listed.content[0].text);
     const otherOwner = await client.callTool({ name: 'list', arguments: {}, _meta: { threadId: 'new-owner' } });
     assert.doesNotMatch(otherOwner.content[0].text, /joined/);
     await rei.perceive();
-    const perceived = await client.callTool({ name: 'list', arguments: { depth: 0, limit: 1 } });
+    const perceived = await client.callTool({ name: 'list', arguments: { joined: true, depth: 0, limit: 1 } });
+    assert.match(perceived.content[0].text, /joined · .*@rei/);
     assert.doesNotMatch(perceived.content[0].text, /waiting/);
+    const none = await client.callTool({ name: 'list', arguments: { unread: true } });
+    assert.equal(none.content[0].text, '(no matching squares found)\n');
     const after = await client.callTool({ name: 'list', arguments: { after: '.square/square.square' } });
     assert.doesNotMatch(after.content[0].text, /@rei/);
     for (const arguments_ of [{ location: squarePath }, { depth: 17 }, { limit: 0 }, { after: '' }]) {

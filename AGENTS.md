@@ -25,7 +25,7 @@ Boundaries should be light and useful:
   A reply (`--reply act/N`) is directed attention in its own right: the author of the answered
   activity is reached like a mentioned participant, independently of how mentions were chosen.
   The speaker, mentioned participants, and the replied-to author perceive the full body; everyone else perceives only the
-  speaker walking over to those participants.
+  speaker walking over to those participants and a short, single-line ambient preview of what was said.
   A reply whose author is not standing when it lands still lands without notifying them, and the
   speaker is told the author is not here.
   A listener may also turn an ear toward a named sender; that standing relation makes the sender's

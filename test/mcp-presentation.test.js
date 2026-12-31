@@ -164,6 +164,83 @@ test('malformed and missing replies give the same guidance on MCP and CLI, which
   }
 });
 
+test('copied handles resolve on both surfaces and ambient previews follow receipt audience', async (t) => {
+  const cliSquare = await buildSquare(t);
+  const toolSquare = await buildSquare(t);
+  const call = await openMcp(t, toolSquare);
+  const body = `first\n${'x'.repeat(230)} full tail`;
+  const flows = [
+    async (name, args, as) => {
+      const command = as ? withName(cliSquare, as, [name, ...args]) : withPath(cliSquare, [name, ...args]);
+      const result = run(command, { env: envFor(cliSquare) });
+      return { error: result.status !== 0, text: result.stdout || result.stderr };
+    },
+    async (name, args, as) => {
+      const result = await call(name, { ...args, ...(as ? { as } : {}) });
+      return { error: result.isError === true, text: result.content[0].text };
+    },
+  ];
+  for (const [index, invoke] of flows.entries()) {
+    const runStep = async (name, argv, params, as, cliName = name) => {
+      const result = await invoke(index === 0 ? cliName : name, index === 0 ? argv : params, as);
+      assert.equal(result.error, false, result.text);
+      return result.text;
+    };
+    for (const as of ['@lead', '@Bob']) await runStep('join', [], {}, as);
+    const express = await runStep('express', ['--mention', '@Bob', body], { mentions: ['@Bob'], body }, '@lead');
+    assert.match(express, /act\/2/);
+    const joined = await runStep('join', [], {}, '@newcomer');
+    const ambient = await runStep('status', [], {}, '@newcomer');
+    const preview = `talked to @Bob · first ${'x'.repeat(94)}…`;
+    assert.ok(joined.includes(preview), joined);
+    assert.ok(ambient.includes(preview), ambient);
+    assert.match(ambient, /use history for act\/2 to read the full body/);
+    const directed = await runStep('status', [], {}, '@Bob');
+    assert.ok(directed.includes('x'.repeat(194)), directed);
+    assert.doesNotMatch(directed, /full tail/);
+    const history = await runStep('history', ['--from', '@lead', '--to', '@Bob'], { from: ['@lead'], to: '@Bob' });
+    assert.match(history, /full tail/);
+    const perceived = await runStep('perceive', ['--from', '@lead'], { from: ['@lead'] }, '@Bob');
+    assert.match(perceived, /full tail/);
+    const attention = await runStep('attention', ['@lead'], { state: 'listen', target: '@lead' }, '@Bob', 'listen');
+    assert.match(attention, /@lead/);
+    const invalid = await invoke('history', index === 0 ? ['--from', '@@lead'] : { from: ['@@lead'] });
+    assert.equal(invalid.error, true, invalid.text);
+    assert.match(invalid.text, /Invalid name/);
+  }
+});
+
+test('reply-only speech names the author in newcomer join and outsider status', async (t) => {
+  const squarePath = await buildSquare(t);
+  let originalId;
+  await seed(squarePath, async (square, owner) => {
+    const { participant: bob } = await square.join('Bob', { owner });
+    const { participant: alice } = await square.join('Alice', { owner });
+    originalId = (await bob.express('proposal')).activity.id;
+    const reply = await alice.express('reply only\non two lines', { reply: originalId });
+    assert.deepEqual(reply.activity.mentions, []);
+  });
+  const call = await openMcp(t, squarePath);
+  const joined = run(withName(squarePath, 'newcomer', ['join']), { env: envFor(squarePath) });
+  assert.equal(joined.status, 0, joined.stderr);
+  assert.match(joined.stdout, /talked to @Bob · reply only on two lines/);
+  const status = await call('status', { as: 'newcomer' });
+  assert.equal(status.isError, undefined, status.content[0].text);
+  assert.match(status.content[0].text, /talked to @Bob · reply only on two lines/);
+
+  await seed(squarePath, async (square, owner) => {
+    const alice = await square.participant('Alice', { owner });
+    const { activity } = await alice.express('reply with mention', { reply: originalId, mentions: ['bob'] });
+    const bob = await square.participant('Bob', { owner });
+    const heard = (await bob.perceive({ ids: [activity.id] })).activities[0];
+    assert.equal(heard.replyTo, 'Bob');
+    const archived = (await square.history({ ids: [activity.id] })).activities[0];
+    assert.deepEqual(archived, activity);
+  });
+  const again = await call('status', { as: 'newcomer' });
+  assert.match(again.content[0].text, /talked to @Bob · reply with mention/);
+});
+
 test('history gives the exact direction and cursor for a filtered page on MCP and CLI', async (t) => {
   const squarePath = await buildSquare(t);
   const tail = `${'x'.repeat(300)} REAL-TAIL`;
@@ -177,6 +254,7 @@ test('history gives the exact direction and cursor for a filtered page on MCP an
   const call = await openMcp(t, squarePath);
   const query = { search: '/needle \\d+/', maxChars: 20, limit: 1 };
   const first = (await call('history', query)).content[0].text;
+  assert.ok(first.includes(`· ${later} was clipped at 20 chars — use history for ${later} with maxChars 319 to read the full body`), first);
   assert.ok(first.endsWith('· more history available — use history with before ' + later + '\n'), first);
   const cli = run(withPath(squarePath, ['history', '--search', query.search, '--max-chars', '20', '--limit', '1']), { env: envFor(squarePath) });
   assert.equal(cli.stdout, first);
@@ -186,4 +264,6 @@ test('history gives the exact direction and cursor for a filtered page on MCP an
   assert.ok(second.includes(earlier), second);
   const expanded = (await call('history', { ids: [earlier], context: 1 })).content[0].text;
   assert.ok(expanded.includes('REAL-TAIL'), expanded);
+  const clipped = (await call('history', { ids: [earlier, later], maxChars: 20 })).content[0].text;
+  assert.match(clipped, /2 activities were clipped at 20 chars — use history with maxChars 319 to read full bodies/);
 });
