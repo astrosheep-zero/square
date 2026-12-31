@@ -1,17 +1,16 @@
 import { useAgent, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/react-native";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { MarkdownBlock } from "@astrosheep/paseo-ui/markdown";
 import { CollapsibleFadeBox } from "@astrosheep/paseo-ui/primitives";
 import {
   cardSpacing,
   fontWeights,
+  hairlineWidth,
   hitSlop,
-  isDarkTheme,
   readableColor,
   typography,
-  withAlpha,
   type PluginPlatform,
   type Typography,
 } from "@astrosheep/paseo-ui/theme";
@@ -25,13 +24,13 @@ import {
 } from "../shared/card-format";
 import type { SquareMessageData } from "../shared/message";
 import { outgoingActivityLabel, type SquareOutgoing } from "../shared/square-express";
-import { SquareMarkdownBody, squareMarkdownTokens } from "./markdown";
+import { SquareByline, SquareMarkdownBody, squareMarkdownTokens } from "./markdown";
 import {
   squareCardChrome,
   squareOutgoingChrome,
-  squareOutgoingPillColors,
   squareOutgoingSurface,
   squarePalette,
+  squareStatusTagColors,
   type SquarePalette,
 } from "./palette";
 
@@ -45,6 +44,94 @@ interface IncomingRow {
   reference?: string;
   onPressReference?: () => void;
   time?: string;
+}
+
+function CardHeader({
+  seal,
+  title,
+  onJump,
+  overflows,
+  open,
+  onToggle,
+  expandLabel,
+  right,
+  palette,
+  type,
+  platform,
+}: {
+  seal: "solid" | "hollow";
+  title: string;
+  onJump?: () => void;
+  overflows: boolean;
+  open: boolean;
+  onToggle: () => void;
+  expandLabel: string;
+  right?: ReactNode;
+  palette: SquarePalette;
+  type: Typography;
+  platform: PluginPlatform;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const { accent, foregroundMuted: muted } = palette.theme.colors;
+  const detail = platform === "web" && hovered ? muted : palette.faint;
+  const mark = (
+    <>
+      <View
+        style={[
+          { flexShrink: 0 },
+          seal === "solid"
+            ? { width: 5, height: 5, backgroundColor: accent }
+            : { width: 5.5, height: 5.5, borderWidth: 1.2, borderColor: accent },
+        ]}
+      />
+      <Text numberOfLines={1} style={{ ...type.sm, color: muted, fontWeight: fontWeights.medium, flexShrink: 1, minWidth: 0 }}>
+        {title}
+      </Text>
+    </>
+  );
+
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 17 }}>
+      {onJump && (
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel={`Open ${title}`}
+          hitSlop={hitSlop}
+          onPress={onJump}
+          onHoverIn={() => setHovered(true)}
+          onHoverOut={() => setHovered(false)}
+          style={{ flexDirection: "row", alignItems: "center", flexShrink: 1, minWidth: 0, gap: 6 }}
+        >
+          {mark}
+          <Icon name="ArrowUpRight" size={12} color={detail} />
+        </Pressable>
+      )}
+      <Pressable
+        disabled={!overflows}
+        hitSlop={overflows ? hitSlop : undefined}
+        onPress={onToggle}
+        accessibilityRole={overflows ? "button" : undefined}
+        accessibilityLabel={expandLabel}
+        aria-expanded={overflows ? open : undefined}
+        onHoverIn={() => setHovered(true)}
+        onHoverOut={() => setHovered(false)}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          flexGrow: 1,
+          flexShrink: onJump ? 0 : 1,
+          minWidth: onJump ? undefined : 0,
+          height: 17,
+        }}
+      >
+        {!onJump && mark}
+        <View style={{ flex: 1 }} />
+        {right}
+        {overflows && <Icon name={open ? "ChevronUp" : "ChevronDown"} size={11} color={detail} />}
+      </Pressable>
+    </View>
+  );
 }
 
 function IncomingSquareCard({
@@ -65,25 +152,16 @@ function IncomingSquareCard({
   compact: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [hovered, setHovered] = useState(false);
   const [overflows, setOverflows] = useState(false);
   const chrome = useMemo(() => squareCardChrome(palette, platform), [palette, platform]);
-  const { accent, foregroundMuted: muted } = palette.theme.colors;
-  const detail = platform === "web" && hovered ? muted : palette.faint;
+  const tokens = useMemo(() => squareMarkdownTokens(palette), [palette]);
   const open = overflows && expanded;
   const collapsed = overflows && !open;
   const bodyLineHeight = type.body.lineHeight ?? 21;
-  // 4 body lines + byline + top breathing room, scaled dynamically with host typography.
-  const collapsedMaxHeight = Math.round(bodyLineHeight * 4 + 28);
+  const lone = rows.length === 1 ? rows[0] : undefined;
+  // 4 body lines (+ byline when batched inside the scroll box), scaled dynamically with host typography.
+  const collapsedMaxHeight = Math.round(bodyLineHeight * 4 + (lone ? 4 : 28));
   const extraCount = rows.length > 1 ? rows.length - 1 : 0;
-  const title = (
-    <>
-      <View style={{ width: 5, height: 5, backgroundColor: accent }} />
-      <Text numberOfLines={1} style={{ ...type.sm, color: muted, fontWeight: fontWeights.medium, flexShrink: 1 }}>
-        {originName}
-      </Text>
-    </>
-  );
 
   return (
     <View
@@ -96,80 +174,106 @@ function IncomingSquareCard({
         },
       ]}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
-        {onJump && (
-          <Pressable
-            accessibilityRole="link"
-            accessibilityLabel={`Open ${originName}`}
-            onPress={onJump}
-            style={{ flexDirection: "row", alignItems: "center", maxWidth: "80%", gap: 7 }}
-          >
-            {title}
-            <Icon name="ArrowUpRight" size={12} color={accent} />
-          </Pressable>
-        )}
-        <Pressable
-          disabled={!overflows}
-          hitSlop={overflows ? hitSlop : undefined}
-          onPress={() => setExpanded((value) => !value)}
-          accessibilityRole={overflows ? "button" : undefined}
-          accessibilityLabel={`${open ? "Collapse" : "Expand"} ${originName}`}
-          aria-expanded={overflows ? open : undefined}
-          onHoverIn={() => setHovered(true)}
-          onHoverOut={() => setHovered(false)}
-          style={{ flexDirection: "row", alignItems: "center", gap: 7, height: 16, flex: 1 }}
-        >
-          {!onJump && title}
-          <View style={{ flex: 1 }} />
-          {rows.length > 1 && (
-            <Text style={{ ...type.monoSm, color: detail }} accessibilityLabel={`${rows.length} messages`}>
-              {rows.length}
-            </Text>
-          )}
-          {overflows && <Icon name={open ? "ChevronUp" : "ChevronDown"} size={11} color={detail} />}
-        </Pressable>
-      </View>
+      <CardHeader
+        seal="solid"
+        title={originName}
+        onJump={onJump}
+        overflows={overflows}
+        open={open}
+        onToggle={() => setExpanded(value => !value)}
+        expandLabel={`${open ? "Collapse" : "Expand"} ${originName}`}
+        right={rows.length > 1 ? (
+          <Text style={{ ...type.monoSm, color: palette.faint }} accessibilityLabel={`${rows.length} messages`}>
+            {rows.length}
+          </Text>
+        ) : undefined}
+        palette={palette}
+        type={type}
+        platform={platform}
+      />
 
-      <View style={{ marginTop: 4, marginLeft: 2 }}>
-        <CollapsibleFadeBox
-          expanded={expanded}
-          collapsedMaxHeight={collapsedMaxHeight}
-          expandedMaxHeight={300}
-          fadeColor={palette.theme.colors.surface1}
-          platform={platform}
-          onOverflowChange={setOverflows}
-          onExpand={() => setExpanded(true)}
-          expandAccessibilityLabel={`Expand ${originName}`}
-          overflowHint={
-            <Text style={{ ...type.sm, color: detail, fontWeight: fontWeights.medium }}>
-              {extraCount > 0 ? `+${extraCount} more · Show all` : "Show more"}
-            </Text>
-          }
-        >
-          {rows.map((row, index) => (
-            <View
-              key={index}
-              style={{
-                borderLeftWidth: 1,
-                borderLeftColor: row.direct ? palette.directGuide : palette.ambientGuide,
-                paddingLeft: palette.quote.paddingLeft,
-                marginTop: index > 0 ? 10 : 0,
-              }}
-            >
-              <SquareMarkdownBody
-                text={row.body}
-                palette={palette}
-                type={type}
-                author={row.author}
-                reach={row.label}
-                reference={row.reference}
-                onPressReference={row.onPressReference}
-                time={row.time}
-                openLinks={!collapsed}
-              />
-            </View>
-          ))}
-        </CollapsibleFadeBox>
+      <View style={{ marginTop: 6, marginLeft: 2 }}>
+        {lone ? (
+          <View
+            style={{
+              borderLeftWidth: 1,
+              borderLeftColor: lone.direct ? palette.directGuide : palette.ambientGuide,
+              paddingLeft: palette.quote.paddingLeft,
+            }}
+          >
+            <SquareByline
+              palette={palette}
+              type={type}
+              author={lone.author}
+              reach={lone.label}
+              reachColor={lone.direct ? palette.warm : palette.faint}
+              reference={lone.reference}
+              onPressReference={lone.onPressReference}
+              time={lone.time}
+              marginBottom={lone.body.length > 0 ? 4 : 0}
+            />
+            {lone.body.length > 0 && (
+              <CollapsibleFadeBox
+                expanded={expanded}
+                collapsedMaxHeight={collapsedMaxHeight}
+                expandedMaxHeight={300}
+                fadeColor={palette.theme.colors.surface1}
+                platform={platform}
+                onOverflowChange={setOverflows}
+                onExpand={() => setExpanded(true)}
+                expandAccessibilityLabel={`Expand ${originName}`}
+                overflowHint={
+                  <Text style={{ ...type.sm, color: palette.faint, fontWeight: fontWeights.medium }}>
+                    Show more
+                  </Text>
+                }
+              >
+                <MarkdownBlock text={lone.body} tokens={tokens} type={type} openLinks={!collapsed} />
+              </CollapsibleFadeBox>
+            )}
+          </View>
+        ) : (
+          <CollapsibleFadeBox
+            expanded={expanded}
+            collapsedMaxHeight={collapsedMaxHeight}
+            expandedMaxHeight={300}
+            fadeColor={palette.theme.colors.surface1}
+            platform={platform}
+            onOverflowChange={setOverflows}
+            onExpand={() => setExpanded(true)}
+            expandAccessibilityLabel={`Expand ${originName}`}
+            overflowHint={
+              <Text style={{ ...type.sm, color: palette.faint, fontWeight: fontWeights.medium }}>
+                {extraCount > 0 ? `+${extraCount} more · Show all` : "Show more"}
+              </Text>
+            }
+          >
+            {rows.map((row, index) => (
+              <View
+                key={index}
+                style={{
+                  borderLeftWidth: 1,
+                  borderLeftColor: row.direct ? palette.directGuide : palette.ambientGuide,
+                  paddingLeft: palette.quote.paddingLeft,
+                  marginTop: index > 0 ? 10 : 0,
+                }}
+              >
+                <SquareMarkdownBody
+                  text={row.body}
+                  palette={palette}
+                  type={type}
+                  author={row.author}
+                  reach={row.label}
+                  reachColor={row.direct ? palette.warm : palette.faint}
+                  reference={row.reference}
+                  onPressReference={row.onPressReference}
+                  time={row.time}
+                  openLinks={!collapsed}
+                />
+              </View>
+            ))}
+          </CollapsibleFadeBox>
+        )}
       </View>
     </View>
   );
@@ -178,6 +282,7 @@ function IncomingSquareCard({
 function OutgoingSquareCard({
   outgoing,
   onJump,
+  onJumpReply,
   palette,
   theme,
   type,
@@ -187,6 +292,7 @@ function OutgoingSquareCard({
 }: {
   outgoing: SquareOutgoing;
   onJump?: () => void;
+  onJumpReply?: () => void;
   palette: SquarePalette;
   theme: PluginTimelineItemProps<SquareMessageData>["theme"];
   type: Typography;
@@ -202,31 +308,23 @@ function OutgoingSquareCard({
 
   const roomName = shortOrigin(outgoing.location);
   const handle = outgoing.as ? formatHandle(outgoing.as) : undefined;
-  const targetLabel = outgoingActivityLabel(outgoing, roomName);
-  const showRoomTag = Boolean(outgoing.mentions?.length || outgoing.reply !== undefined);
+  const mentionsLabel = outgoingActivityLabel(outgoing) || undefined;
   const sentTime = timestamp ? timeLabel(timestamp.getTime(), Date.now(), compact) : undefined;
   const open = overflows && expanded;
   const collapsed = overflows && !open;
   const bodyLineHeight = type.body.lineHeight ?? 21;
-  const collapsedMaxHeight = Math.round(bodyLineHeight * 4 + 8);
+  const collapsedMaxHeight = Math.round(bodyLineHeight * 4 + 4);
 
-  const dark = isDarkTheme(theme);
-  const sentPill = useMemo(() => squareOutgoingPillColors(theme), [theme]);
   const errorColor = readableColor(theme.colors.statusDanger, {
     surface0: surface,
     foreground: palette.theme.colors.foreground,
   }, 4.5);
-  const isSent = outgoing.status !== "running" && outgoing.status !== "error";
-  const statusTint = outgoing.status === "running" ? palette.warm : errorColor;
-  const pillBg = isSent ? sentPill.bg : withAlpha(statusTint, dark ? 0.2 : 0.12);
-  const pillFg = isSent ? sentPill.fg : statusTint;
-  const pillBorder = isSent ? "transparent" : withAlpha(statusTint, dark ? 0.42 : 0.3);
-  const pillLabel = outgoing.status === "running"
-    ? "SENDING"
-    : outgoing.status === "error"
-      ? "FAILED"
-      : "SENT";
-  const pillFontSize = Math.max(9.5, type.sm.fontSize - 2);
+  const showTag = outgoing.status === "running" || outgoing.status === "error";
+  const statusTag = showTag
+    ? squareStatusTagColors(theme, outgoing.status === "running" ? palette.warm : errorColor)
+    : undefined;
+  const tagFontSize = Math.max(9.5, type.sm.fontSize - 2);
+  const hasContent = outgoing.body.length > 0 || handle !== undefined || mentionsLabel !== undefined || outgoing.reply !== undefined;
 
   return (
     <View
@@ -239,65 +337,52 @@ function OutgoingSquareCard({
         },
       ]}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
-        <Pressable
-          disabled={!overflows}
-          hitSlop={overflows ? hitSlop : undefined}
-          onPress={() => setExpanded((value) => !value)}
-          accessibilityRole={overflows ? "button" : undefined}
-          accessibilityLabel={`${open ? "Collapse" : "Expand"} outgoing message to ${roomName}`}
-          aria-expanded={overflows ? open : undefined}
-          style={{ flexDirection: "row", alignItems: "center", gap: 7, flex: 1 }}
-        >
-          <View
-            accessibilityLabel={outgoing.status}
-            style={{
-              paddingHorizontal: 6,
-              paddingVertical: 1.5,
-              borderRadius: 999,
-              backgroundColor: pillBg,
-              borderWidth: isSent ? 0 : 0.5,
-              borderColor: pillBorder,
-              flexShrink: 0,
-            }}
-          >
-            <Text
-              style={{
-                fontSize: pillFontSize,
-                lineHeight: Math.round(pillFontSize * 1.25),
-                fontFamily: type.sm.fontFamily,
-                fontWeight: fontWeights.semibold,
-                letterSpacing: 0.45,
-                color: pillFg,
-              }}
-            >
-              {pillLabel}
-            </Text>
-          </View>
-          <Text numberOfLines={1} style={{ ...type.sm, flex: 1, minWidth: 0, color: palette.faint }}>
-            {handle !== undefined && (
-              <Text style={{ ...type.base, color: palette.name, fontWeight: fontWeights.semibold }}>
-                {handle}{" "}
-              </Text>
+      <CardHeader
+        seal="hollow"
+        title={roomName}
+        onJump={onJump}
+        overflows={overflows}
+        open={open}
+        onToggle={() => setExpanded(value => !value)}
+        expandLabel={`${open ? "Collapse" : "Expand"} outgoing message to ${roomName}`}
+        right={(
+          <>
+            {statusTag && (
+              <View
+                accessibilityLabel={outgoing.status}
+                style={{
+                  paddingHorizontal: 5,
+                  paddingVertical: 1,
+                  borderRadius: 3,
+                  backgroundColor: statusTag.bg,
+                  borderWidth: hairlineWidth,
+                  borderColor: statusTag.border,
+                  flexShrink: 0,
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: tagFontSize,
+                    lineHeight: Math.round(tagFontSize * 1.3),
+                    fontFamily: type.sm.fontFamily,
+                    fontWeight: fontWeights.semibold,
+                    letterSpacing: 0.45,
+                    color: statusTag.fg,
+                  }}
+                >
+                  {outgoing.status === "running" ? "SENDING" : "FAILED"}
+                </Text>
+              </View>
             )}
-            {targetLabel.length > 0 && (
-              <Text style={{ color: palette.action, fontWeight: fontWeights.medium }}>{targetLabel}</Text>
-            )}
-            {showRoomTag && <Text style={{ color: palette.faint }}> · {roomName}</Text>}
-          </Text>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
             {sentTime !== undefined && (
-              <Text style={{ ...type.monoSm, color: palette.faint }}>{sentTime}</Text>
+              <Text style={{ ...type.monoSm, color: palette.faint, flexShrink: 0 }}>{sentTime}</Text>
             )}
-            {overflows && <Icon name={open ? "ChevronUp" : "ChevronDown"} size={11} color={palette.faint} />}
-          </View>
-        </Pressable>
-        {onJump && (
-          <Pressable accessibilityRole="link" accessibilityLabel={`Open ${roomName}`} onPress={onJump} hitSlop={hitSlop}>
-            <Icon name="ArrowUpRight" size={14} color={palette.theme.colors.accent} />
-          </Pressable>
+          </>
         )}
-      </View>
+        palette={palette}
+        type={type}
+        platform={platform}
+      />
 
       {outgoing.status === "error" && outgoing.error !== undefined && (
         <Text
@@ -309,25 +394,45 @@ function OutgoingSquareCard({
         </Text>
       )}
 
-      {outgoing.body.length > 0 && (
-        <View style={{ marginTop: 5 }}>
-          <CollapsibleFadeBox
-            expanded={expanded}
-            collapsedMaxHeight={collapsedMaxHeight}
-            expandedMaxHeight={300}
-            fadeColor={surface}
-            platform={platform}
-            onOverflowChange={setOverflows}
-            onExpand={() => setExpanded(true)}
-            expandAccessibilityLabel={`Expand outgoing message to ${roomName}`}
-            overflowHint={
-              <Text style={{ ...type.sm, color: palette.faint, fontWeight: fontWeights.medium }}>
-                Show more
-              </Text>
-            }
-          >
-            <MarkdownBlock text={outgoing.body} tokens={tokens} type={type} openLinks={!collapsed} />
-          </CollapsibleFadeBox>
+      {hasContent && (
+        <View
+          style={{
+            marginTop: 6,
+            marginLeft: 2,
+            borderLeftWidth: 1,
+            borderLeftColor: palette.ambientGuide,
+            paddingLeft: palette.quote.paddingLeft,
+          }}
+        >
+          <SquareByline
+            palette={palette}
+            type={type}
+            author={handle}
+            reach={mentionsLabel}
+            reachColor={palette.action}
+            reference={outgoing.reply ? `↩ ${outgoing.reply}` : undefined}
+            onPressReference={outgoing.reply ? onJumpReply : undefined}
+            marginBottom={outgoing.body.length > 0 ? 4 : 0}
+          />
+          {outgoing.body.length > 0 && (
+            <CollapsibleFadeBox
+              expanded={expanded}
+              collapsedMaxHeight={collapsedMaxHeight}
+              expandedMaxHeight={300}
+              fadeColor={surface}
+              platform={platform}
+              onOverflowChange={setOverflows}
+              onExpand={() => setExpanded(true)}
+              expandAccessibilityLabel={`Expand outgoing message to ${roomName}`}
+              overflowHint={
+                <Text style={{ ...type.sm, color: palette.faint, fontWeight: fontWeights.medium }}>
+                  Show more
+                </Text>
+              }
+            >
+              <MarkdownBlock text={outgoing.body} tokens={tokens} type={type} openLinks={!collapsed} />
+            </CollapsibleFadeBox>
+          )}
         </View>
       )}
     </View>
@@ -348,7 +453,8 @@ export function SquareMessage({ agentId, item, theme, layout, timestamp, openSqu
     return (
       <OutgoingSquareCard
         outgoing={outgoing}
-        onJump={jump(outgoing.location, outgoing.reply)}
+        onJump={jump(outgoing.location)}
+        onJumpReply={outgoing.reply ? jump(outgoing.location, outgoing.reply) : undefined}
         palette={palette}
         theme={theme}
         type={type}
@@ -360,17 +466,18 @@ export function SquareMessage({ agentId, item, theme, layout, timestamp, openSqu
   }
 
   const entries = "items" in item.data ? item.data.items : "text" in item.data ? [{ text: item.data.text }] : [];
-  const presentations = entries.filter((entry) => "origin" in entry);
+  const presentations = entries.filter(entry => "origin" in entry);
   const origins = [...new Set(presentations.map(entry => entry.origin.trim()))];
   const originName = [...new Set(origins.map(shortOrigin))].join(", ") || "Notification";
   const singleOrigin = origins.length === 1 && isSquareOrigin(origins[0]) ? origins[0] : undefined;
   const now = Date.now();
-  const rows: IncomingRow[] = entries.map((entry) => {
+  const rows: IncomingRow[] = entries.map(entry => {
     if (!("origin" in entry)) return { body: entry.text, direct: false };
+    const visibleLabel = entry.label === "express" ? undefined : entry.label;
     return {
       body: entry.body,
       author: entry.author !== undefined ? formatHandle(entry.author) : undefined,
-      label: activityLabel(entry.reach, entry.recipient, entry.replyTo, entry.label) || undefined,
+      label: activityLabel(entry.reach, entry.recipient, entry.replyTo, visibleLabel) || undefined,
       direct: isDirectCardReach(entry.reach),
       reference: entry.ref,
       onPressReference: entry.ref && isSquareOrigin(entry.origin) ? jump(entry.origin.trim(), entry.ref) : undefined,

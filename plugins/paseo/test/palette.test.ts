@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { squareCardChrome, squarePalette } from "../client/palette.ts";
+import { squareCardChrome, squarePalette, squareRefChipStyle, squareStatusTagColors } from "../client/palette.ts";
 
 const lightTheme = { colors: {
   surface0: "#ffffff", surface1: "#f4f5f6", surface2: "#e9ebee", border: "#e0e2e5",
@@ -42,4 +42,8 @@ test("light and dark slips keep their own matte surfaces and quote guides", () =
   assert.notEqual(light.quote.borderLeftColor, dark.quote.borderLeftColor);
   assert.equal(light.theme.colors.accentForeground, lightTheme.colors.accentForeground);
   assert.equal(dark.theme.colors.statusSuccess, darkTheme.colors.statusSuccess);
+  assert.equal(squareRefChipStyle(light).borderRadius, 3);
+  assert.equal(squareRefChipStyle(dark).borderRadius, 3);
+  assert.notEqual(squareRefChipStyle(light).backgroundColor, squareRefChipStyle(dark).backgroundColor);
+  assert.equal(squareStatusTagColors(darkTheme, darkTheme.colors.statusDanger).fg, darkTheme.colors.statusDanger);
 });

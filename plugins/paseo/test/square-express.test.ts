@@ -53,13 +53,12 @@ test("optional attribution and actions come only from input, with no reference o
   const outgoing = parseSquareExpress({ ...row("square_express", "completed"),
     detail: { type: "unknown", input: { location: "design", body: "" }, output: "✕ act/999 from rei @aoi" } });
   assert.deepEqual(outgoing, { location: "design", body: "", status: "ok" });
-  assert.equal(outgoingActivityLabel(outgoing!, "design"), "in design");
   assert.equal(outgoingActivityLabel(outgoing!), "");
   const base = { location: "design", body: "hello", status: "running" as const };
   assert.equal(outgoingActivityLabel({ ...base, as: "rei", mentions: ["aoi", "@kei"] }), "→ @aoi, @kei");
   assert.equal(outgoingActivityLabel({ ...base, mentions: ["rei"] }), "@rei");
   assert.equal(outgoingActivityLabel({ ...base, mentions: ["aoi", "kei"] }), "@aoi, @kei");
-  assert.equal(outgoingActivityLabel({ ...base, reply: "act/14" }), "reply act/14");
-  assert.equal(outgoingActivityLabel({ ...base, mentions: ["aoi"], reply: "act/14" }), "@aoi · reply act/14");
+  assert.equal(outgoingActivityLabel({ ...base, reply: "act/14" }), "");
+  assert.equal(outgoingActivityLabel({ ...base, mentions: ["aoi"], reply: "act/14" }), "@aoi");
   assert.equal(squareMessageSchema.safeParse({ outgoing: { ...base, status: "completed" } }).success, false);
 });

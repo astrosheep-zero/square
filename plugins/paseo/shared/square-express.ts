@@ -55,13 +55,7 @@ export function parseSquareExpress(item: unknown): SquareOutgoing | undefined {
   };
 }
 
-export function outgoingActivityLabel(outgoing: SquareOutgoing, roomName?: string): string {
-  const actions = [
-    outgoing.mentions?.length
-      ? `${outgoing.as ? "→ " : ""}${outgoing.mentions.map(formatHandle).join(", ")}`
-      : undefined,
-    outgoing.reply === undefined ? undefined : `reply ${outgoing.reply}`,
-  ].filter(Boolean);
-  if (actions.length > 0) return actions.join(" · ");
-  return roomName ? `in ${roomName}` : "";
+export function outgoingActivityLabel(outgoing: SquareOutgoing): string {
+  if (!outgoing.mentions?.length) return "";
+  return `${outgoing.as ? "→ " : ""}${outgoing.mentions.map(formatHandle).join(", ")}`;
 }

@@ -79,10 +79,28 @@ export function squareOutgoingSurface(theme: PluginTheme): string {
   return theme.colors.surface0;
 }
 
-export function squareOutgoingPillColors(theme: PluginTheme): { bg: string; fg: string } {
-  return isDarkTheme(theme)
-    ? { bg: "#d2d6dc", fg: "#16191d" }
-    : { bg: "#2c3138", fg: "#f7f8fa" };
+/** Crisp 3px micro-chip for clickable activity references (act/N, ↩ act/N). */
+export function squareRefChipStyle(palette: SquarePalette): ViewStyle {
+  const dark = isDarkTheme(palette.theme);
+  const accent = palette.theme.colors.accent;
+  return {
+    backgroundColor: withAlpha(accent, dark ? 0.11 : 0.08),
+    borderColor: withAlpha(accent, dark ? 0.24 : 0.2),
+    borderWidth: hairlineWidth,
+    borderRadius: 3,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  };
+}
+
+/** Restrained 3px hairline tag reserved for non-idle outgoing states (SENDING / FAILED). */
+export function squareStatusTagColors(theme: PluginTheme, tint: string): { bg: string; border: string; fg: string } {
+  const dark = isDarkTheme(theme);
+  return {
+    bg: withAlpha(tint, dark ? 0.16 : 0.1),
+    border: withAlpha(tint, dark ? 0.38 : 0.28),
+    fg: tint,
+  };
 }
 
 /** Own speech: full-width open-ground receipt with a uniform hairline border — clean hollow contrast against incoming's filled stone slip. */
