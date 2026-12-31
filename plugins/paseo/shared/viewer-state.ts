@@ -10,6 +10,116 @@ export interface ReplyPreview {
   snippet?: string;
 }
 
+export interface KeyboardFrame {
+  screenY: number;
+  height: number;
+}
+
+export interface WindowBox {
+  y: number;
+  height: number;
+}
+
+export type KeyboardState =
+  | { status: "unknown" }
+  | { status: "hidden" }
+  | { status: "shown"; frame: KeyboardFrame };
+
+export interface ScrollPinState {
+  pinned: boolean;
+  viewportHeight: number;
+  repinning: boolean;
+}
+
+/**
+ * Computes how much vertical inset a viewer root needs so a bottom composer clears the
+ * mobile software keyboard without double-counting host safe-area padding or OS resizes.
+ */
+export function computeKeyboardOverlap(
+  container: WindowBox | null,
+  keyboard: KeyboardFrame | null,
+): number {
+  if (!keyboard || !Number.isFinite(keyboard.height) || keyboard.height <= 0) return 0;
+  const kbHeight = Math.round(keyboard.height);
+  if (
+    container &&
+    Number.isFinite(container.y) &&
+    Number.isFinite(container.height) &&
+    container.height > 0 &&
+    Number.isFinite(keyboard.screenY) &&
+    keyboard.screenY > 0
+  ) {
+    const raw = Math.round(container.y + container.height - keyboard.screenY);
+    return Math.max(0, Math.min(kbHeight, raw));
+  }
+  return kbHeight;
+}
+
+/**
+ * Resolves the active keyboard frame for a focused mobile input. An observed hide event
+ * stays authoritative over stale `Keyboard.metrics()` until a fresh show event arrives.
+ */
+export function resolveFocusedKeyboardFrame(
+  state: KeyboardState,
+  readMetrics?: () => KeyboardFrame | undefined,
+): KeyboardFrame | null {
+  if (state.status === "shown") return state.frame;
+  if (state.status === "hidden") return null;
+  const metrics = readMetrics?.();
+  if (!metrics || !Number.isFinite(metrics.height) || metrics.height <= 0) return null;
+  return { screenY: metrics.screenY, height: metrics.height };
+}
+
+/**
+ * Tracks native ScrollView viewport shrinks (e.g. mobile keyboard opening) so pinned,
+ * overflowing transcripts scroll back to the bottom regardless of whether `onLayout` or
+ * `onScroll` fires first, without arming on growth, short transcripts, or already-bottom frames.
+ */
+export function reconcileScrollViewport(
+  state: ScrollPinState,
+  nextHeight: number,
+  contentHeight: number,
+  seeking: boolean,
+): boolean {
+  const prev = state.viewportHeight;
+  state.viewportHeight = nextHeight;
+  if (prev > 0 && prev - nextHeight > 1 && state.pinned && !seeking && contentHeight > nextHeight + 48) {
+    state.repinning = true;
+    return true;
+  }
+  return false;
+}
+
+export function reconcileScrollEvent(
+  state: ScrollPinState,
+  metrics: { offsetY: number; contentHeight: number; viewportHeight: number },
+  seeking: boolean,
+): { scrollToEnd: boolean; pinned: boolean } {
+  const atBottom = metrics.contentHeight - metrics.viewportHeight - metrics.offsetY < 48;
+  const shrank =
+    state.viewportHeight > 0 &&
+    state.viewportHeight - metrics.viewportHeight > 1;
+  state.viewportHeight = metrics.viewportHeight;
+
+  if (seeking) {
+    return { scrollToEnd: false, pinned: state.pinned };
+  }
+  if (atBottom) {
+    state.repinning = false;
+    state.pinned = true;
+    return { scrollToEnd: false, pinned: true };
+  }
+  if (shrank && state.pinned) {
+    state.repinning = true;
+    return { scrollToEnd: true, pinned: true };
+  }
+  if (state.repinning) {
+    return { scrollToEnd: false, pinned: true };
+  }
+  state.pinned = false;
+  return { scrollToEnd: false, pinned: false };
+}
+
 export type ViewerStreamItem =
   | {
       type: "transition";

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Keyboard, Pressable, ScrollView, Text, TextInput, View, type KeyboardEvent } from "react-native";
 import { useRpc, useSubscription, type PluginHostProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/react-native";
 import { MarkdownBlock } from "@astrosheep/paseo-ui/markdown";
@@ -19,8 +19,13 @@ import {
   appendLiveActivity,
   applySnapshot,
   buildViewerStream,
+  computeKeyboardOverlap,
   prependOlderPage,
+  reconcileScrollEvent,
+  reconcileScrollViewport,
+  resolveFocusedKeyboardFrame,
   singleLineSnippet,
+  type KeyboardState,
   type ReplyPreview,
   type ViewerState,
 } from "../shared/viewer-state";
@@ -288,11 +293,25 @@ export function SquareViewer({
   const [leaving, setLeaving] = useState(false);
   const [sendError, setSendError] = useState("");
   const [sendNotices, setSendNotices] = useState(() => [] as string[]);
+  const [keyboardInset, setKeyboardInset] = useState(0);
 
+  const rootRef = useRef<View>(null);
+  const rootBoxRef = useRef({ width: 0, height: 0 });
+  const keyboardStateRef = useRef<KeyboardState>({ status: "unknown" });
+  const inputFocusedRef = useRef(false);
+  const keyboardMeasureSeq = useRef(0);
+  const composerEditSeq = useRef(0);
   const scroll = useRef<ScrollView>(null);
   const contentRef = useRef<View>(null);
   const inputRef = useRef<TextInput>(null);
-  const viewport = useRef({ pinned: !focusId, height: 0, offset: 0, prepending: false });
+  const viewport = useRef({
+    pinned: !focusId,
+    height: 0,
+    viewportHeight: 0,
+    repinning: false,
+    offset: 0,
+    prepending: false,
+  });
   const rowOffsets = useRef(new Map() as Map<string, number>);
   const rowRefs = useRef(new Map() as Map<string, View>);
   const activeSeek = useRef({ token: 1, id: focusId ?? "", settled: false, until: 0 });
@@ -304,8 +323,79 @@ export function SquareViewer({
   };
 
   const beginManualScroll = useCallback(() => {
+    viewport.current.repinning = false;
     activeSeek.current = { token: activeSeek.current.token + 1, id: "", settled: false, until: 0 };
   }, []);
+
+  const syncKeyboardInset = useCallback(() => {
+    const seq = ++keyboardMeasureSeq.current;
+    if (platform === "web" || !inputFocusedRef.current) {
+      setKeyboardInset(prev => (prev === 0 ? prev : 0));
+      return;
+    }
+    const frame = resolveFocusedKeyboardFrame(
+      keyboardStateRef.current,
+      typeof Keyboard.metrics === "function" ? () => Keyboard.metrics() : undefined,
+    );
+    if (!frame) {
+      setKeyboardInset(prev => (prev === 0 ? prev : 0));
+      return;
+    }
+    const node = rootRef.current;
+    if (node && typeof node.measureInWindow === "function") {
+      node.measureInWindow((_x, y, _w, height) => {
+        if (keyboardMeasureSeq.current !== seq || !inputFocusedRef.current) return;
+        const state = keyboardStateRef.current;
+        const latest = state.status === "shown" ? state.frame : state.status === "unknown" ? frame : null;
+        if (!latest) return;
+        const next = computeKeyboardOverlap({ y, height }, latest);
+        setKeyboardInset(prev => (Math.abs(prev - next) <= 1 ? prev : next));
+      });
+      return;
+    }
+    const next = computeKeyboardOverlap(null, frame);
+    setKeyboardInset(prev => (Math.abs(prev - next) <= 1 ? prev : next));
+  }, [platform]);
+
+  useEffect(() => {
+    if (platform === "web") return;
+    const onShow = (event: KeyboardEvent) => {
+      const coords = event?.endCoordinates;
+      if (!coords || coords.height <= 0) {
+        keyboardStateRef.current = { status: "hidden" };
+        keyboardMeasureSeq.current += 1;
+        setKeyboardInset(prev => (prev === 0 ? prev : 0));
+        return;
+      }
+      keyboardStateRef.current = {
+        status: "shown",
+        frame: { screenY: coords.screenY, height: coords.height },
+      };
+      syncKeyboardInset();
+    };
+    const onHide = () => {
+      keyboardStateRef.current = { status: "hidden" };
+      keyboardMeasureSeq.current += 1;
+      setKeyboardInset(prev => (prev === 0 ? prev : 0));
+    };
+    const subscriptions =
+      platform === "ios"
+        ? [
+            Keyboard.addListener("keyboardWillShow", onShow),
+            Keyboard.addListener("keyboardDidShow", onShow),
+            Keyboard.addListener("keyboardWillChangeFrame", onShow),
+            Keyboard.addListener("keyboardWillHide", onHide),
+            Keyboard.addListener("keyboardDidHide", onHide),
+          ]
+        : [
+            Keyboard.addListener("keyboardDidShow", onShow),
+            Keyboard.addListener("keyboardDidHide", onHide),
+          ];
+    return () => {
+      keyboardMeasureSeq.current += 1;
+      for (const sub of subscriptions) sub.remove();
+    };
+  }, [platform, syncKeyboardInset]);
 
   const scrollToKnownRow = useCallback((id: string, animated: boolean) => {
     const token = activeSeek.current.token;
@@ -346,6 +436,7 @@ export function SquareViewer({
     setActiveFocusId(id);
     activeSeek.current = { token: activeSeek.current.token + 1, id, settled: false, until: 0 };
     viewport.current.pinned = false;
+    viewport.current.repinning = false;
     if (!scrollToKnownRow(id, false)) setSeekSeq(value => value + 1);
   }, [scrollToKnownRow]);
 
@@ -354,6 +445,7 @@ export function SquareViewer({
     activeSeek.current = { token: activeSeek.current.token + 1, id: focusId ?? "", settled: false, until: 0 };
     if (focusId) {
       viewport.current.pinned = false;
+      viewport.current.repinning = false;
       if (!scrollToKnownRow(focusId, false)) {
         setSeekSeq(value => value + 1);
       }
@@ -424,6 +516,7 @@ export function SquareViewer({
   const insertMention = useCallback((name: string) => {
     if (name.toLowerCase() === "human") return;
     const token = formatHandle(name);
+    composerEditSeq.current += 1;
     setDraft(current => {
       if (current.endsWith(`${token} `)) return current;
       const prefix = current.length === 0 || /\s$/.test(current) ? current : `${current} `;
@@ -434,18 +527,21 @@ export function SquareViewer({
 
   const handleSend = useCallback(async () => {
     if (sending || draft.trim().length === 0) return;
+    const body = draft;
+    const reply = replyTarget;
+    const sendEpoch = ++composerEditSeq.current;
     setSending(true);
     setSendError("");
     setSendNotices([]);
+    setDraft("");
+    setReplyTarget(undefined);
     try {
       const res = await sendMessage({
         path: squarePath,
         cwd,
-        body: draft,
-        ...(replyTarget ? { reply: replyTarget.id } : {}),
+        body,
+        ...(reply ? { reply: reply.id } : {}),
       });
-      setDraft("");
-      setReplyTarget(undefined);
       setSendNotices(res.notices);
       beginManualScroll();
       viewport.current.pinned = true;
@@ -453,11 +549,15 @@ export function SquareViewer({
       // Let the authoritative live watch stream append join/say in monotonic index order.
       scroll.current?.scrollToEnd({ animated: true });
     } catch (error) {
+      if (composerEditSeq.current === sendEpoch) {
+        setDraft(body);
+        setReplyTarget(reply);
+      }
       setSendError(error instanceof Error ? error.message : String(error));
     } finally {
       setSending(false);
     }
-  }, [cwd, draft, replyTarget, sendMessage, sending, squarePath]);
+  }, [beginManualScroll, cwd, draft, replyTarget, sendMessage, sending, squarePath]);
 
   const handleLeave = useCallback(async () => {
     if (leaving) return;
@@ -484,11 +584,29 @@ export function SquareViewer({
 
   return (
     <View
+      ref={rootRef}
+      collapsable={false}
       onLayout={event => {
-        const next = Math.round(event.nativeEvent.layout.width);
-        setViewerWidth(prev => (Math.abs(prev - next) <= 1 ? prev : next));
+        const nextWidth = Math.round(event.nativeEvent.layout.width);
+        const nextHeight = Math.round(event.nativeEvent.layout.height);
+        const changed =
+          Math.abs(rootBoxRef.current.width - nextWidth) > 1 ||
+          Math.abs(rootBoxRef.current.height - nextHeight) > 1;
+        if (changed) {
+          rootBoxRef.current = { width: nextWidth, height: nextHeight };
+          setViewerWidth(prev => (Math.abs(prev - nextWidth) <= 1 ? prev : nextWidth));
+          if (platform !== "web" && inputFocusedRef.current && keyboardStateRef.current.status !== "hidden") {
+            syncKeyboardInset();
+          }
+        }
       }}
-      style={{ flex: 1, minWidth: 0, position: "relative", backgroundColor: colors.surface0 }}
+      style={{
+        flex: 1,
+        minWidth: 0,
+        position: "relative",
+        backgroundColor: colors.surface0,
+        paddingBottom: keyboardInset,
+      }}
     >
       {/* Compact 2-row architectural header */}
       <View
@@ -540,6 +658,7 @@ export function SquareViewer({
           <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
             <ScrollView
               horizontal
+              {...(platform === "web" ? {} : { keyboardShouldPersistTaps: "handled" as const })}
               showsHorizontalScrollIndicator={false}
               style={{ flex: 1, minWidth: 0 }}
               contentContainerStyle={{ alignItems: "center", gap: twoColumn ? 13 : 10 }}
@@ -650,13 +769,39 @@ export function SquareViewer({
           onTouchStart={beginManualScroll}
           {...(platform === "web"
             ? ({ onWheel: beginManualScroll, onMouseDown: beginManualScroll } as Record<string, unknown>)
-            : {})}
+            : {
+                keyboardShouldPersistTaps: "handled" as const,
+                keyboardDismissMode: "on-drag" as const,
+                onLayout: ({ nativeEvent: { layout: { height } } }: { nativeEvent: { layout: { height: number } } }) => {
+                  const view = viewport.current;
+                  if (reconcileScrollViewport(view, height, view.height, Boolean(currentSeekId()))) {
+                    scroll.current?.scrollToEnd({ animated: false });
+                  }
+                },
+              })}
           onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
             const view = viewport.current;
             view.offset = contentOffset.y;
-            if (currentSeekId()) return;
-            view.pinned = contentSize.height - layoutMeasurement.height - contentOffset.y < 48;
-            if (view.pinned) setUnreadNew(prev => (prev === 0 ? prev : 0));
+            if (platform === "web") {
+              if (currentSeekId()) return;
+              view.pinned = contentSize.height - layoutMeasurement.height - contentOffset.y < 48;
+              if (view.pinned) setUnreadNew(prev => (prev === 0 ? prev : 0));
+              return;
+            }
+            const next = reconcileScrollEvent(
+              view,
+              {
+                offsetY: contentOffset.y,
+                contentHeight: contentSize.height,
+                viewportHeight: layoutMeasurement.height,
+              },
+              Boolean(currentSeekId()),
+            );
+            if (next.scrollToEnd) {
+              scroll.current?.scrollToEnd({ animated: false });
+              return;
+            }
+            if (next.pinned) setUnreadNew(prev => (prev === 0 ? prev : 0));
           }}
           onContentSizeChange={(_, height) => {
             const view = viewport.current;
@@ -770,6 +915,7 @@ export function SquareViewer({
                   accessibilityLabel={`Reply to ${row.id}`}
                   hitSlop={hitSlop}
                   onPress={() => {
+                    composerEditSeq.current += 1;
                     setReplyTarget({
                       id: row.id,
                       author: speaker,
@@ -947,7 +1093,10 @@ export function SquareViewer({
                   accessibilityRole="button"
                   accessibilityLabel="Cancel reply"
                   hitSlop={hitSlop}
-                  onPress={() => setReplyTarget(undefined)}
+                  onPress={() => {
+                    composerEditSeq.current += 1;
+                    setReplyTarget(undefined);
+                  }}
                   style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
                 >
                   <Icon name="X" size={12} color={palette.faint} />
@@ -994,15 +1143,27 @@ export function SquareViewer({
                 ref={inputRef}
                 multiline
                 value={draft}
-                onChangeText={setDraft}
-                editable={!sending}
+                onChangeText={text => {
+                  composerEditSeq.current += 1;
+                  setDraft(text);
+                }}
                 placeholder="Speak as @human…"
                 placeholderTextColor={palette.faint}
                 accessibilityLabel="Message to send as @human"
+                onFocus={() => {
+                  inputFocusedRef.current = true;
+                  syncKeyboardInset();
+                }}
+                onBlur={() => {
+                  inputFocusedRef.current = false;
+                  keyboardMeasureSeq.current += 1;
+                  setKeyboardInset(prev => (prev === 0 ? prev : 0));
+                }}
                 onKeyPress={event => {
                   if (platform !== "web") return;
                   const native = event.nativeEvent as { key?: string; shiftKey?: boolean };
                   if (native.key === "Escape" && replyTarget) {
+                    composerEditSeq.current += 1;
                     setReplyTarget(undefined);
                   } else if (native.key === "Enter" && !native.shiftKey) {
                     (event as { preventDefault?: () => void }).preventDefault?.();
