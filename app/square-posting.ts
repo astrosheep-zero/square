@@ -126,7 +126,7 @@ function renderPost(location: string, post: SquarePost, replyTo?: string): { tex
     ...(remaining > 0 ? [`truncated="${remaining} more chars"`] : []),
   ];
   const text = [`<square-activity ${attributes.join(' ')}>`, `${activityDescription(post.from, route)}.`, '', escapeSquareTags(preview),
-    '', full ? 'Delivered in full — no need to perceive.'
+    '', full ? 'Heard in full — no need to perceive.'
       : `Use perceive for ${ref} to take in the ${metadataOnly ? 'structured' : 'full'} activity.`,
     '</square-activity>'].join('\n');
   return { text, full, details: { kind: 'presentation', origin, ref, author: post.from, label: 'express',

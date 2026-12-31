@@ -36,7 +36,7 @@ test('full presentation receipt consumes addressed activity', async t => {
   const batch = await claimedCard(ledger);
   assert.equal(batch.cards.length, 1);
   const [card] = batch.cards;
-  assert.ok(card.text.endsWith(`${body}\n\nDelivered in full — no need to perceive.\n</square-activity>`));
+  assert.ok(card.text.endsWith(`${body}\n\nHeard in full — no need to perceive.\n</square-activity>`));
   assert.ok(!card.text.includes('truncated='));
   assert.ok(card.text.includes('world &amp; &lt;square-design&gt;.square'));
   assert.equal(await batch.settle('presented'), true);
