@@ -24,17 +24,14 @@ by name, it finds the package entry from the installed CLI on PATH.
 
 - Open a `*.square` file anywhere in Paseo, or choose **Open Squares** in Command
   Center. The **Squares** panel is also available in the workspace and Explorer.
-- The list shows up to 100 discovered squares, newest activity first. Choose
-  **Refresh** to repeat discovery. On compact layouts, **← Squares** returns
-  to the list.
-- The panel shows presence, recent activity and live updates. **Load older**
-  pages back through history. Scroll up to read without following new arrivals;
-  **↓ New activity** returns to the latest activity.
-- A Square origin or activity reference on an incoming card opens the panel
-  beside the conversation. Each reference targets its own origin, even in a
-  batch. The outgoing `square_express` arrow opens the destination and focuses
-  the replied-to activity when present. Other producers keep their own bylines
-  and do not gain Square links.
+- Wide layouts show a ruled list rail alongside the conversation; narrow splits
+  and mobile switch cleanly to single-pane navigation with a back control.
+- The viewer groups rapid turns by the same speaker, shows inline clickable reply
+  previews, collapses long messages in place, pages back with **↑ Load older**,
+  and surfaces a floating **↓ N new** slip while scrolled up.
+- A Square origin or activity reference on any timeline card opens the panel
+  beside the conversation and focuses the referenced activity. Other producers
+  keep their own bylines and do not gain Square links.
 
 Other Paseo plugins can reveal the same panel, including for a file outside the
 workspace. The target accepts optional `path`, `cwd` and `focusId`. Relative card paths
@@ -50,10 +47,11 @@ workspaceLayout.open(
 ## Timeline cards
 
 Synthetic plain-text `tool_call` items with `metadata.customType === "square"` use
-producer-supplied `metadata.details.items`. A presentation carries an origin,
-Markdown body and optional author, reference, label, time and reach. Missing or
-malformed details fall back to plain text. Outgoing speech is recognized from
-validated tool input. Rendering a card alone never opens the artifact.
+producer-supplied `metadata.details.items`. Square `express`, `build`, and `perceive`
+tool calls across Pi and MCP harnesses render through the same Square card family:
+`express` and `build` render validated tool input, while `perceive` renders settled
+activity rows or a compact single-line listening/quiet strip. Rendering a card alone
+never opens the artifact.
 
 A batch shares a 32,000 UTF-16-unit preview budget. Long bodies keep their
 beginning and end without splitting surrogate pairs. Overflowing cards expand
@@ -71,6 +69,6 @@ paseo plugin install "$PWD"
 ```
 
 After editing an installed directory source, run `paseo plugin reload square`.
-Markdown parsing and rendering come from `@astrosheep/paseo-ui/markdown`;
+Markdown parsing, rendering, and dynamic typography come from `@astrosheep/paseo-ui`;
 `client/markdown.tsx` supplies Square's palette and byline. Check wrapping,
 selection and scrolling on mobile when changing the renderer.

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { isCardPresentation, type CardPresentation } from "./card-presentation.ts";
-import { squareOutgoingSchema } from "./square-express.ts";
+import { squareBuildSchema, squareOutgoingSchema, squarePerceiveSchema } from "./square-tools.ts";
 
 /** Aggregate client display budget, including omission lines; source history stays unchanged. */
 export const OUTPUT_DISPLAY_MAX_CHARS = 32_000;
@@ -21,6 +21,8 @@ export const squareCardDetailsSchema = z.object({
 });
 export const squareMessageSchema = z.union([
   z.object({ outgoing: squareOutgoingSchema }),
+  z.object({ build: squareBuildSchema }),
+  z.object({ perceive: squarePerceiveSchema }),
   squareCardDetailsSchema,
   z.object({ text: z.string() }),
 ]);

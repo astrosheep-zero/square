@@ -1,8 +1,23 @@
 import { useMemo } from "react";
 import { Pressable, Text, View } from "react-native";
 import { MarkdownBlock, type MarkdownTokens } from "@astrosheep/paseo-ui/markdown";
-import { fontWeights, hitSlop, type Typography } from "@astrosheep/paseo-ui/theme";
+import { fontWeights, hitSlop, withAlpha, type Typography } from "@astrosheep/paseo-ui/theme";
 import { squareRefChipStyle, type SquarePalette } from "./palette";
+
+export function squareMarkdownOverrides(palette: SquarePalette) {
+  return {
+    block: { gap: 4 },
+    list: { gap: 2 },
+    quote: {
+      borderLeftWidth: 0,
+      backgroundColor: withAlpha(palette.theme.colors.foreground, 0.045),
+      paddingHorizontal: 9,
+      paddingVertical: 5,
+      borderRadius: 3,
+      gap: 4,
+    },
+  };
+}
 
 export function squareMarkdownTokens(palette: SquarePalette): MarkdownTokens {
   const colors = palette.theme.colors;
@@ -45,15 +60,15 @@ export function SquareByline({
   onPressReference,
   time,
   interactive = true,
-  marginBottom = 4,
+  marginBottom = 3,
 }: SquareBylineProps) {
   const chipStyle = useMemo(() => squareRefChipStyle(palette), [palette]);
   const hasByline = author !== undefined || reach !== undefined || reference !== undefined || time !== undefined;
   if (!hasByline) return null;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginBottom }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom }}>
       <Text numberOfLines={1} style={{ ...type.sm, flex: 1, minWidth: 0 }}>
-        {author !== undefined && <Text style={{ ...type.base, color: palette.name, fontWeight: fontWeights.semibold }}>{author}</Text>}
+        {author !== undefined && <Text style={{ color: palette.name, fontWeight: fontWeights.semibold }}>{author}</Text>}
         {reach !== undefined && <Text style={{ fontWeight: fontWeights.medium, color: reachColor ?? palette.warm }}>{author === undefined ? "" : " "}{reach}</Text>}
         {time !== undefined && <Text style={{ color: palette.faint, fontVariant: ["tabular-nums"] }}>
           {author !== undefined || reach !== undefined ? "  " : ""}{time}
@@ -97,6 +112,7 @@ export function SquareMarkdownBody({ text, palette, type, author, reach, reachCo
   openLinks?: boolean;
 }) {
   const tokens = useMemo(() => squareMarkdownTokens(palette), [palette]);
+  const overrides = useMemo(() => squareMarkdownOverrides(palette), [palette]);
   return <View>
     <SquareByline
       palette={palette}
@@ -108,8 +124,16 @@ export function SquareMarkdownBody({ text, palette, type, author, reach, reachCo
       onPressReference={onPressReference}
       time={time}
       interactive={openLinks}
-      marginBottom={text.length > 0 ? 4 : 0}
+      marginBottom={text.length > 0 ? 3 : 0}
     />
-    {text.length > 0 && <MarkdownBlock text={text} tokens={tokens} type={type} openLinks={openLinks} />}
+    {text.length > 0 && (
+      <MarkdownBlock
+        text={text}
+        tokens={tokens}
+        type={type}
+        overrides={overrides}
+        openLinks={openLinks}
+      />
+    )}
   </View>;
 }

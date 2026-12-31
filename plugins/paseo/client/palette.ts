@@ -16,18 +16,18 @@ import { GRAIN_DARK, GRAIN_LIGHT } from "./grain.ts";
  * cast shadow, glass sheen or convex gradient; Meantime owns the cooler frosted quartz.
  */
 const DARK = {
-  surface0: "#1a1d21", // inset / code
-  surface1: "#22262b", // card (neutral mineral)
-  surface2: "#1a1d21", // inset / code
+  surface0: "#1a1d21",
+  surface1: "#22262b",
+  surface2: "#1a1d21",
   border: "#363d44",
   foreground: "#e4e6ea",
   foregroundMuted: "#858b94",
-  accent: "#94a6b5", // plaza ■ / links
+  accent: "#94a6b5",
 } as const;
 
 const LIGHT = {
   surface0: "#ebedef",
-  surface1: "#f4f5f6", // card (neutral mineral stone — separated from Meantime's cool blue quartz)
+  surface1: "#f4f5f6",
   surface2: "#ebedef",
   border: "#dfe2e6",
   foreground: "#1f2226",
@@ -49,11 +49,9 @@ export interface SquarePalette {
   faint: string;
   name: string;
   warm: string;
-  directGuide: string;
-  ambientGuide: string;
+  divider: string;
+  focusWash: string;
   inlineCode: string;
-  /** The thin message guide under the header. */
-  quote: { borderLeftWidth: number; borderLeftColor: string; paddingLeft: number };
 }
 
 /** Web gets restrained static grain; native keeps the identical base and cut edges without url(). */
@@ -93,7 +91,7 @@ export function squareRefChipStyle(palette: SquarePalette): ViewStyle {
   };
 }
 
-/** Restrained 3px hairline tag reserved for non-idle outgoing states (SENDING / FAILED). */
+/** Restrained 3px hairline tag reserved for non-idle tool states (SENDING / FAILED / BUILDING / LISTENING). */
 export function squareStatusTagColors(theme: PluginTheme, tint: string): { bg: string; border: string; fg: string } {
   const dark = isDarkTheme(theme);
   return {
@@ -103,7 +101,7 @@ export function squareStatusTagColors(theme: PluginTheme, tint: string): { bg: s
   };
 }
 
-/** Own speech: full-width open-ground receipt with a uniform hairline border — clean hollow contrast against incoming's filled stone slip. */
+/** Agent-initiated Square card: open-ground surface with a uniform hairline border. */
 export function squareOutgoingChrome(theme: PluginTheme): ViewStyle {
   const dark = isDarkTheme(theme);
   return {
@@ -137,14 +135,12 @@ export function squarePalette(theme: PluginTheme): SquarePalette {
     seal: { borderRadius: 0 },
     body: mixColor(palette.foreground, palette.surface1, 0.1),
     action: mixColor(palette.foreground, palette.foregroundMuted, 0.55),
-    code: mixColor(palette.accent, palette.foreground, 0.68),
+    code: mixColor(palette.accent, palette.foreground, 0.52),
     faint: mixColor(palette.foregroundMuted, palette.surface1, 0.3),
     name: mixColor(palette.accent, palette.foreground, 0.2),
     warm: theme.colors.statusWarning,
-    // Warm amber belongs exclusively to incoming direct mentions/replies; ambient attention stays neutral stone.
-    directGuide: withAlpha(theme.colors.statusWarning, 0.9),
-    ambientGuide: withAlpha(palette.foregroundMuted, 0.35),
-    inlineCode: withAlpha(palette.accent, 0.08),
-    quote: { borderLeftWidth: 1, borderLeftColor: withAlpha(theme.colors.statusWarning, 0.45), paddingLeft: 10 },
+    divider: withAlpha(palette.foreground, dark ? 0.08 : 0.085),
+    focusWash: mixColor(palette.surface1, theme.colors.statusWarning, dark ? 0.08 : 0.07),
+    inlineCode: "transparent",
   };
 }

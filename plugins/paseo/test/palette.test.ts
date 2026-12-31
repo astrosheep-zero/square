@@ -19,7 +19,6 @@ test("the mineral slip keeps only plane-internal cut edges and a square seal", (
     const layers = palette.card.boxShadow.replace(/rgba\([^)]*\)/g, "color").split(",").map(layer => layer.trim());
     assert.ok(layers.every(layer => layer.startsWith("inset ")), "nothing lifts off the timeline plane");
     assert.equal(palette.seal.borderRadius, 0, "the ■ seal is a true square");
-    assert.ok(palette.quote.borderLeftWidth <= 1 && palette.quote.paddingLeft < 15);
   }
 });
 
@@ -35,11 +34,12 @@ test("web grain has a native matte fallback with the same base and cut edges", (
   }
 });
 
-test("light and dark slips keep their own matte surfaces and quote guides", () => {
+test("light and dark slips keep distinct matte surfaces, dividers, focus washes, and micro-chips", () => {
   const light = squarePalette(lightTheme);
   const dark = squarePalette(darkTheme);
   assert.notEqual(light.theme.colors.surface1, dark.theme.colors.surface1);
-  assert.notEqual(light.quote.borderLeftColor, dark.quote.borderLeftColor);
+  assert.notEqual(light.divider, dark.divider);
+  assert.notEqual(light.focusWash, dark.focusWash);
   assert.equal(light.theme.colors.accentForeground, lightTheme.colors.accentForeground);
   assert.equal(dark.theme.colors.statusSuccess, darkTheme.colors.statusSuccess);
   assert.equal(squareRefChipStyle(light).borderRadius, 3);

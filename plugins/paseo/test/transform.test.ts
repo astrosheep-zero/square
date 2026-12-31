@@ -71,14 +71,30 @@ test("missing or malformed details fall back to raw text without inferring attri
   }
 });
 
-test("outgoing tool calls use the same renderer while native parent calls and invalid input stay untouched", () => {
+test("express, build, and perceive tool calls project through the shared renderer and enforce display budgets", () => {
   const speech = { location: "/work/design.square", as: "rei", body: "**hello**", mentions: ["aoi"] };
-  const call = { ...row(), name: "square_express", metadata: undefined,
+  const expressCall = { ...row(), name: "square_express", metadata: undefined,
     detail: { type: "unknown" as const, input: speech, output: "unparsed act/99" } };
-  assert.deepEqual(data(call), { outgoing: { ...speech, status: "ok" } });
-  assert.deepEqual(project(call), project(call, "streaming"));
-  assert.equal(project({ ...call, name: "codemode" }), undefined);
-  assert.equal(project({ ...call, detail: { ...call.detail, input: { body: "missing location" } } }), undefined);
+  assert.deepEqual(data(expressCall), { outgoing: { ...speech, status: "ok" } });
+
+  const hugeMarkdown = `HEAD\n${"x".repeat(OUTPUT_DISPLAY_MAX_CHARS + 500)}\nTAIL`;
+  const buildCall = { ...row(), name: "mcp__square_tools__build", metadata: undefined,
+    detail: { type: "unknown" as const, input: { location: ".square/new.square", markdown: hugeMarkdown, hardCap: 40 }, output: "ok" } };
+  const built = data(buildCall);
+  assert.ok("build" in built);
+  assert.ok(built.build.markdown.length <= OUTPUT_DISPLAY_MAX_CHARS);
+  assert.ok(built.build.markdown.startsWith("HEAD\n") && built.build.markdown.endsWith("\nTAIL"));
+
+  const perceiveOut = `· .square/new.square — 2 in the square\n\n● @rei · act/1 · 1m ago\n  ${"y".repeat(OUTPUT_DISPLAY_MAX_CHARS + 200)}`;
+  const perceiveCall = { ...row(), name: "square_perceive", metadata: undefined,
+    detail: { type: "unknown" as const, input: { location: ".square/new.square", as: "faye" }, output: perceiveOut } };
+  const perceived = data(perceiveCall);
+  assert.ok("perceive" in perceived);
+  assert.equal(perceived.perceive.rows.length, 1);
+  assert.ok(perceived.perceive.rows[0]!.body.length <= OUTPUT_DISPLAY_MAX_CHARS);
+
+  assert.equal(project({ ...expressCall, name: "codemode" }), undefined);
+  assert.equal(project({ ...expressCall, detail: { ...expressCall.detail, input: { body: "missing location" } } }), undefined);
 });
 
 test("ordinary tools, unrelated custom messages, and unusable content stay untouched", () => {
