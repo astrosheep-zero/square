@@ -48,25 +48,29 @@ test('bound CLI list works from an unrelated cwd, and its absolute path can be u
   assert.doesNotMatch(listed, /joined ·/);
   const selected = all.find(file => path.isAbsolute(file));
   assert.match(cli(['--location', selected, '--as', 'Explorer', 'join'], cwd, env), /you stepped into the square/);
-  assert.match(cli(['list'], cwd, env), /joined · @Explorer/);
+  const afterJoin = cli(['list'], cwd, env);
+  assert.match(afterJoin, /joined · @Explorer/);
+  const ordered = pathsIn(afterJoin);
+  assert.equal(ordered[0], selected);
 
   const first = cli(['list', '--limit', '1'], cwd, env);
-  assert.deepEqual(pathsIn(first), all.slice(0, 1));
+  assert.deepEqual(pathsIn(first), ordered.slice(0, 1));
   const cursor = first.match(/use list with after (.+)$/m)?.[1];
-  assert.equal(cursor, all[0]);
+  assert.equal(cursor, ordered[0]);
   const second = cli(['list', '--limit', '1', '--after', cursor], cwd, env);
-  assert.deepEqual(pathsIn(second), all.slice(1));
-  assert.deepEqual(pathsIn(cli(['list', '--after', project], cwd, env)), all.slice(all.indexOf(project) + 1));
+  assert.deepEqual(pathsIn(second), ordered.slice(1));
+  assert.deepEqual(pathsIn(cli(['list', '--after', project], cwd, env)), ordered.slice(ordered.indexOf(project) + 1));
 
   const local = cli(['list'], world, env);
   assert.deepEqual(pathsIn(local), [path.join('.square', 'studio.square')]);
   const inside = path.join(world, '.keiyaku', 'wt', 'unbound');
   await build(path.join(inside, '.square', 'local.square'));
   assert.deepEqual(pathsIn(cli(['list'], inside, { CODEX_THREAD_ID: '' })), [localRel]);
-  await build(path.join(inside, '.square', 'other.square'));
+  const otherRel = path.join('.square', 'other.square');
+  await build(path.join(inside, otherRel));
   const explicit = cli(['--owner', 'unbound:explicit', 'list', '--limit', '1'], inside, env);
-  assert.deepEqual(pathsIn(explicit), [localRel]);
-  assert.ok(explicit.endsWith(`use list with after ${localRel}\n`), explicit);
+  assert.deepEqual(pathsIn(explicit), [otherRel]);
+  assert.ok(explicit.endsWith(`use list with after ${otherRel}\n`), explicit);
 });
 
 test('list preserves a Windows cursor including spaces and backslashes', () => {

@@ -23,7 +23,7 @@ function listDisplay(value: string): string {
   return truncated.remaining === 0 ? truncated.text : `${truncated.text}…`;
 }
 
-export function renderSquareList(data: DiscoveryResult, { now }: { now: number }): string {
+export function renderSquareList(data: DiscoveryResult, { now, cwd }: { now: number; cwd?: string }): string {
   const { items, stopped, remaining, next } = data;
   if (data.total === 0) {
     return ['(no squares found)',
@@ -57,7 +57,8 @@ export function renderSquareList(data: DiscoveryResult, { now }: { now: number }
   }
   if (remaining > 0) {
     const more = stopped ? 'more squares' : `${remaining} more ${remaining === 1 ? 'square' : 'squares'}`;
-    lines.push(`· ${more}${next === undefined ? '' : ` — use list with after ${next}`}`);
+    const workspace = cwd === undefined ? '' : `cwd ${cwd} and `;
+    lines.push(`· ${more}${next === undefined ? '' : ` — use list with ${workspace}after ${next}`}`);
   }
   if (stopped) lines.push(style('dim', '○ the walk stopped early — deeper squares may still be hiding'));
   return lines.join('\n') + '\n';

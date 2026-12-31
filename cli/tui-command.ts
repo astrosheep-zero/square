@@ -16,7 +16,7 @@ async function squares({ cwd, squarePath }: CommandContext, signal?: AbortSignal
   const entry = (file: string) => ({ path: file, name: path.basename(file, '.square') });
   if (squarePath !== undefined) return [entry(squarePath)];
   const { items } = await discover({ cwd }, { limit: 20 }, { signal });
-  return [...items].sort((a, b) => b.lastActiveAt - a.lastActiveAt).map(item => entry(path.resolve(cwd, item.path)));
+  return items.map(item => entry(path.resolve(cwd, item.path)));
 }
 
 async function feed(square: Square, signal: AbortSignal, last: number, previous: readonly Activity[] = []) {

@@ -31,6 +31,9 @@ export interface DiscoveryResult {
 const LIST_DISCOVERY_BUDGET = 10_000;
 const SQUARE_DIR_NAME = '.square';
 const comparePath = (a: string, b: string) => a.localeCompare(b) || (a < b ? -1 : a === b ? 0 : 1);
+type DiscoveredSquare = { readonly item: SquareListItem; readonly mtimeNs: bigint };
+const compareDiscovered = (a: DiscoveredSquare, b: DiscoveredSquare) =>
+  b.mtimeNs > a.mtimeNs ? 1 : b.mtimeNs < a.mtimeNs ? -1 : comparePath(a.item.path, b.item.path);
 
 /** Locate the enclosing git main repository root using pure filesystem inspection. */
 async function findGitMainRoot(startDir: string, signal?: AbortSignal): Promise<string | undefined> {
@@ -94,7 +97,7 @@ async function resolveSquareDir(baseDir: string, signal?: AbortSignal): Promise<
 }
 
 async function readSquareListItem(filePath: string, expectedRealPath: string, relativeTo: string | undefined, seen: Set<string>,
-  options: DiscoveryOptions, control?: OperationControl): Promise<SquareListItem | null> {
+  options: DiscoveryOptions, control?: OperationControl): Promise<DiscoveredSquare | null> {
   if (!filePath.endsWith('.square')) return null;
   try {
     control?.signal?.throwIfAborted();
@@ -117,17 +120,20 @@ async function readSquareListItem(filePath: string, expectedRealPath: string, re
       }
       seen.add(identity);
       return {
-        path: relativeTo === undefined ? filePath : path.relative(relativeTo, filePath),
-        lastActiveAt: Number(stat.mtimeNs) / 1_000_000,
-        context: [...projection.context].map((line) => line.trim()).filter(Boolean),
-        participants: [...projection.participants],
-        activities: projection.activities,
-        ...(joined === undefined ? {} : { joined: joined.map(item => {
-          const seat = current.get(nameKey(item.name));
-          const mutedUntil = seat?.owner === item.seat.owner && seat.generation === item.seat.generation
-            ? mutes.get(seatMuteKey(seat)) : undefined;
-          return { name: item.name, pending: item.pending, ...(mutedUntil === undefined ? {} : { mutedUntil }) };
-        }) }),
+        mtimeNs: stat.mtimeNs,
+        item: {
+          path: relativeTo === undefined ? filePath : path.relative(relativeTo, filePath),
+          lastActiveAt: Number(stat.mtimeNs) / 1_000_000,
+          context: [...projection.context].map((line) => line.trim()).filter(Boolean),
+          participants: [...projection.participants],
+          activities: projection.activities,
+          ...(joined === undefined ? {} : { joined: joined.map(item => {
+            const seat = current.get(nameKey(item.name));
+            const mutedUntil = seat?.owner === item.seat.owner && seat.generation === item.seat.generation
+              ? mutes.get(seatMuteKey(seat)) : undefined;
+            return { name: item.name, pending: item.pending, ...(mutedUntil === undefined ? {} : { mutedUntil }) };
+          }) }),
+        },
       };
     } finally { await artifact.close(); }
   } catch (error) {
@@ -137,10 +143,13 @@ async function readSquareListItem(filePath: string, expectedRealPath: string, re
   }
 }
 
-/** Bounded deterministic discovery restricted to `.square/` directories. */
-export async function discoverSquares(root: string, options: DiscoveryOptions = {}, control?: OperationControl): Promise<DiscoveryResult> {
+/** Single bounded deterministic walk restricted to `.square/` directories, sorted newest first. */
+async function collectSquares(root: string, options: DiscoveryOptions = {}, control?: OperationControl): Promise<{
+  readonly items: readonly SquareListItem[];
+  readonly stopped: boolean;
+  readonly ledgerMutedUntil?: number;
+}> {
   const depth = options.depth ?? DEFAULT_LIST_DEPTH;
-  const limit = options.limit ?? DEFAULT_LIST_LIMIT;
   const resolvedRoot = path.resolve(root);
   const realRoot = await fs.promises.realpath(resolvedRoot).catch(() => undefined);
   control?.signal?.throwIfAborted();
@@ -166,7 +175,7 @@ export async function discoverSquares(root: string, options: DiscoveryOptions = 
   const distinctSupplementary = supplementarySquare !== undefined && supplementarySquare.realDir !== localSquare?.realDir
     ? supplementarySquare : undefined;
 
-  const items: SquareListItem[] = [];
+  const items: DiscoveredSquare[] = [];
   const seen = new Set<string>();
   let examined = 0;
   let stopped = false;
@@ -202,11 +211,27 @@ export async function discoverSquares(root: string, options: DiscoveryOptions = 
   if (localSquare !== undefined) await walk(localSquare.dir, localSquare.realDir, 0, resolvedRoot);
   if (distinctSupplementary !== undefined) await walk(distinctSupplementary.dir, distinctSupplementary.realDir, 0, undefined);
   control?.signal?.throwIfAborted();
-  const page = items.sort((a, b) => comparePath(a.path, b.path))
-    .filter((item) => options.after === undefined || comparePath(item.path, options.after) > 0);
+  return {
+    items: items.sort(compareDiscovered).map(entry => entry.item),
+    stopped,
+    ...(ledgerMutedUntil === undefined ? {} : { ledgerMutedUntil }),
+  };
+}
+
+/** Internal single-pass discovery for inbox snapshots without multi-page recency drift. */
+export async function discoverAllSquares(root: string, options: Omit<DiscoveryOptions, 'limit' | 'after'> = {}, control?: OperationControl): Promise<readonly SquareListItem[]> {
+  return (await collectSquares(root, options, control)).items;
+}
+
+/** Bounded deterministic discovery restricted to `.square/` directories. */
+export async function discoverSquares(root: string, options: DiscoveryOptions = {}, control?: OperationControl): Promise<DiscoveryResult> {
+  const limit = options.limit ?? DEFAULT_LIST_LIMIT;
+  const { items: sorted, stopped, ledgerMutedUntil } = await collectSquares(root, options, control);
+  const anchor = options.after === undefined ? -1 : sorted.findIndex(item => item.path === options.after);
+  const page = options.after === undefined ? sorted : anchor === -1 ? [] : sorted.slice(anchor + 1);
   const selected = page.slice(0, limit);
   const remaining = page.length - selected.length;
-  return { items: selected, total: items.length, stopped, remaining,
+  return { items: selected, total: sorted.length, stopped, remaining,
     ...(remaining > 0 ? { next: selected.at(-1)!.path } : {}),
     ...(ledgerMutedUntil === undefined ? {} : { ledgerMutedUntil }) };
 }

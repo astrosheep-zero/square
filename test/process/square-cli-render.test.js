@@ -132,37 +132,53 @@ test('a historical body-bearing done stays in the archive without reaching perce
 });
 
 test('list orders depth and cursor paging, then reports a bounded uncertain walk', async (t) => {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'square-list-depth-'));
+  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'square-list-depth-')));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
-  const build = async (relative, markdown) => {
+  const build = async (relative, markdown, mtimeSec) => {
     const file = path.join(cwd, relative);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const square = await Square.build({ path: file, markdown, hardCap: 3 });
     await square.close();
+    if (mtimeSec !== undefined) fs.utimesSync(file, mtimeSec, mtimeSec);
   };
-  await build('.square/alpha.square', 'alpha');
-  await build('.square/dir/beta.square', 'beta');
-  await build('.square/d1/d2/d3/d4/d5/deep.square', 'deep');
+  await build('.square/alpha.square', 'alpha', 1_700_000_010);
+  await build('.square/dir/beta.square', 'beta', 1_700_000_020);
+  await build('.square/d1/d2/d3/d4/d5/deep.square', 'deep', 1_700_000_030);
 
-  assert.deepEqual((await discover({ cwd })).items.map((item) => item.path), ['.square/alpha.square', '.square/dir/beta.square']);
+  assert.deepEqual((await discover({ cwd })).items.map((item) => item.path), ['.square/dir/beta.square', '.square/alpha.square']);
   assert.ok((await discover({ cwd }, { depth: 5 })).items.some((item) => item.path === '.square/d1/d2/d3/d4/d5/deep.square'));
 
   const first = run(['list', '--limit', '1'], { cwd });
   assert.equal(first.status, 0, first.stderr);
-  assert.match(first.stdout, /\.square\/alpha\.square/);
-  assert.doesNotMatch(first.stdout, /beta\.square/);
-  assert.match(first.stdout, /· 1 more square — use list with after \.square\/alpha\.square\n$/);
-  const second = run(['list', '--limit', '1', '--after', '.square/alpha.square'], { cwd });
+  assert.match(first.stdout, /\.square\/dir\/beta\.square/);
+  assert.doesNotMatch(first.stdout, /alpha\.square/);
+  assert.match(first.stdout, /· 1 more square — use list with after \.square\/dir\/beta\.square\n$/);
+  const after = '.square/dir/beta.square';
+  const second = run(['list', '--limit', '1', '--after', after], { cwd });
   assert.equal(second.status, 0, second.stderr);
-  assert.match(second.stdout, /\.square\/dir\/beta\.square/);
-  assert.doesNotMatch(second.stdout, /alpha\.square/);
+  assert.match(second.stdout, /\.square\/alpha\.square/);
+  assert.doesNotMatch(second.stdout, /beta\.square/);
+
+  const outside = path.dirname(cwd);
+  const viaCwd = run(['list', '--cwd', path.relative(outside, cwd), '--limit', '1'], { cwd: outside });
+  assert.equal(viaCwd.status, 0, viaCwd.stderr);
+  assert.match(viaCwd.stdout, /^.+ \.square\/dir\/beta\.square ·/m);
+  assert.ok(viaCwd.stdout.endsWith(`· 1 more square — use list with cwd ${cwd} and after ${after}\n`), viaCwd.stdout);
+  assert.doesNotMatch(viaCwd.stdout, /alpha\.square/);
+
+  const continued = run(['list', '--cwd', cwd, '--after', after], { cwd: outside });
+  assert.equal(continued.status, 0, continued.stderr);
+  assert.match(continued.stdout, /\.square\/alpha\.square/);
+  assert.doesNotMatch(continued.stdout, /beta\.square/);
 
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'square-list-budget-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const squareDir = path.join(root, '.square');
   for (const name of ['a-left.square', 'b-right.square']) {
-    const square = await Square.build({ path: path.join(squareDir, name), markdown: name, hardCap: 3 });
+    const file = path.join(squareDir, name);
+    const square = await Square.build({ path: file, markdown: name, hardCap: 3 });
     await square.close();
+    fs.utimesSync(file, 1_700_000_000, 1_700_000_000);
   }
   const actual = await fs.promises.readdir(squareDir, { withFileTypes: true });
   const entries = [...actual, ...Array.from({ length: 10_000 - actual.length }, (_value, index) => ({

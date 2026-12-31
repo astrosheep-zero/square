@@ -48,3 +48,54 @@ test('inbox is a bounded, ordered snapshot without notification internals', asyn
   assert.equal(duplicateLimit.stderr, '✕ inbox accepts one limit\n· use inbox with a single --limit up to 100\n');
   assert.equal(files.length, names.length);
 });
+
+test('inbox uses a single bounded discovery pass so memberships beyond 100 squares are never omitted under concurrent activity', async (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join('/tmp', 'square-inbox-single-pass-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const owner = 'codex:inbox-101';
+  const dir = path.join(root, '.square');
+  fs.mkdirSync(dir, { recursive: true });
+
+  // Create 100 empty squares (newer) plus square #101 holding the caller's membership (oldest).
+  const targetFile = path.join(dir, 'z-target.square');
+  const target = await Square.build({ path: targetFile, markdown: 'target', hardCap: null });
+  await target.join('Member', { owner });
+  await target.close();
+  fs.utimesSync(targetFile, 1_700_000_001, 1_700_000_001);
+
+  const template = path.join(dir, 's-000.square');
+  const built = await Square.build({ path: template, markdown: 'empty', hardCap: null });
+  await built.close();
+  fs.utimesSync(template, 1_700_000_200, 1_700_000_200);
+  for (let i = 1; i < 100; i += 1) {
+    const copy = path.join(dir, `s-${String(i).padStart(3, '0')}.square`);
+    fs.copyFileSync(template, copy);
+    fs.utimesSync(copy, 1_700_000_200 + i, 1_700_000_200 + i);
+  }
+
+  // The first walk sees z-target as oldest; a second would see it ahead of page 1's cursor.
+  let touched = false;
+  const originalLstat = fs.promises.lstat;
+  t.mock.method(fs.promises, 'lstat', async (targetPath, ...rest) => {
+    const stat = await originalLstat(targetPath, ...rest);
+    if (!touched && targetPath === targetFile) {
+      touched = true;
+      fs.utimesSync(targetFile, 1_700_009_999, 1_700_009_999);
+    }
+    return stat;
+  });
+  let walks = 0;
+  const originalReaddir = fs.promises.readdir;
+  t.mock.method(fs.promises, 'readdir', (directory, ...rest) => {
+    if (directory === dir) walks += 1;
+    return originalReaddir(directory, ...rest);
+  });
+
+  const snapshot = await inbox({ cwd: root }, owner);
+  assert.equal(touched, true);
+  assert.equal(snapshot.total, 1);
+  assert.equal(snapshot.rows.length, 1);
+  assert.equal(snapshot.rows[0].name, 'Member');
+  assert.equal(snapshot.rows[0].squarePath, targetFile);
+  assert.equal(walks, 1);
+});

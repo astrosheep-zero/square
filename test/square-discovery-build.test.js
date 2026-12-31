@@ -19,15 +19,16 @@ function tempRoot(t) {
   return dir;
 }
 
-async function createAt(file, markdown = `Context for ${path.basename(file)}`) {
+async function createAt(file, markdown = `Context for ${path.basename(file)}`, mtimeSec) {
   const square = await Square.build({ path: file, markdown });
   await square.close();
+  if (mtimeSec !== undefined) fs.utimesSync(file, mtimeSec, mtimeSec);
 }
 
 test('list scans recursively inside .square/ and ignores bare cwd/*.square and .keiyaku/*.square while explicit location still works', async (t) => {
   const root = tempRoot(t);
-  await createAt(path.join(root, '.square', 'studio.square'));
-  await createAt(path.join(root, '.square', 'team', 'deep', 'nested.square'));
+  await createAt(path.join(root, '.square', 'studio.square'), undefined, 1_700_000_010);
+  await createAt(path.join(root, '.square', 'team', 'deep', 'nested.square'), undefined, 1_700_000_020);
   const bare = path.join(root, 'bare.square');
   const keiyaku = path.join(root, '.keiyaku', 'worker.square');
   const elsewhere = path.join(root, 'notes', 'room.square');
@@ -39,11 +40,11 @@ test('list scans recursively inside .square/ and ignores bare cwd/*.square and .
   const shallow = await discover({ cwd: root }, { depth: 0 });
   assert.deepEqual(shallow.items.map((item) => item.path), [path.join('.square', 'studio.square')]);
 
-  // default depth finds nested .square/ squares, never bare cwd/*.square, subdir/*.square, or .keiyaku/*.square.
+  // default depth finds nested .square/ squares newest-first, never bare cwd/*.square, subdir/*.square, or .keiyaku/*.square.
   const listed = await discover({ cwd: root });
   assert.deepEqual(listed.items.map((item) => item.path), [
-    path.join('.square', 'studio.square'),
     path.join('.square', 'team', 'deep', 'nested.square'),
+    path.join('.square', 'studio.square'),
   ]);
 
   // Explicit locations outside .square/ still work for join, express, and history.
@@ -72,29 +73,29 @@ test('pure-fs git repo and worktree discovery finds main repo .square/ without c
 
   const mainSquareA = path.join(mainRepo, '.square', 'alpha.square');
   const mainSquareB = path.join(mainRepo, '.square', 'sub', 'beta.square');
-  await createAt(mainSquareA);
-  await createAt(mainSquareB);
+  await createAt(mainSquareA, undefined, 1_700_000_010);
+  await createAt(mainSquareB, undefined, 1_700_000_020);
   // Bare and .keiyaku squares in main repo must stay invisible.
   await createAt(path.join(mainRepo, 'bare.square'));
   await createAt(path.join(mainRepo, '.keiyaku', 'legacy.square'));
 
-  // At main repo root: local relative paths only, no duplicates.
+  // At main repo root: local relative paths only, newest first, no duplicates.
   const atMain = await discover({ cwd: mainRepo });
   assert.deepEqual(atMain.items.map((item) => item.path), [
-    path.join('.square', 'alpha.square'),
     path.join('.square', 'sub', 'beta.square'),
+    path.join('.square', 'alpha.square'),
   ]);
 
   // From nested subdir inside main repo (no worldRoot): discovers main repo .square/ via absolute paths and paginates with absolute --after.
   const subdir = path.join(mainRepo, 'packages', 'app');
   fs.mkdirSync(subdir, { recursive: true });
   const fromSubdir = await discover({ cwd: subdir });
-  assert.deepEqual(fromSubdir.items.map((item) => item.path), [mainSquareA, mainSquareB]);
+  assert.deepEqual(fromSubdir.items.map((item) => item.path), [mainSquareB, mainSquareA]);
   const page1 = await discover({ cwd: subdir }, { limit: 1 });
-  assert.deepEqual(page1.items.map((item) => item.path), [mainSquareA]);
-  assert.equal(page1.next, mainSquareA);
+  assert.deepEqual(page1.items.map((item) => item.path), [mainSquareB]);
+  assert.equal(page1.next, mainSquareB);
   const page2 = await discover({ cwd: subdir }, { limit: 1, after: page1.next });
-  assert.deepEqual(page2.items.map((item) => item.path), [mainSquareB]);
+  assert.deepEqual(page2.items.map((item) => item.path), [mainSquareA]);
   assert.equal(page2.remaining, 0);
 
   // 2. Git worktree (absolute gitdir:) with its own local .square/ + nested worktree subdir.
@@ -107,7 +108,7 @@ test('pure-fs git repo and worktree discovery finds main repo .square/ without c
   const fromWtAbs = await discover({ cwd: wtAbs });
   assert.deepEqual(new Set(fromWtAbs.items.map((item) => item.path)), new Set([wtLocalRel, mainSquareA, mainSquareB]));
   const fromWtSub = await discover({ cwd: path.join(wtAbs, 'src') });
-  assert.deepEqual(fromWtSub.items.map((item) => item.path), [mainSquareA, mainSquareB]);
+  assert.deepEqual(fromWtSub.items.map((item) => item.path), [mainSquareB, mainSquareA]);
 
   // Hardlink in worktree .square/ pointing to mainSquareA deduplicates to the local relative path.
   const dupLinkRel = path.join('.square', 'alpha-link.square');
@@ -121,7 +122,7 @@ test('pure-fs git repo and worktree discovery finds main repo .square/ without c
   const relGitDir = path.relative(wtRel, path.join(mainRepo, '.git', 'worktrees', 'wt-rel'));
   fs.writeFileSync(path.join(wtRel, '.git'), `gitdir: ${relGitDir}\r\n`);
   const fromWtRel = await discover({ cwd: wtRel });
-  assert.deepEqual(fromWtRel.items.map((item) => item.path), [mainSquareA, mainSquareB]);
+  assert.deepEqual(fromWtRel.items.map((item) => item.path), [mainSquareB, mainSquareA]);
 
   // 4. Non-git directory MUST NOT climb up to a parent directory's .square/.
   const nonGitParent = path.join(root, 'plain-parent');
@@ -137,6 +138,46 @@ test('pure-fs git repo and worktree discovery finds main repo .square/ without c
   await createAt(path.join(worldRoot, '.keiyaku', 'ignored.square'));
   const withWorld = await discover({ cwd: wtRel }, { worldRoot });
   assert.deepEqual(withWorld.items.map((item) => item.path), [worldSquare]);
+});
+
+test('list orders most-recently-active squares first with deterministic path tie-breaking and safe after pagination', async (t) => {
+  const root = tempRoot(t);
+  await createAt(path.join(root, '.square', 'a-oldest.square'), undefined, 1_700_000_010);
+  await createAt(path.join(root, '.square', 'b-tie.square'), undefined, 1_700_000_020);
+  await createAt(path.join(root, '.square', 'a-tie.square'), undefined, 1_700_000_020);
+  await createAt(path.join(root, '.square', 'z-newest.square'), undefined, 1_700_000_030);
+
+  const all = await discover({ cwd: root });
+  assert.deepEqual(all.items.map((item) => item.path), [
+    path.join('.square', 'z-newest.square'),
+    path.join('.square', 'a-tie.square'),
+    path.join('.square', 'b-tie.square'),
+    path.join('.square', 'a-oldest.square'),
+  ]);
+
+  // Page 1 returns z-newest ahead of older a-* squares.
+  const p1 = await discover({ cwd: root }, { limit: 2 });
+  assert.deepEqual(p1.items.map((item) => item.path), [
+    path.join('.square', 'z-newest.square'),
+    path.join('.square', 'a-tie.square'),
+  ]);
+  assert.equal(p1.next, path.join('.square', 'a-tie.square'));
+  assert.equal(p1.remaining, 2);
+
+  // Page 2 resumes right after the listed cursor in recency order.
+  const p2 = await discover({ cwd: root }, { limit: 2, after: p1.next });
+  assert.deepEqual(p2.items.map((item) => item.path), [
+    path.join('.square', 'b-tie.square'),
+    path.join('.square', 'a-oldest.square'),
+  ]);
+  assert.equal(p2.remaining, 0);
+  assert.equal(p2.next, undefined);
+
+  // A vanished/unknown cursor terminates cleanly instead of looping or returning duplicates.
+  const vanished = await discover({ cwd: root }, { after: path.join('.square', 'vanished.square') });
+  assert.deepEqual(vanished.items, []);
+  assert.equal(vanished.remaining, 0);
+  assert.equal(vanished.next, undefined);
 });
 
 test('build inside .square/ auto-creates .square/.gitignore without overwriting existing files and reports discoverable: true', async (t) => {
@@ -220,8 +261,8 @@ test('build outside .square/ succeeds with discoverable: false and warns consist
 
   // list only sees the squares inside .square/, none of the outside ones.
   const listed = await discover({ cwd: root });
-  assert.deepEqual(listed.items.map((item) => item.path), [
+  assert.deepEqual(new Set(listed.items.map((item) => item.path)), new Set([
     path.join('.square', 'mcp-inside.square'),
     path.join('.square', 'pi-inside.square'),
-  ]);
+  ]));
 });

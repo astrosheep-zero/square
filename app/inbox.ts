@@ -4,7 +4,7 @@ import { nameKey, SquareError, type Owner } from '../core/model.js';
 import { checkControl, type OperationControl, type SquareLocation } from '../core/neutral.js';
 import { requireOwner } from '../core/runtime.js';
 import { canonicalPath } from '../storage/canonical-path.js';
-import { discoverSquares } from './list.js';
+import { discoverAllSquares } from './list.js';
 import { PAGE_CAP } from '../core/square-core.js';
 
 export interface InboxOptions {
@@ -24,26 +24,24 @@ export interface InboxResult {
 export async function sessionInboxCounts(input: { readonly owner: Owner; readonly cwd?: string }, signal?: AbortSignal): Promise<InboxMembershipSummary[]> {
   const root = path.resolve(input.cwd ?? process.cwd());
   const rows: InboxMembershipSummary[] = [];
-  let after: string | undefined;
-  do {
+  const seenLocations = new Set<string>();
+  const items = await discoverAllSquares(root, {}, { signal });
+  for (const item of items) {
     signal?.throwIfAborted();
-    const page = await discoverSquares(root, { limit: PAGE_CAP, ...(after === undefined ? {} : { after }) }, { signal });
-    for (const item of page.items) {
-      signal?.throwIfAborted();
-      const location = await canonicalPath(path.resolve(root, item.path));
-      const artifact = createArtifactPort(location, undefined, signal);
-      try {
-        rows.push(...(await artifact.read(facts => facts.seatsForOwner(input.owner)
-          .filter(seat => facts.participant(seat.participant)?.joined)
-          .map(seat => ({ name: seat.participant, squarePath: location,
-            pending: facts.directedCount(seat.participant, { unseenOnly: true, currentGeneration: true }) })), signal)).value);
-      } catch (error) {
-        if (signal?.aborted) throw signal.reason ?? error;
-        // Discovery candidates may disappear or become unreadable before this read.
-      } finally { await artifact.close(); }
-    }
-    after = page.next;
-  } while (after !== undefined);
+    const location = await canonicalPath(path.resolve(root, item.path));
+    if (seenLocations.has(location)) continue;
+    seenLocations.add(location);
+    const artifact = createArtifactPort(location, undefined, signal);
+    try {
+      rows.push(...(await artifact.read(facts => facts.seatsForOwner(input.owner)
+        .filter(seat => facts.participant(seat.participant)?.joined)
+        .map(seat => ({ name: seat.participant, squarePath: location,
+          pending: facts.directedCount(seat.participant, { unseenOnly: true, currentGeneration: true }) })), signal)).value);
+    } catch (error) {
+      if (signal?.aborted) throw signal.reason ?? error;
+      // Discovery candidates may disappear or become unreadable before this read.
+    } finally { await artifact.close(); }
+  }
   return rows;
 }
 

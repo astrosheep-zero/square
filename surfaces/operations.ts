@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { z } from 'zod/v4';
 import { attentionShape, body, buildShape, checkReplace, expressShape, historyShape, issueText, joinShape, listShape, location, muteShape,
   participant, perceiveShape, requiredParticipant, viewer, type AttentionInput, type ExpressInput, type PerceiveOptions } from '../core/operation-inputs.js';
@@ -13,7 +14,7 @@ import type { DiscoveryResult, ExpressResult, HistoryResult, JoinResult, Lifecyc
 export type Input = Record<string, unknown>;
 interface OperationText {
   build(result: Awaited<ReturnType<typeof buildSquare>>): string;
-  list(result: DiscoveryResult, options: { now: number }): string;
+  list(result: DiscoveryResult, options: { now: number; cwd?: string }): string;
   join(result: JoinResult): string;
   express(result: ExpressResult): string;
   perceive(result: PerceiveResult, options: PerceiveOptions, host?: StatusResult): string;
@@ -178,15 +179,18 @@ async function selectStatusViewer(
   return seats.length === 1 ? seats[0].name : undefined;
 }
 
+const listCwd = z.string().min(1).optional().describe('Directory to search for squares (defaults to the current workspace).');
+
 export const OPERATIONS: readonly Operation[] = [
-  operation('list', 'Find squares in .square/ (including the enclosing git repo or Keiyaku world). See your joined names and what is waiting for them.', listShape,
-  { location: false, group: 'host', aliases: ['ls'], fields: { after: { once: true, value: 'path' } } }, async (binding, options, control) => {
+  operation('list', 'Find squares in .square/ (including the enclosing git repo or Keiyaku world). See your joined names and what is waiting for them.', { ...listShape, cwd: listCwd },
+  { location: false, group: 'host', aliases: ['ls'], fields: { after: { once: true, value: 'path' }, cwd: { once: true, value: 'dir' } } }, async (binding, { cwd: requestedCwd, ...options }, control) => {
     let identity: ReturnType<Identity> = {};
     try { identity = binding.identity(); }
     catch (error) { if (binding.surface !== 'cli') throw error; }
-    const { cwd, ledgerLocation, clock } = binding;
+    const { cwd: bindingCwd, ledgerLocation, clock } = binding;
+    const cwd = requestedCwd === undefined ? bindingCwd : path.resolve(bindingCwd ?? process.cwd(), requestedCwd);
     const result = await binding.api.discover({ cwd }, { ...options, owner: identity.owner, worldRoot: discoveryWorldRoot(identity), ledgerLocation, clock }, control);
-    return binding.text.list(result, { now: clock() });
+    return binding.text.list(result, { now: clock(), cwd: requestedCwd === undefined ? undefined : cwd });
   }),
   // The dedicated CLI build keeps stdin and CLI-only --force.
   operation('build', 'Create a new square from Markdown without joining or replacing anything. Prefer .square/<name>.square so list discovers it.', buildShape,

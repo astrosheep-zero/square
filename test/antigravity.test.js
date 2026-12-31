@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { Square } from '../dist/api/square-api.js';
 import { runAntigravityHook } from '../dist/hosts/antigravity-hook.js';
 import { dispatchPostedCard } from '../dist/hosts/notifications.js';
@@ -278,4 +279,90 @@ test('Eligible Antigravity boundaries ensure the same session without redundant 
     await pre('should-not-register');
     assert.deepEqual(await ledger.session(owner), inactive);
   }
+});
+
+test('Antigravity MCP resolves workspace root via MCP roots/list when spawned outside the workspace', async t => {
+  const fixture = sandbox(t);
+  const { cwd: root, env } = fixture;
+  const pluginDir = path.join(root, 'plugin-install');
+  const workspaceA = path.join(root, 'workspace-a');
+  const workspaceB = path.join(root, 'workspace-b');
+  fs.mkdirSync(pluginDir, { recursive: true });
+  fs.mkdirSync(workspaceA, { recursive: true });
+  fs.mkdirSync(workspaceB, { recursive: true });
+  const squareA = await Square.build({ path: path.join(workspaceA, '.square', 'PUBLIC.square'), markdown: 'Workspace A', ledgerLocation: env.SQUARE_DELIVERY });
+  await squareA.close();
+  const squareB = await Square.build({ path: path.join(workspaceB, '.square', 'other.square'), markdown: 'Workspace B', ledgerLocation: env.SQUARE_DELIVERY });
+  await squareB.close();
+
+  let activeRoots = [{ uri: pathToFileURL(workspaceA).href, name: 'workspace-a' }];
+  const client = new Client({ name: 'square-antigravity-roots-test', version: '1.0.0' }, { capabilities: { roots: {} } });
+  client.setRequestHandler(ListRootsRequestSchema, () => ({ roots: activeRoots }));
+  t.after(() => client.close());
+  await client.connect(new StdioClientTransport({
+    command: process.execPath,
+    args: [cli, ...config.args],
+    cwd: pluginDir,
+    env: { ...env, ...config.env },
+  }));
+
+  const call = (name, args = {}) => client.callTool({ name, arguments: args, _meta: { [metaKey]: alice } });
+
+  // list discovers workspaceA/.square/PUBLIC.square even though server cwd is pluginDir.
+  const listedA = await call('list');
+  assert.equal(listedA.isError, undefined, listedA.content[0].text);
+  assert.match(listedA.content[0].text, /\.square\/PUBLIC\.square/);
+
+  // Relative single-square location resolves against workspaceA, not pluginDir.
+  const joinedA = await call('join', { location: '.square/PUBLIC.square', as: 'Scout' });
+  assert.equal(joinedA.isError, undefined, joinedA.content[0].text);
+  assert.equal(fs.existsSync(path.join(pluginDir, '.square')), false);
+
+  // Switching workspace roots on the same live server immediately shifts discovery.
+  activeRoots = [{ uri: pathToFileURL(workspaceB).href, name: 'workspace-b' }];
+  const listedB = await call('list');
+  assert.equal(listedB.isError, undefined, listedB.content[0].text);
+  assert.match(listedB.content[0].text, /\.square\/other\.square/);
+  assert.doesNotMatch(listedB.content[0].text, /PUBLIC\.square/);
+
+  // Multi-root workspaces refuse ambiguous relative calls instead of guessing root[0],
+  // while explicit absolute cwd / location and whole-ledger mute still succeed.
+  activeRoots = [
+    { uri: pathToFileURL(workspaceB).href, name: 'workspace-b' },
+    { uri: pathToFileURL(workspaceA).href, name: 'workspace-a' },
+  ];
+  const ambiguousList = await call('list');
+  assert.equal(ambiguousList.isError, true);
+  assert.match(ambiguousList.content[0].text, /multiple workspace roots/i);
+  const ambiguousJoin = await call('join', { location: '.square/PUBLIC.square', as: 'Ambiguous' });
+  assert.equal(ambiguousJoin.isError, true);
+  assert.match(ambiguousJoin.content[0].text, /multiple workspace roots/i);
+
+  const olderPath = path.join(workspaceA, '.square', 'older.square');
+  const older = await Square.build({ path: olderPath, markdown: 'Older square', ledgerLocation: env.SQUARE_DELIVERY });
+  await older.close();
+  fs.utimesSync(olderPath, 1_700_000_000, 1_700_000_000);
+  const after = '.square/PUBLIC.square';
+  fs.utimesSync(path.join(workspaceA, after), 1_700_000_001, 1_700_000_001);
+
+  const first = await call('list', { cwd: workspaceA, limit: 1 });
+  assert.equal(first.isError, undefined, first.content[0].text);
+  assert.match(first.content[0].text, /^.+ \.square\/PUBLIC\.square ·/m);
+  assert.ok(first.content[0].text.includes(`· 1 more square — use list with cwd ${workspaceA} and after ${after}`), first.content[0].text);
+  assert.doesNotMatch(first.content[0].text, /older\.square/);
+
+  const second = await call('list', { cwd: workspaceA, after });
+  assert.equal(second.isError, undefined, second.content[0].text);
+  assert.match(second.content[0].text, /\.square\/older\.square/);
+  assert.doesNotMatch(second.content[0].text, /PUBLIC\.square/);
+  const explicitStatus = await call('status', { location: path.join(workspaceA, after) });
+  assert.equal(explicitStatus.isError, undefined, explicitStatus.content[0].text);
+  const ledgerMute = await call('mute', { duration: 'off' });
+  assert.equal(ledgerMute.isError, undefined, ledgerMute.content[0].text);
+
+  // Zero local roots refuses bare list instead of silently scanning pluginDir.
+  activeRoots = [];
+  const emptyRootsList = await call('list');
+  assert.equal(emptyRootsList.isError, true);
+  assert.match(emptyRootsList.content[0].text, /no local workspace root/i);
 });

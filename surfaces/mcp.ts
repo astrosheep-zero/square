@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod/v4';
@@ -9,7 +11,7 @@ import { SQUARE_IDENTITY } from '../hosts/identity.js';
 import { deliveryLedgerLocation, harnessOwner, type Owner } from '../api/square-api.js';
 import { antigravityIdentity, resolveParticipantIdentity, type AkumaActor } from '../hosts/participant-identity.js';
 import type { SquareAtInput } from '../api/types.js';
-import type { WakeAddress } from '../core/model.js';
+import { SquareError, type WakeAddress } from '../core/model.js';
 
 /** Each tool call chooses its square and owns its connection lifetime. */
 export interface SquareMcpOptions extends Omit<SquareAtInput, 'path'> {
@@ -20,6 +22,47 @@ export interface SquareMcpOptions extends Omit<SquareAtInput, 'path'> {
   readonly dedicatedActor?: AkumaActor;
 }
 export type SquareMcpServer = Server;
+
+async function resolveAntigravityCwd(
+  server: Server,
+  toolName: string,
+  args: Record<string, unknown>,
+  fallbackCwd: string | undefined,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  const coordinate = toolName === 'list' ? 'cwd' : 'location';
+  if (toolName === 'list' && typeof args.cwd === 'string' && path.isAbsolute(args.cwd)) return args.cwd;
+  if (toolName === 'mute' && args.location === undefined) return fallbackCwd;
+  if (toolName !== 'list' && typeof args.location === 'string' && path.isAbsolute(args.location)) return fallbackCwd;
+  if (!server.getClientCapabilities()?.roots) return fallbackCwd;
+  let roots: { uri: string }[];
+  try {
+    ({ roots } = await server.listRoots({}, signal ? { signal } : undefined));
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason ?? error;
+    throw new SquareError('invalid_args', `Antigravity could not resolve the workspace root; pass an explicit absolute ${coordinate}.`);
+  }
+  const localRoots: string[] = [];
+  for (const root of roots) {
+    try {
+      const resolved = fileURLToPath(root.uri);
+      if (!localRoots.includes(resolved)) localRoots.push(resolved);
+    } catch {
+      // Non-local root URIs cannot supply a filesystem coordinate.
+    }
+  }
+  if (localRoots.length === 1) return localRoots[0];
+  if (localRoots.length > 1) {
+    throw new SquareError(
+      'invalid_args',
+      `Antigravity exposed multiple workspace roots (${localRoots.join(', ')}); pass an explicit absolute ${coordinate}.`,
+    );
+  }
+  throw new SquareError(
+    'invalid_args',
+    `Antigravity reported no local workspace root; pass an explicit absolute ${coordinate}.`,
+  );
+}
 
 export function createSquareMcpServer(options: SquareMcpOptions): SquareMcpServer {
   const { owner: configuredOwner, wakeAddress, dedicatedActor, ...resourceOptions } = options;
@@ -45,7 +88,8 @@ export function createSquareMcpServer(options: SquareMcpOptions): SquareMcpServe
             baseEnv,
           );
           if (identity === undefined) throw new Error('Square MCP requires a valid Antigravity conversation UUID in request metadata (antigravity.google/conversation_id).');
-          return { identity, cwd: resourceOptions.cwd, ledgerLocation, clock };
+          const cwd = await resolveAntigravityCwd(server, tool.name, params.arguments ?? {}, resourceOptions.cwd, extra.signal);
+          return { identity, cwd, ledgerLocation, clock };
         }
         const threadId = extra._meta?.threadId;
         const opencodeSessionId = extra._meta?.['ai.opencode/sessionID'];
