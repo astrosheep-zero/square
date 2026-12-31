@@ -1,4 +1,5 @@
-import { DeliveryLedger } from '../ledger/delivery-ledger.js';
+import { DeliveryLedger, type DeliveryRoute } from '../ledger/delivery-ledger.js';
+import { ensureDeliverySession } from '../ledger/session-lifecycle.js';
 import { truncateChars } from '../core/neutral.js';
 import type { Owner } from '../core/owner.js';
 
@@ -30,10 +31,11 @@ export async function presentPendingAtBoundary<T>(
   present: (context: string) => T | Promise<T>,
   env: NodeJS.ProcessEnv = process.env,
   signal?: AbortSignal,
+  ensure?: { route: DeliveryRoute | undefined },
 ): Promise<T | undefined> {
   const ledger = await DeliveryLedger.open({ location: env.SQUARE_DELIVERY, signal });
   try {
-    const session = await ledger.session(owner, signal);
+    const session = ensure ? await ensureDeliverySession(ledger, owner, ensure.route, signal) : await ledger.session(owner, signal);
     if (!session || session.state !== 'attached' || signal?.aborted) return undefined;
     const claim = await ledger.claimPresentation(owner, { generation: session.generation, budgetChars: CONTEXT_MAX - deliveryFrameOverhead({ tagged: true }), signal });
     if (!claim) return undefined;

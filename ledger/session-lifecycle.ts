@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { DeliveryLedger, deliveryLedgerLocation, type DeliveryRoute, type DeliverySession } from './delivery-ledger.js';
 import type { Owner } from '../core/owner.js';
 
@@ -10,6 +11,23 @@ export function isProducerDispatchRoute(route: DeliveryRoute): boolean {
 
 function openLedger(env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<DeliveryLedger> {
   return DeliveryLedger.open({ location: deliveryLedgerLocation(env), signal });
+}
+
+/** Register an absent owner or ensure one route without rotating or reviving its session. */
+export async function ensureDeliverySession(ledger: DeliveryLedger, owner: Owner, route?: DeliveryRoute, signal?: AbortSignal): Promise<Pick<DeliverySession, 'state' | 'generation' | 'routes'> | false> {
+  let current = await ledger.session(owner, signal);
+  if (!current) {
+    const attached = await ledger.attach({ owner, expectedGeneration: null, routes: route ? [route] : [] }, signal);
+    if (attached) return attached;
+    current = await ledger.session(owner, signal);
+  }
+  if (current?.state !== 'attached') return false;
+  if (!route) return current;
+  const registered = current.routes.find(candidate => candidate.kind === route.kind);
+  if (registered && isDeepStrictEqual(registered.address, route.address)) return current;
+  const routes = [...current.routes.filter(candidate => candidate.kind !== route.kind), route];
+  return await ledger.updateRoutes({ owner, generation: current.generation, routes }, signal)
+    && { state: current.state, generation: current.generation, routes };
 }
 
 /** Rotate the captured session generation; omitted routes retain its registrations. */

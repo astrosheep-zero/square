@@ -1,18 +1,20 @@
 import { presentPendingAtBoundary } from './boundary-presentation.js';
-import { antigravityOwner } from './participant-identity.js';
-import type { Owner } from '../core/owner.js';
+import { antigravityIdentity } from './participant-identity.js';
 
 export type AntigravityBoundary = 'pre-invocation' | 'stop';
 const HOOK_BUDGET_MS = 2000;
 
-function eligibleOwner(boundary: AntigravityBoundary, text: string): Owner | undefined {
-  let input: { conversationId?: unknown; fullyIdle?: unknown; terminationReason?: unknown } | null;
+function eligibleIdentity(boundary: AntigravityBoundary, text: string, env: NodeJS.ProcessEnv) {
+  let input: Record<string, unknown> | null;
   try { input = JSON.parse(text); } catch { return; }
   if (!input || typeof input !== 'object') return;
-  const { conversationId, fullyIdle, terminationReason } = input;
+  const { conversationId, rootConversationId, parentConversationId, fullyIdle, terminationReason } = input;
   // The CLI reports NO_TOOL_CALL; the hooks reference calls this model_stop.
   if (boundary === 'stop' && (fullyIdle !== true || (terminationReason !== 'NO_TOOL_CALL' && terminationReason !== 'model_stop'))) return;
-  return antigravityOwner(conversationId);
+  const rootId = typeof parentConversationId === 'string' && parentConversationId ? undefined
+    : typeof rootConversationId === 'string' && rootConversationId ? rootConversationId
+      : env.ANTIGRAVITY_ROOT_CONVERSATION_ID?.trim() || undefined;
+  return antigravityIdentity(conversationId, rootId, env);
 }
 
 /** The sink must confirm its write before the shared receiver confirms presentation. */
@@ -27,11 +29,11 @@ export async function runAntigravityHook(boundary: AntigravityBoundary, input: s
   };
   try {
     try {
-      const owner = eligibleOwner(boundary, input);
-      if (owner !== undefined) {
-        await presentPendingAtBoundary(owner, context => write(boundary === 'pre-invocation'
+      const identity = eligibleIdentity(boundary, input, env);
+      if (identity !== undefined) {
+        await presentPendingAtBoundary(identity.owner, context => write(boundary === 'pre-invocation'
           ? { injectSteps: [{ systemMessage: { systemMessage: context } }] }
-          : { decision: 'continue', reason: context }), env, AbortSignal.timeout(HOOK_BUDGET_MS));
+          : { decision: 'continue', reason: context }), env, AbortSignal.timeout(HOOK_BUDGET_MS), { route: identity.wakeAddress });
       }
     } finally {
       // Once stdout was attempted, even an uncertain write must never be followed by another result.

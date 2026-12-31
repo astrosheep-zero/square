@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { DeliveryLedger, type DeliveryRoute, type HandoffResult } from '../ledger/delivery-ledger.js';
-import { isProducerDispatchRoute } from '../ledger/session-lifecycle.js';
+import { ensureDeliverySession, isProducerDispatchRoute } from '../ledger/session-lifecycle.js';
 import { retainDeliveryLedger } from '../ledger/delivery-lifetime.js';
 import type { CardPresentation } from '../plugins/paseo/shared/card-presentation.js';
 import { coreDone } from '../core/decisions.js';
@@ -137,15 +137,8 @@ export async function ensureInitialDeliverySession(owner: Seat['owner'], route: 
   requireFiniteClock(clock);
   const ledger = await openLedger(ledgerLocation, clock, signal);
   try {
-    const current = await ledger.session(owner, signal);
-    if (!current) {
-      const attached = await ledger.attach({ owner, expectedGeneration: null, routes: route ? [route] : [] }, signal);
-      return attached && notificationMode(attached.routes);
-    }
-    if (current.state !== 'attached') return false;
-    if (!route) return notificationMode(current.routes);
-    const routes = [...current.routes.filter(candidate => candidate.kind !== route.kind), route];
-    return await ledger.updateRoutes({ owner, generation: current.generation, routes }, signal) && notificationMode(routes);
+    const session = await ensureDeliverySession(ledger, owner, route, signal);
+    return session && notificationMode(session.routes);
   } finally { await ledger.close(); }
 }
 /** Called only by privileged mutations. Sandbox lease/ACK/selection never enters here. */
