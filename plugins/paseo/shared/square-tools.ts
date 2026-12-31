@@ -14,6 +14,7 @@ const expressInputSchema = z.object({
 
 export const squareOutgoingSchema = expressInputSchema.extend({
   status: toolStatusSchema,
+  ref: z.string().optional(),
   error: z.string().optional(),
 });
 export type SquareOutgoing = z.output<typeof squareOutgoingSchema>;
@@ -102,12 +103,30 @@ function unindentActivityBody(lines: readonly string[]): string {
   return lines.map(line => (line.startsWith("  ") ? line.slice(2) : line)).join("\n").trimEnd();
 }
 
+function stripTerminalStyle(text: string): string {
+  return text.replace(/\x1b\[[0-9;]*m/g, "").replace(/\r\n/g, "\n");
+}
+
+function expressReceiptRef(text: string): string | undefined {
+  // Only the first nonblank body line can be a receipt, never a later preview.
+  let mayHaveHeader = true;
+  for (const line of stripTerminalStyle(text).split("\n")) {
+    if (!line.trim()) continue;
+    if (mayHaveHeader && /^· [^\n]+ — \d+ in the square$/u.test(line)) {
+      mayHaveHeader = false;
+      continue;
+    }
+    return /^(?:● (?:you walk over to .+|structured activity lands|your gesture lands|your words land)|○ already landed) — (act\/(?:0|[1-9]\d*))(?:\s+·|$)/u.exec(line)?.[1];
+  }
+  return undefined;
+}
+
 export function parsePerceiveOutput(rawText: string): Pick<
   SquarePerceive,
   "rows" | "summary" | "quietLabel" | "stopNotice" | "remaining"
 > {
   // Strip terminal ANSI sequences when CLI/TTY output is replayed through a tool adapter.
-  const cleaned = rawText.replace(/\x1b\[[0-9;]*m/g, "").replace(/\r\n/g, "\n").trim();
+  const cleaned = stripTerminalStyle(rawText).trim();
   if (!cleaned) return { rows: [] };
 
   const rows: PerceiveRow[] = [];
@@ -243,11 +262,13 @@ export function parseSquareTool(item: unknown): ParsedSquareTool | undefined {
   if (verb === "express") {
     const input = expressInputSchema.safeParse(detail.input);
     if (!input.success) return undefined;
+    const ref = mappedStatus === "ok" && env.text ? expressReceiptRef(env.text) : undefined;
     return {
       kind: "outgoing",
       outgoing: {
         ...input.data,
         status: mappedStatus,
+        ...(ref !== undefined ? { ref } : {}),
         ...(diagnostic !== undefined ? { error: diagnostic } : {}),
       },
     };

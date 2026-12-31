@@ -15,14 +15,16 @@ import {
   type Typography,
 } from "@astrosheep/paseo-ui/theme";
 import { formatHandle, shortOrigin, timeLabel } from "../shared/card-format";
-import { squaresHistoryRpc, squaresLeaveRpc, squaresSendRpc, squaresWatchSub } from "../shared/viewer-rpc";
+import { squaresHistoryRpc, squaresLeaveRpc, squaresSendRpc, squaresWatchSub, type HistoryPage } from "../shared/viewer-rpc";
 import {
   appendLiveActivity,
   applyMentionCompletion,
   applySnapshot,
   buildViewerStream,
   computeKeyboardOverlap,
+  draftHasStandingMention,
   findActiveMention,
+  formatViewerTransition,
   inferCursorAfterEdit,
   prependOlderPage,
   rankMentionCandidates,
@@ -453,6 +455,17 @@ function MentionAutocomplete({
   );
 }
 
+interface SearchState {
+  text: string;
+  author?: string;
+  loading: boolean;
+  page?: HistoryPage;
+  error?: string;
+}
+
+const emptySearch: SearchState = { text: "", loading: false };
+type SetSearchTimer = typeof setTimeout;
+
 export function SquareViewer({
   squarePath,
   cwd,
@@ -476,6 +489,12 @@ export function SquareViewer({
   const [pageError, setPageError] = useState("");
   const [unreadNew, setUnreadNew] = useState(0);
   const [showContext, setShowContext] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
+  const [search, setSearch] = useState(emptySearch);
+  const searchSeq = useRef(0);
+  const searchTimer = useRef<ReturnType<SetSearchTimer> | undefined>(undefined);
+  const searchButton = useRef<View>(null);
+  const filtered = showSearch && Boolean(search.text.trim() || search.author);
   const [viewerWidth, setViewerWidth] = useState(layout.compact ? 360 : 720);
   const [activeFocusId, setActiveFocusId] = useState(focusId);
   const [seekSeq, setSeekSeq] = useState(0);
@@ -496,6 +515,7 @@ export function SquareViewer({
   const rootBoxRef = useRef({ width: 0, height: 0 });
   const keyboardStateRef = useRef<KeyboardState>({ status: "unknown" });
   const inputFocusedRef = useRef(false);
+  const searchFocusedRef = useRef(false);
   const keyboardMeasureSeq = useRef(0);
   const composerEditSeq = useRef(0);
   const draftRef = useRef("");
@@ -527,9 +547,21 @@ export function SquareViewer({
     activeSeek.current = { token: activeSeek.current.token + 1, id: "", settled: false, until: 0 };
   }, []);
 
+  const hasFocusedInput = useCallback(() => inputFocusedRef.current || searchFocusedRef.current, []);
+
+  const clearKeyboardInset = useCallback(() => {
+    keyboardMeasureSeq.current += 1;
+    setKeyboardInset(0);
+  }, []);
+
+  const blurSearchInput = useCallback(() => {
+    searchFocusedRef.current = false;
+    if (!hasFocusedInput()) clearKeyboardInset();
+  }, [clearKeyboardInset, hasFocusedInput]);
+
   const syncKeyboardInset = useCallback(() => {
     const seq = ++keyboardMeasureSeq.current;
-    if (platform === "web" || !inputFocusedRef.current) {
+    if (platform === "web" || !hasFocusedInput()) {
       setKeyboardInset(prev => (prev === 0 ? prev : 0));
       return;
     }
@@ -544,7 +576,7 @@ export function SquareViewer({
     const node = rootRef.current;
     if (node && typeof node.measureInWindow === "function") {
       node.measureInWindow((_x, y, _w, height) => {
-        if (keyboardMeasureSeq.current !== seq || !inputFocusedRef.current) return;
+        if (keyboardMeasureSeq.current !== seq || !hasFocusedInput()) return;
         const state = keyboardStateRef.current;
         const latest = state.status === "shown" ? state.frame : state.status === "unknown" ? frame : null;
         if (!latest) return;
@@ -555,7 +587,7 @@ export function SquareViewer({
     }
     const next = computeKeyboardOverlap(null, frame);
     setKeyboardInset(prev => (Math.abs(prev - next) <= 1 ? prev : next));
-  }, [platform]);
+  }, [hasFocusedInput, platform]);
 
   useEffect(() => {
     if (platform === "web") return;
@@ -563,8 +595,7 @@ export function SquareViewer({
       const coords = event?.endCoordinates;
       if (!coords || coords.height <= 0) {
         keyboardStateRef.current = { status: "hidden" };
-        keyboardMeasureSeq.current += 1;
-        setKeyboardInset(prev => (prev === 0 ? prev : 0));
+        clearKeyboardInset();
         return;
       }
       keyboardStateRef.current = {
@@ -575,8 +606,7 @@ export function SquareViewer({
     };
     const onHide = () => {
       keyboardStateRef.current = { status: "hidden" };
-      keyboardMeasureSeq.current += 1;
-      setKeyboardInset(prev => (prev === 0 ? prev : 0));
+      clearKeyboardInset();
     };
     const subscriptions =
       platform === "ios"
@@ -595,7 +625,7 @@ export function SquareViewer({
       keyboardMeasureSeq.current += 1;
       for (const sub of subscriptions) sub.remove();
     };
-  }, [platform, syncKeyboardInset]);
+  }, [clearKeyboardInset, platform, syncKeyboardInset]);
 
   const scrollToKnownRow = useCallback((id: string, animated: boolean) => {
     const token = activeSeek.current.token;
@@ -640,19 +670,61 @@ export function SquareViewer({
     if (!scrollToKnownRow(id, false)) setSeekSeq(value => value + 1);
   }, [scrollToKnownRow]);
 
-  useEffect(() => {
-    setActiveFocusId(focusId);
-    activeSeek.current = { token: activeSeek.current.token + 1, id: focusId ?? "", settled: false, until: 0 };
-    if (focusId) {
-      viewport.current.pinned = false;
-      viewport.current.repinning = false;
-      if (!scrollToKnownRow(focusId, false)) {
-        setSeekSeq(value => value + 1);
-      }
-    }
-  }, [focusKey, focusId, scrollToKnownRow]);
-
   const history = useRpc(squaresHistoryRpc);
+  const requestMatches = async (seq: number, text: string, author?: string, previous?: HistoryPage) => {
+    try {
+      const page = await history({
+        path: squarePath, cwd, before: previous?.oldestId,
+        search: text.trim() || undefined, from: author ? [author] : undefined,
+      });
+      if (searchSeq.current !== seq) return;
+      setSearch(current => ({ ...current, loading: false, page: previous ? prependOlderPage(previous, page) : page }));
+    } catch (error) {
+      if (searchSeq.current !== seq) return;
+      setSearch(current => ({ ...current, loading: false, error: error instanceof Error ? error.message : String(error) }));
+    }
+  };
+
+  const invalidateSearch = useCallback(() => {
+    clearTimeout(searchTimer.current);
+    return ++searchSeq.current;
+  }, []);
+
+  const updateSearch = (text: string, author?: string, debounce = false) => {
+    // Fence in-flight pages immediately, even while the next text query is debouncing.
+    const seq = invalidateSearch();
+    const loading = Boolean(text.trim() || author);
+    setSearch({ text, author, loading });
+    if (!loading) return;
+    if (debounce) searchTimer.current = setTimeout(() => void requestMatches(seq, text, author), 250);
+    else void requestMatches(seq, text, author);
+  };
+
+  const closeSearch = useCallback(() => {
+    invalidateSearch();
+    blurSearchInput();
+    setShowSearch(false);
+    setSearch(emptySearch);
+  }, [blurSearchInput, invalidateSearch]);
+
+  useEffect(() => {
+    if (focusId) {
+      closeSearch();
+      seekToActivity(focusId);
+    } else {
+      setActiveFocusId(undefined);
+      activeSeek.current = { token: activeSeek.current.token + 1, id: "", settled: false, until: 0 };
+    }
+  }, [focusKey, focusId, closeSearch, seekToActivity]);
+
+  useEffect(() => () => { invalidateSearch(); }, [invalidateSearch]);
+
+  const loadOlderMatches = () => {
+    if (search.loading || !search.page?.hasMore || !search.page.oldestId) return;
+    setSearch(current => ({ ...current, loading: true, error: undefined }));
+    void requestMatches(++searchSeq.current, search.text, search.author, search.page);
+  };
+
   const sendMessage = useRpc(squaresSendRpc);
   const leaveSquare = useRpc(squaresLeaveRpc);
   const subscription = useSubscription(squaresWatchSub, { path: squarePath, cwd }, event => {
@@ -704,6 +776,10 @@ export function SquareViewer({
 
   const stream = useMemo(() => (state ? buildViewerStream(state.activities) : []), [state]);
   const participants = state?.participants;
+  const speakers = useMemo(() => (participants ?? []).filter(p => p.presence !== "never-joined")
+    .map(p => p.name).sort((a, b) => a.localeCompare(b)), [participants]);
+  const standingMentionNames = useMemo(() => rankMentionCandidates(participants ?? [], "").map(({ name }) => name), [participants]);
+  const reachCue = draft.trim().length > 0 && !replyTarget && !draftHasStandingMention(draft, standingMentionNames);
   const humanStanding = Boolean(state?.humanStanding);
 
   const activeMention = useMemo(
@@ -852,8 +928,24 @@ export function SquareViewer({
       : subscription.status === "live" && state
         ? "live"
         : "connecting";
-  const roster = state ? viewerPresence(state, Boolean(contextLines?.length)) : undefined;
+  const context = state?.context ?? contextLines;
+  const roster = state ? viewerPresence(state, Boolean(context?.length)) : undefined;
+  const hasDrawerInfo = roster?.hasDrawerInfo ?? Boolean(context?.length);
   const now = Date.now();
+
+  const escapeSearch = (event: {
+    key?: string;
+    nativeEvent: { key?: string; isComposing?: boolean; keyCode?: number };
+    preventDefault(): void;
+    stopPropagation(): void;
+  }) => {
+    const { key, isComposing, keyCode } = event.nativeEvent;
+    if ((event.key ?? key) !== "Escape" || isComposing || keyCode === 229) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeSearch();
+    searchButton.current?.focus();
+  };
 
   return (
     <View
@@ -868,7 +960,7 @@ export function SquareViewer({
         if (changed) {
           rootBoxRef.current = { width: nextWidth, height: nextHeight };
           setViewerWidth(prev => (Math.abs(prev - nextWidth) <= 1 ? prev : nextWidth));
-          if (platform !== "web" && inputFocusedRef.current && keyboardStateRef.current.status !== "hidden") {
+          if (platform !== "web" && hasFocusedInput() && keyboardStateRef.current.status !== "hidden") {
             syncKeyboardInset();
           }
         }
@@ -924,10 +1016,21 @@ export function SquareViewer({
               {twoColumn && state.hardCap !== null ? ` · cap ${state.hardCap}` : ""}
             </Text>
           )}
+          <Pressable
+            ref={searchButton}
+            accessibilityRole="button"
+            accessibilityLabel={showSearch ? "Close search" : "Search"}
+            accessibilityState={{ expanded: showSearch }}
+            onPress={() => showSearch ? closeSearch() : setShowSearch(true)}
+            hitSlop={hitSlop}
+            style={({ pressed }) => ({ paddingHorizontal: 4, opacity: pressed ? 0.65 : 1 })}
+          >
+            <Icon name={showSearch ? "X" : "Search"} size={14} color={showSearch ? colors.accent : palette.faint} />
+          </Pressable>
           <PresenceMark kind={statusKind} palette={palette} liveColor={colors.statusSuccess} />
         </View>
 
-        {roster && (
+        {(roster || hasDrawerInfo) && (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
             <ScrollView
               horizontal
@@ -936,19 +1039,19 @@ export function SquareViewer({
               style={{ flex: 1, minWidth: 0 }}
               contentContainerStyle={{ alignItems: "center", gap: twoColumn ? 13 : 10 }}
             >
-              {roster.activeHere.length === 0 ? (
+              {roster?.activeHere.length === 0 ? (
                 <Text style={{ ...type.sm, color: palette.faint }}>nobody active right now</Text>
               ) : (
-                roster.activeHere.map(person => (
+                roster?.activeHere.map(person => (
                   <RosterMention key={person.name} person={person} onMention={insertMention} palette={palette} type={type} />
                 ))
               )}
             </ScrollView>
 
-            {roster.hasDrawerInfo ? (
+            {hasDrawerInfo ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`Square context, ${roster.summary}`}
+                accessibilityLabel={roster ? `Square context, ${roster.summary}` : "Square context"}
                 accessibilityState={{ expanded: showContext }}
                 hitSlop={hitSlop}
                 onPress={() => setShowContext(value => !value)}
@@ -960,16 +1063,16 @@ export function SquareViewer({
                   opacity: pressed ? 0.65 : 1,
                 })}
               >
-                <Text style={{ ...type.monoSm, color: palette.faint }}>{roster.summary}</Text>
+                <Text style={{ ...type.monoSm, color: palette.faint }}>{roster?.summary ?? "Context"}</Text>
                 <Icon name={showContext ? "ChevronUp" : "ChevronDown"} size={11} color={palette.faint} />
               </Pressable>
             ) : (
-              <Text style={{ ...type.monoSm, color: palette.faint, flexShrink: 0 }}>{roster.summary}</Text>
+              <Text style={{ ...type.monoSm, color: palette.faint, flexShrink: 0 }}>{roster?.summary}</Text>
             )}
           </View>
         )}
 
-        {showContext && roster?.hasDrawerInfo && (
+        {showContext && hasDrawerInfo && (
           <View
             style={{
               paddingTop: 6,
@@ -978,12 +1081,16 @@ export function SquareViewer({
               gap: 4,
             }}
           >
-            {!!contextLines?.length && (
-              <Text selectable style={{ ...type.sm, color: colors.foregroundMuted }}>
-                {contextLines.join("\n")}
-              </Text>
+            {!!context?.length && (
+              <MarkdownBlock
+                text={context.join("\n")}
+                tokens={squareMarkdownTokens(palette)}
+                type={type}
+                prose="sm"
+                overrides={squareMarkdownOverrides(palette)}
+              />
             )}
-            {([["idle", roster.lingering], ["away", roster.away]] as const).map(([label, people]) => people.length > 0 && (
+            {roster && ([["idle", roster.lingering], ["away", roster.away]] as const).map(([label, people]) => people.length > 0 && (
               <View key={label} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <Text style={{ ...type.monoSm, color: palette.faint }}>{label}:</Text>
                 <ScrollView
@@ -999,7 +1106,7 @@ export function SquareViewer({
                 </ScrollView>
               </View>
             ))}
-            {(state?.hardCap != null || state?.throttlePerMinute !== undefined || roster.departed.length > 0) && (
+            {roster && (state?.hardCap != null || state?.throttlePerMinute !== undefined || roster.departed.length > 0) && (
               <Text style={{ ...type.monoSm, color: palette.faint }}>
                 {[
                   state?.hardCap != null ? `cap ${state.hardCap}` : undefined,
@@ -1012,6 +1119,77 @@ export function SquareViewer({
         )}
       </View>
 
+      {showSearch && (
+        <View
+          {...(platform === "web" ? { onKeyDown: escapeSearch } : {})}
+          style={{
+            backgroundColor: colors.surface1, borderBottomWidth: hairlineWidth, borderBottomColor: palette.divider,
+            paddingHorizontal: padX, paddingVertical: 6, gap: 5,
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Icon name="Search" size={13} color={palette.faint} />
+            <TextInput
+              autoFocus={platform === "web"}
+              accessibilityLabel="Search square activity"
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+              value={search.text}
+              onChangeText={text => updateSearch(text, search.author, true)}
+              onFocus={() => {
+                searchFocusedRef.current = true;
+                syncKeyboardInset();
+              }}
+              onBlur={blurSearchInput}
+              onKeyPress={platform === "web" ? escapeSearch : undefined}
+              placeholder="Search text, /regex/, or act/N…"
+              placeholderTextColor={palette.faint}
+              style={{ ...type.sm, color: colors.foreground, flex: 1, minWidth: 0, paddingVertical: 3 }}
+            />
+            {!!search.text && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear search text"
+                hitSlop={hitSlop}
+                onPress={() => updateSearch("", search.author)}
+              >
+                <Icon name="X" size={13} color={palette.faint} />
+              </Pressable>
+            )}
+          </View>
+          {speakers.length > 0 && (
+            <ScrollView
+              horizontal
+              {...(platform === "web" ? {} : { keyboardShouldPersistTaps: "handled" as const })}
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ alignItems: "center", gap: 5 }}
+            >
+              {speakers.map(name => {
+                const selected = search.author === name;
+                return (
+                  <Pressable
+                    key={name}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Filter by ${formatHandle(name)}`}
+                    accessibilityState={{ selected }}
+                    onPress={() => updateSearch(search.text, selected ? undefined : name)}
+                    style={[
+                      chipStyle,
+                      !selected && { backgroundColor: colors.surface0, borderColor: palette.divider },
+                    ]}
+                  >
+                    <Text style={{ ...type.monoSm, color: selected ? colors.accent : colors.foregroundMuted }}>
+                      {formatHandle(name)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          )}
+        </View>
+      )}
+
       {subscription.status === "error" && (
         <Text selectable style={{ ...type.sm, paddingHorizontal: padX, paddingVertical: 10, color: colors.statusDanger }}>
           {subscription.error.message}
@@ -1022,7 +1200,10 @@ export function SquareViewer({
       {state && (
         <ScrollView
           ref={scroll}
-          style={{ flex: 1 }}
+          // Keep the live list mounted at its current scroll position behind filtered results.
+          aria-hidden={filtered}
+          pointerEvents={filtered ? "none" : "auto"}
+          style={{ flex: 1, ...(platform === "web" && filtered ? { visibility: "hidden" as const } : {}) }}
           scrollEventThrottle={32}
           onScrollBeginDrag={beginManualScroll}
           onTouchStart={beginManualScroll}
@@ -1299,7 +1480,59 @@ export function SquareViewer({
         </ScrollView>
       )}
 
-      {unreadNew > 0 && !mentionMenuOpen && (
+      {filtered && (
+        <ScrollView
+          style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, backgroundColor: colors.surface0 }}
+          {...(platform === "web" ? {} : { keyboardShouldPersistTaps: "handled" as const })}
+        >
+          <View style={{ maxWidth: 820, width: "100%", alignSelf: "center", paddingHorizontal: padX, paddingVertical: 8 }}>
+            <Text accessibilityLiveRegion="polite" style={{ ...type.monoSm, color: palette.faint, paddingVertical: 4 }}>
+              {search.page ? (search.page.totalMatches === 0 ? "No matches" :
+                `${search.page.totalMatches} ${search.page.totalMatches === 1 ? "match" : "matches"}`) :
+                search.loading ? "Searching…" : "Search"}
+            </Text>
+            {!!search.error && <Text selectable style={{ ...type.sm, color: colors.statusDanger }}>{search.error}</Text>}
+            {search.page?.hasMore && (
+              <Pressable
+                accessibilityRole="button"
+                onPress={loadOlderMatches}
+                disabled={search.loading}
+                hitSlop={hitSlop}
+                style={{ alignSelf: "center", paddingVertical: 7 }}
+              >
+                <Text style={{ ...type.monoSm, color: colors.foregroundMuted }}>
+                  {search.loading ? "Loading older matches…" : "↑ Load older matches"}
+                </Text>
+              </Pressable>
+            )}
+            {search.page?.activities.map(row => (
+              <View key={row.id} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8,
+                paddingVertical: 7, borderTopWidth: hairlineWidth, borderTopColor: palette.divider }}>
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Text numberOfLines={1} style={{ ...type.sm, fontWeight: fontWeights.semibold, color: palette.name }}>
+                    {formatHandle(row.actor)}
+                    <Text style={{ ...type.monoSm, color: palette.faint }}> · {timeLabel(row.at, now, true)}</Text>
+                  </Text>
+                  <Text numberOfLines={2} style={{ ...type.sm, color: colors.foregroundMuted }}>
+                    {singleLineSnippet(row.body, 220) ?? (row.kind === "say" ? "Structured activity" : formatViewerTransition(row))}
+                  </Text>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Jump to ${row.id}`}
+                  style={chipStyle}
+                  hitSlop={hitSlop}
+                  onPress={() => { closeSearch(); seekToActivity(row.id); }}
+                >
+                  <Text style={{ ...type.monoSm, color: colors.accent }}>{row.id}</Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        </ScrollView>
+      )}
+
+      {!filtered && unreadNew > 0 && !mentionMenuOpen && (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Jump to ${unreadNew} new activities`}
@@ -1439,7 +1672,7 @@ export function SquareViewer({
                   const { start, end } = event.nativeEvent.selection;
                   updateSelection(start, end);
                 }}
-                placeholder="Speak as @human…"
+                placeholder={replyTarget ? `Reply to ${replyTarget.author ?? replyTarget.id}…` : "Speak as @human…"}
                 placeholderTextColor={palette.faint}
                 accessibilityLabel="Message to send as @human"
                 onFocus={() => {
@@ -1450,8 +1683,7 @@ export function SquareViewer({
                 onBlur={() => {
                   inputFocusedRef.current = false;
                   setInputFocused(false);
-                  keyboardMeasureSeq.current += 1;
-                  setKeyboardInset(prev => (prev === 0 ? prev : 0));
+                  if (!hasFocusedInput()) clearKeyboardInset();
                 }}
                 onKeyPress={event => {
                   if (platform !== "web") return;
@@ -1530,8 +1762,9 @@ export function SquareViewer({
             </View>
 
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-              <Text style={{ ...type.monoSm, color: palette.faint }}>
+              <Text style={{ ...type.monoSm, color: palette.faint, flexShrink: 1 }}>
                 @human{humanStanding ? " · in the square" : " · joins on send"}
+                {reachCue ? " · @name to reach someone" : ""}
               </Text>
               {humanStanding && (
                 <Pressable

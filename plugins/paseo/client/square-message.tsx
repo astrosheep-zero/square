@@ -830,7 +830,7 @@ export function SquareMessage({ agentId, item, theme, layout, timestamp, openSqu
     return (
       <OutgoingSquareCard
         outgoing={outgoing}
-        onJump={isSquareOrigin(outgoing.location) ? jump(outgoing.location) : undefined}
+        onJump={isSquareOrigin(outgoing.location) ? jump(outgoing.location, outgoing.ref) : undefined}
         onJumpReply={outgoing.reply && isSquareOrigin(outgoing.location) ? jump(outgoing.location, outgoing.reply) : undefined}
         palette={palette}
         theme={theme}

@@ -67,6 +67,35 @@ test("express across Pi and MCP prefixes preserves input attribution and maps ti
   assert.equal(softError.outgoing.error, "✕ your words stay unsent — someone spoke while you were away");
 });
 
+test("only a successful express receipt supplies an outgoing activity reference", () => {
+  const header = "· .square/design.square — 3 in the square\n\n";
+  const landed = "● you walk over to @aoi, @kei — act/37";
+  const preview = "Unread context · preview only, not consumed\n· @aoi · act/15\n  first line\n● your words land — act/999";
+  const parse = (status: string, output: unknown) => {
+    const parsed = parseSquareTool(toolCall("square_express", expressInput, status, output));
+    assert.equal(parsed?.kind, "outgoing");
+    const { outgoing } = parsed;
+    assert.deepEqual(squareMessageSchema.parse({ outgoing }), { outgoing });
+    return outgoing;
+  };
+  assert.equal(parse("completed", { content: [{ type: "text", text:
+    `\x1b[2m${header}\x1b[0m${landed}\x1b[2m · 2/5\x1b[0m\n\n${preview}`,
+  }] })?.ref, "act/37");
+  assert.equal(parse("completed", `\r\n \t\r\n${landed}`)?.ref, "act/37");
+  assert.equal(parse("completed", `\n${header} \t\n\n${landed}`)?.ref, "act/37");
+  assert.equal(parse("completed", `${header}○ already landed — act/37 · not sent again`)?.ref, "act/37");
+  assert.equal(parse("completed", "● structured activity lands — act/0")?.ref, "act/0");
+  for (const text of [
+    preview, `\n${header}\n${preview}`, `${header}✕ your words stay unsent\n\n${preview}`,
+    `${header}Arbitrary output mentions act/37\n\n${landed}`, `${header}${header}${landed}`,
+    "● your words land — act/037",
+    "● your words land — act/37 trailing text",
+  ]) assert.equal(parse("completed", text)?.ref, undefined);
+  assert.equal(parse("running", landed)?.ref, undefined);
+  assert.equal(parse("failed", landed)?.ref, undefined);
+  assert.equal(parse("completed", { isError: true, text: landed })?.ref, undefined);
+});
+
 test("outgoingActivityLabel reflects only validated input without inferring from output", () => {
   const parsed = parseSquareTool(
     toolCall("square_express", { location: "design", body: "" }, "completed", "✕ act/999 from rei @aoi"),

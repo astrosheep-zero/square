@@ -63,7 +63,11 @@ export type HistoryPage = z.infer<typeof page>;
 
 export const squaresHistoryRpc = defineRpc({
   name: "squares.history",
-  input: watchInput.extend({ before: z.string().optional() }),
+  input: watchInput.extend({
+    before: z.string().optional(),
+    search: z.string().min(1).optional(),
+    from: z.array(z.string().min(1)).optional(),
+  }),
   output: page,
 });
 
@@ -84,7 +88,10 @@ export const squaresWatchSub = defineSubscription({
   name: "squares.watch",
   input: watchInput,
   event: z.discriminatedUnion("type", [
-    z.object({ type: z.literal("snapshot"), path: z.string(), name: z.string(), ...status.shape, ...page.shape }),
+    z.object({
+      type: z.literal("snapshot"), path: z.string(), name: z.string(), context: z.array(z.string()),
+      ...status.shape, ...page.shape,
+    }),
     z.object({ type: z.literal("activity"), activity: squareActivitySchema }),
     status.extend({ type: z.literal("status") }),
   ]),

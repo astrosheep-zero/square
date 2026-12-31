@@ -17,7 +17,7 @@ import {
   watchSquare,
   watchWorkspaceSquares,
 } from "../server/squares.ts";
-import { squaresWatchListSub, squaresWatchSub, type ListEvent, type WatchEvent } from "../shared/viewer-rpc.ts";
+import { squaresHistoryRpc, squaresWatchListSub, squaresWatchSub, type ListEvent, type WatchEvent } from "../shared/viewer-rpc.ts";
 import { viewerPresence } from "../shared/viewer-state.ts";
 
 // The test runner isolates this file in a process. Both the writer and the
@@ -59,9 +59,41 @@ test("discovery lists local squares newest first; history pages do not consume d
   assert.deepEqual((await bo.pending()).activities.map(row => row.id), [sent.activity.id]);
 });
 
+test("history filters by text, regex, id and speaker without consuming or breaking pagination", async t => {
+  const path = join(root, "search.square");
+  const square = await Square.build({ path, markdown: "Search", ledgerLocation });
+  t.after(() => square.close());
+  const { participant: rei } = await square.join("rei", { owner: "test:search-rei" });
+  const { participant: bo } = await square.join("bo", { owner: "test:search-bo" });
+  await bo.express("mineral quartz");
+  const older = await rei.express("@bo mineral slate");
+  const latest = await rei.express("mineral basalt");
+  await rei.express("unrelated");
+
+  const query = async (filters: Omit<Parameters<typeof loadOlderHistory>[0], "path">) =>
+    squaresHistoryRpc.output.parse(await loadOlderHistory(squaresHistoryRpc.input.parse({ path, ...filters })));
+  assert.equal((await query({ search: "MINERAL" })).totalMatches, 3);
+  assert.deepEqual((await query({ search: latest.activity.id })).activities.map(row => row.id), [latest.activity.id]);
+  const speaker = await query({ from: ["bo"] });
+  assert.ok(speaker.activities.some(row => row.body === "mineral quartz"));
+  assert.ok(speaker.activities.every(row => row.actor === "bo"));
+
+  const filters = { search: "/mineral (slate|basalt)/", from: ["rei"], limit: 1 };
+  const first = await query(filters);
+  assert.deepEqual(first.activities.map(row => row.id), [latest.activity.id]);
+  assert.equal(first.totalMatches, 2);
+  assert.equal(first.hasMore, true);
+  const previous = await query({ ...filters, before: first.oldestId });
+  assert.deepEqual(previous.activities.map(row => row.id), [older.activity.id]);
+  assert.equal(previous.hasMore, false);
+  await assert.rejects(query({ search: "/[/" }), { name: "Error", message: /valid search text or a \/regular expression\// });
+  assert.deepEqual((await bo.pending()).activities.map(row => row.id), [older.activity.id]);
+});
+
 test("watch spans snapshot and stream, refreshes presence and shuts down on abort", { timeout: 10_000 }, async t => {
   const path = join(root, "external.square");
-  const square = await Square.build({ path, markdown: "Watch", hardCap: 12, ledgerLocation });
+  const context = ["# Watch", "", "**Stay close.**"];
+  const square = await Square.build({ path, markdown: context.join("\n"), hardCap: 12, ledgerLocation });
   t.after(() => square.close());
   const { participant: rei } = await square.join("rei", { owner: "test:observer-rei" });
   const controller = new AbortController();
@@ -81,6 +113,7 @@ test("watch spans snapshot and stream, refreshes presence and shuts down on abor
     assert.equal(initial.type, "snapshot");
     assert.equal(initial.humanStanding, false);
     assert.equal(initial.hardCap, 12);
+    assert.deepEqual(initial.context, context);
     assert.equal(initial.activities[0].kind, "join");
     const say = await next();
     assert.equal(say.type, "activity");

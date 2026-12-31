@@ -8,6 +8,7 @@ import {
   applySnapshot,
   buildViewerStream,
   computeKeyboardOverlap,
+  draftHasStandingMention,
   findActiveMention,
   formatDirectedReach,
   inferCursorAfterEdit,
@@ -30,7 +31,7 @@ test("only square file origins offer a jump, and the panel can also launch witho
 
 test("a snapshot, overlapping stream and older page retain one chronological copy and the live total", () => {
   const initial = applySnapshot({
-    type: "snapshot", path: "/test.square", name: "test", participants: [], standingCount: 0, hardCap: null,
+    type: "snapshot", path: "/test.square", name: "test", context: [], participants: [], standingCount: 0, hardCap: null,
     hereCount: 0, lingeringCount: 0, awayCount: 0,
     activities: [say], totalMatches: 2, hasMore: true, oldestId: say.id,
   });
@@ -204,6 +205,35 @@ test("findActiveMention matches Square boundary rules across CJK, emails, URLs, 
   assert.deepEqual(findActiveMention("`code` @fl", 10), { start: 7, end: 10, query: "fl" });
   assert.equal(findActiveMention("```py\n@app", 10), null);
   assert.deepEqual(findActiveMention("```py\n@app\n```\n@rei", 19), { start: 15, end: 19, query: "rei" });
+});
+
+test("the draft cue detects standing non-human mentions at Square boundaries outside code", () => {
+  const standing = ["al", "Rei", "team/desk", "🧑‍🔧", "小舟", "human"];
+  for (const draft of [
+    "@al", "Hi, (@REI)!", "*waves to @al*", "@al—ready?", "@al…", "@al\nReady?",
+    "告诉@rei这个", "你好@小舟。", "@TEAM/desk!", "@🧑‍🔧：help",
+    "`@al` but @rei!", "```txt\n@al\n```\n@rei",
+  ]) assert.equal(draftHasStandingMention(draft, standing), true, draft);
+  for (const draft of [
+    "plain text", "@", "@alice", "@al2", "@al-other", "@al_other", "@al/desk", "@team", "@team/desktop",
+    "@ghost @HUMAN", "user@rei", "https://x.com/@rei", "snake_@rei", "@@al",
+    "`@al`", "``code ` @rei``", "```txt\n@al\n```",
+  ]) assert.equal(draftHasStandingMention(draft, standing), false, draft);
+  assert.equal(draftHasStandingMention("@rei", []), false);
+});
+
+test("the reach cue follows landing, not autocomplete, for unmatched runs and slash segments", () => {
+  const literal = "Use a literal ` then @rei";
+  assert.equal(findActiveMention(literal, literal.length), null);
+  for (const draft of [
+    literal, "```txt\n@rei", "@rei/", "@rei//x", "@rei/ x", "@rei/。",
+    "@rei/©", "@rei/🇺", "@rei/🇽🇽", "@rei/#", "@rei/\uFE0F", "@rei/\u{E0100}",
+  ]) assert.equal(draftHasStandingMention(draft, ["rei"]), true, draft);
+  for (const draft of [
+    "`@rei`", "a literal ` then ``@rei``", "@rei/sub", "@rei/你", "@rei/2", "@rei/_", "@rei/-",
+    "@rei/\u0301", "@rei/😺", "@rei/✌🏻", "@rei/#️⃣", "@rei/🇺🇸",
+  ]) assert.equal(draftHasStandingMention(draft, ["rei"]), false, draft);
+  assert.equal(draftHasStandingMention("@rei/sub", ["rei", "rei/sub"]), true);
 });
 
 test("the header shows only here participants and the drawer opens for idle or away seats alone", () => {

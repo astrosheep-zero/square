@@ -47,13 +47,29 @@ export function viewerPresence(status: RosterStatus, hasContext: boolean) {
 
 const MENTION_BOUNDARY_BLOCKER = /[A-Za-z0-9_\-/@]/;
 const MENTION_QUERY_STOP = /[\s`,.:;!?()[\]{}"'<>。，、；：！？（）【】「」『』《》]/;
+const MENTION_TRAILING_BLOCKER = /[A-Za-z0-9_-]/;
+const TEXT_NAME_START = /^(?!\p{Variation_Selector})[\p{L}\p{N}\p{M}_-]/u;
+// We only need the existence of a valid emoji prefix, not the entire emoji sequence.
+// Use Unicode code point properties with /u so this also runs on Hermes.
+const EMOJI_NAME_START = /^(?:(?!\p{Regional_Indicator})\p{Emoji_Presentation}|[#*]\uFE0F\u20E3|(?![#*]|\p{Regional_Indicator})\p{Emoji}\uFE0F|\p{Emoji_Modifier_Base}\p{Emoji_Modifier})/u;
+const REGIONAL_PAIR = /^\p{Regional_Indicator}{2}/u;
+// Unicode 17 RGI flag codes; not every pair of regional indicators is a flag.
+const RGI_FLAG_CODES = /^(?:A[CDEFGILMOQRSTUWXZ]|B[ABDEFGHIJLMNOQRSTVWYZ]|C[ACDFGHIKLMNOPQRUVWXYZ]|D[EGJKMOZ]|E[ACEGHRSTU]|F[IJKMOR]|G[ABDEFGHILMNPQRSTUWY]|H[KMNRTU]|I[CDELMNOQRST]|J[EMOP]|K[EGHIMNPRWYZ]|L[ABCIKRSTUVY]|M[ACDEFGHKLMNOPQRSTUVWXYZ]|N[ACEFGILOPRUZ]|OM|P[AEFGHKLMNRSTWY]|QA|R[EOSUW]|S[ABCDEGHIJKLMNORSTVXYZ]|T[ACDFGHJKLMNORTVWZ]|U[AGMNSYZ]|V[ACEGINU]|W[FS]|XK|Y[ET]|Z[AMW])$/;
 
-/**
- * Checks whether `targetIndex` falls inside a closed or unclosed Markdown backtick code span
- * or fenced code block, matching Square's own mention scanner and suppressing autocomplete
- * while typing inline code or decorators.
- */
-function isInsideBacktickCodeSpan(text: string, targetIndex: number): boolean {
+function startsNameSegment(text: string): boolean {
+  if (TEXT_NAME_START.test(text) || EMOJI_NAME_START.test(text)) return true;
+  const pair = REGIONAL_PAIR.exec(text)?.[0];
+  return pair !== undefined && RGI_FLAG_CODES.test(String.fromCharCode(
+    pair.codePointAt(0)! - 0x1f1e6 + 65, pair.codePointAt(2)! - 0x1f1e6 + 65,
+  ));
+}
+
+function hasMentionStartBoundary(text: string, at: number): boolean {
+  return !MENTION_BOUNDARY_BLOCKER.test(text[at - 1] ?? "");
+}
+
+/** An unmatched backtick run is literal at landing, but suppresses autocomplete while typing. */
+function isInsideBacktickCodeSpan(text: string, targetIndex: number, includeOpen: boolean): boolean {
   let index = 0;
   while (index < targetIndex) {
     if (text[index] !== "`") {
@@ -80,7 +96,11 @@ function isInsideBacktickCodeSpan(text: string, targetIndex: number): boolean {
       }
       scan = end;
     }
-    if (closeStart === -1) return true;
+    if (closeStart === -1) {
+      if (includeOpen) return true;
+      index = runEnd;
+      continue;
+    }
     if (targetIndex >= runEnd && targetIndex < closeStart) return true;
     index = closeEnd;
   }
@@ -138,11 +158,28 @@ export function findActiveMention(text: string, cursor: number): MentionTrigger 
     }
     if (MENTION_QUERY_STOP.test(ch)) return null;
   }
-  if (atIndex === -1) return null;
-  const previous = text[atIndex - 1];
-  if (previous !== undefined && MENTION_BOUNDARY_BLOCKER.test(previous)) return null;
-  if (isInsideBacktickCodeSpan(text, atIndex)) return null;
+  if (atIndex === -1 || !hasMentionStartBoundary(text, atIndex)) return null;
+  if (isInsideBacktickCodeSpan(text, atIndex, true)) return null;
   return { start: atIndex, end: cursor, query: text.slice(atIndex + 1, cursor) };
+}
+
+/** Detect a standing non-human mention for the composer cue, without interpreting code as speech. */
+export function draftHasStandingMention(text: string, standingNames: readonly string[]): boolean {
+  for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
+    if (!hasMentionStartBoundary(text, at)) continue;
+    const start = at + 1;
+    const matches = standingNames.some(name => {
+      const key = name.toLocaleLowerCase();
+      if (!key || key === "human") return false;
+      const end = start + name.length;
+      if (text.slice(start, end).toLocaleLowerCase() !== key) return false;
+      // A slash is part of the scanner's token only if another name segment starts after it.
+      return !MENTION_TRAILING_BLOCKER.test(text[end] ?? "") &&
+        (text[end] !== "/" || !startsNameSegment(text.slice(end + 1)));
+    });
+    if (matches && !isInsideBacktickCodeSpan(text, at, false)) return true;
+  }
+  return false;
 }
 
 /**
@@ -387,10 +424,10 @@ export function appendLiveActivity(state: ViewerState, activity: SquareActivity)
   };
 }
 
-export function prependOlderPage(state: ViewerState, page: HistoryPage): ViewerState {
+export function prependOlderPage<T extends HistoryPage>(state: T, page: HistoryPage): T {
   const loaded = new Set(state.activities.map(row => row.id));
   const older = page.activities.filter(row => !loaded.has(row.id));
-  // The page count only covers matches before the cursor. Keep the live total.
+  // The page count only covers matches before the cursor. Keep the initial total.
   return {
     ...state,
     activities: [...older, ...state.activities],
@@ -415,7 +452,7 @@ export function formatDirectedReach({ mentions, reach }: Pick<SquareActivity, "m
   return undefined;
 }
 
-function transitionAction(row: SquareActivity): string {
+export function formatViewerTransition(row: SquareActivity): string {
   const target = row.target ? formatHandle(row.target) : "someone";
   switch (row.kind) {
     case "join":
@@ -454,7 +491,7 @@ function summarizeTransitionBatch(batch: readonly SquareActivity[]): string {
       });
       continue;
     }
-    clauses.push({ subject: formatHandle(row.actor), action: transitionAction(row) });
+    clauses.push({ subject: formatHandle(row.actor), action: formatViewerTransition(row) });
     i += 1;
   }
 

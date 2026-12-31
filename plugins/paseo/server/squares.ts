@@ -315,12 +315,16 @@ export async function leaveSquareAsHuman({ path, cwd }: RpcInput<typeof squaresL
   }
 }
 
-export async function loadOlderHistory({ path, cwd, before, limit = 50 }: RpcInput<typeof squaresHistoryRpc>) {
+export async function loadOlderHistory({ path, cwd, before, search, from, limit = 50 }: RpcInput<typeof squaresHistoryRpc>) {
   const { Square } = await squareSdk();
   let square: Square | undefined;
   try {
     square = await Square.at({ path: resolveSquarePath(path, cwd) });
-    return historyPage(await square.history({ before, limit, maxChars: 32_000 }));
+    return historyPage(await square.history({
+      before, limit, maxChars: 32_000,
+      ...(search ? { search } : {}),
+      ...(from?.length ? { from } : {}),
+    }));
   } catch (error) {
     throw viewerError(error);
   } finally {
@@ -329,26 +333,29 @@ export async function loadOlderHistory({ path, cwd, before, limit = 50 }: RpcInp
 }
 
 async function readStatus(square: Square, owner: Owner, signal: AbortSignal) {
-  const [{ standingCount, participants, hardCap, throttlePerMinute, orderedHereNames, lingeringCount, classificationByName }, seats] = await Promise.all([
+  const [{ context, standingCount, participants, hardCap, throttlePerMinute, orderedHereNames, lingeringCount, classificationByName }, seats] = await Promise.all([
     square.status({}, { signal }),
     square.seatsOf(owner),
   ]);
   return {
-    standingCount,
-    hereCount: orderedHereNames.length,
-    lingeringCount,
-    awayCount: participants.filter(p => p.presence === "away").length,
-    hardCap,
-    throttlePerMinute,
-    humanStanding: seats.some(seat => seat.name.toLowerCase() === HUMAN_NAME),
-    participants: participants.map(({ name, presence }) => ({
-      name, presence: classificationByName[name] === "lingering" ? "lingering" as const : presence,
-    })),
+    context,
+    status: {
+      standingCount,
+      hereCount: orderedHereNames.length,
+      lingeringCount,
+      awayCount: participants.filter(p => p.presence === "away").length,
+      hardCap,
+      throttlePerMinute,
+      humanStanding: seats.some(seat => seat.name.toLowerCase() === HUMAN_NAME),
+      participants: participants.map(({ name, presence }) => ({
+        name, presence: classificationByName[name] === "lingering" ? "lingering" as const : presence,
+      })),
+    },
   };
 }
 
 type WatchContext = Pick<PluginSubscriptionContext<WatchEvent>, "push" | "signal">;
-type Status = Awaited<ReturnType<typeof readStatus>>;
+type Status = Awaited<ReturnType<typeof readStatus>>["status"];
 
 function statusChanged(before: Status, next: Status): boolean {
   if (before.humanStanding !== next.humanStanding || before.standingCount !== next.standingCount ||
@@ -384,7 +391,7 @@ async function pump(
 
   async function refreshStatus() {
     if (signal.aborted) return;
-    const next = await readStatus(square, owner, signal);
+    const { status: next } = await readStatus(square, owner, signal);
     if (!signal.aborted && statusChanged(status, next)) {
       await push({ type: "status", ...next });
       status = next;
@@ -436,12 +443,16 @@ export async function watchSquare(
   try {
     // Capture the cursor first so changes during setup can still be replayed.
     const history = await square.history({ limit, maxChars: 32_000 }, { signal });
-    let status = await readStatus(square, owner, signal);
-    await push({ type: "snapshot", path: resolved, name: shortOrigin(resolved), ...status, ...historyPage(history) });
+    const initial = await readStatus(square, owner, signal);
+    let status = initial.status;
+    await push({
+      type: "snapshot", path: resolved, name: shortOrigin(resolved), context: [...initial.context],
+      ...status, ...historyPage(history),
+    });
     if (!signal.aborted) {
       const drained = await drainHumanUnread(square, owner, PAGE_CAP, signal).catch(() => 0);
       if (drained > 0 && !signal.aborted) {
-        const afterDrain = await readStatus(square, owner, signal);
+        const { status: afterDrain } = await readStatus(square, owner, signal);
         if (!signal.aborted && statusChanged(status, afterDrain)) {
           await push({ type: "status", ...afterDrain });
           status = afterDrain;
