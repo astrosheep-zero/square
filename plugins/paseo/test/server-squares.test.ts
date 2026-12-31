@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { EventEmitter, on } from "node:events";
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { localUserOwner, Square, type ActivityId } from "@astrosheep/square";
+import { DeliveryLedger } from "@astrosheep/square/delivery-ledger";
 import {
   leaveSquareAsHuman,
   listWorkspaceSquares,
@@ -12,8 +15,10 @@ import {
   resolveSquarePath,
   sendSquareMessage,
   watchSquare,
+  watchWorkspaceSquares,
 } from "../server/squares.ts";
-import { squaresWatchSub, type WatchEvent } from "../shared/viewer-rpc.ts";
+import { squaresWatchListSub, squaresWatchSub, type ListEvent, type WatchEvent } from "../shared/viewer-rpc.ts";
+import { viewerPresence } from "../shared/viewer-state.ts";
 
 // The test runner isolates this file in a process. Both the writer and the
 // observer (including discover/status) must resolve the disposable ledger.
@@ -96,6 +101,281 @@ test("watch spans snapshot and stream, refreshes presence and shuts down on abor
     await cleanup();
     await queue.return?.();
   }
+});
+
+test("streamed presence puts only here seats in the header and promotes an idle speaker", { timeout: 10_000 }, async t => {
+  const path = join(root, "presence.square");
+  let now = Date.now() - 31 * 60_000;
+  const square = await Square.build({ path, markdown: "Presence", ledgerLocation, clock: () => now });
+  const ledger = await DeliveryLedger.open({ location: ledgerLocation });
+  t.after(async () => { await square.close(); await ledger.close(); });
+  const { participant: idle } = await square.join("aoi", { owner: "test:idle" });
+  now = Date.now();
+  const { participant: here } = await square.join("rei", { owner: "test:here" });
+  await square.join("mio", { owner: "test:away" });
+  const session = await ledger.session("test:away");
+  assert.ok(session);
+  assert.equal(await ledger.detach({ owner: "test:away", generation: session.generation }), true);
+
+  const events = new EventEmitter();
+  const queue = on(events, "push", { signal: t.signal });
+  const next = async (): Promise<WatchEvent> => (await queue.next()).value[0];
+  const cleanup = await watchSquare({ path }, {
+    signal: t.signal,
+    async push(event) { events.emit("push", squaresWatchSub.event.parse(event)); },
+  });
+  try {
+    const initial = await next();
+    assert.equal(initial.type, "snapshot");
+    assert.equal(initial.standingCount, 3);
+    const roster = viewerPresence(initial, false);
+    assert.equal(roster.summary, "1 here · 1 idle · 1 away");
+    assert.deepEqual(roster.activeHere.map(p => p.name), ["rei"]);
+    assert.deepEqual(roster.lingering.map(p => p.name), ["aoi"]);
+    assert.deepEqual(roster.away.map(p => p.name), ["mio"]);
+    assert.equal(roster.hasDrawerInfo, true);
+
+    await idle.express("back now");
+    assert.equal((await next()).type, "activity");
+    const status = await next();
+    assert.equal(status.type, "status");
+    const promoted = viewerPresence(status, false);
+    assert.equal(promoted.summary, "2 here · 1 away");
+    assert.deepEqual(promoted.activeHere.map(p => p.name).sort(), ["aoi", "rei"]);
+    assert.deepEqual(promoted.lingering, []);
+
+    // Already-here speech, even with a different roster order, adds no status event.
+    now += 1;
+    await here.express("welcome back");
+    assert.equal((await next()).type, "activity");
+    const again = await here.express("good to see you");
+    const speech = await next();
+    assert.equal(speech.type, "activity");
+    assert.equal(speech.activity.id, again.activity.id);
+  } finally {
+    await cleanup();
+    await queue.return?.();
+  }
+});
+
+test("only a successful opening snapshot drains @human and promotes presence before quiet aging", { timeout: 10_000 }, async t => {
+  const cwd = mkdtempSync(join(root, "quiet-presence-"));
+  const path = join(cwd, ".square", "quiet.square");
+  let now = Date.now() - 31 * 60_000;
+  const clock = () => now;
+  const owner = localUserOwner();
+  const square = await Square.build({ path, markdown: "Quiet", ledgerLocation, clock });
+  t.after(() => square.close());
+  const { participant: human } = await square.join("human", { owner });
+  now = Date.now();
+  const { participant: rei } = await square.join("rei", { owner: "test:quiet-rei" });
+  const unread = await rei.express("@human one thing before you go");
+  assert.equal((await square.status()).classificationByName.human, "lingering");
+  assert.deepEqual((await human.pending()).activities.map(row => row.id), [unread.activity.id]);
+
+  await assert.rejects(watchSquare({ path }, {
+    signal: t.signal,
+    async push(event) {
+      assert.equal(event.type, "snapshot");
+      throw new Error("snapshot could not be sent");
+    },
+  }, { clock }), { message: "snapshot could not be sent" });
+  assert.equal((await listWorkspaceSquares({ cwd })).items[0].humanPending, 1);
+
+  const events = new EventEmitter();
+  const queue = on(events, "push", { signal: t.signal });
+  const next = async (): Promise<WatchEvent> => (await queue.next()).value[0];
+  let pushedPromotion = false;
+  const cleanup = await watchSquare({ path }, {
+    signal: t.signal,
+    async push(event) {
+      if (event.type === "status" && event.hereCount === 2) pushedPromotion = true;
+      events.emit("push", squaresWatchSub.event.parse(event));
+    },
+  }, { clock, statusRefreshMs: 20 });
+  try {
+    assert.equal(pushedPromotion, true, "opening pushes the promotion without waiting for the timer");
+    const snapshot = await next();
+    assert.equal(snapshot.type, "snapshot");
+    assert.equal(snapshot.activities.at(-1)?.id, unread.activity.id);
+    assert.equal(snapshot.hereCount, 1);
+    assert.equal(snapshot.participants.find(person => person.name === "human")?.presence, "lingering");
+
+    const promoted = await next();
+    assert.equal(promoted.type, "status");
+    assert.equal(promoted.hereCount, 2);
+    assert.equal(promoted.participants.find(person => person.name === "human")?.presence, "active");
+    assert.equal((await listWorkspaceSquares({ cwd })).items[0].humanPending, 0);
+
+    now += 30 * 60_000 + 1;
+    const aged = await next();
+    assert.equal(aged.type, "status", "a quiet presence change arrives without another activity");
+    assert.equal(aged.hereCount, 0);
+    assert.equal(aged.lingeringCount, 2);
+    assert.equal(aged.participants.find(person => person.name === "rei")?.presence, "lingering");
+  } finally {
+    await cleanup();
+    await queue.return?.();
+  }
+});
+
+async function subscribeToList(cwd: string, scope: AbortSignal) {
+  const controller = new AbortController();
+  const events = new EventEmitter();
+  const queue = on(events, "list", { signal: scope });
+  const seen: ListEvent[] = [];
+  const cleanup = await watchWorkspaceSquares({ cwd }, {
+    signal: AbortSignal.any([controller.signal, scope]),
+    async push(event) {
+      const snapshot = squaresWatchListSub.event.parse(event);
+      seen.push(snapshot);
+      events.emit("list", snapshot);
+    },
+  });
+  return {
+    cleanup,
+    abort: () => controller.abort(),
+    seen,
+    next: async (): Promise<ListEvent> => (await queue.next()).value[0],
+    closeQueue: () => queue.return?.(),
+  };
+}
+
+test("the live list finds a first square and tracks @human unread through the viewer drain", { timeout: 10_000 }, async t => {
+  const cwd = mkdtempSync(join(root, "watched-local-"));
+  const path = join(cwd, ".square", "reply-loop.square");
+  const list = await subscribeToList(cwd, t.signal);
+  t.after(async () => { list.abort(); list.cleanup(); await list.closeQueue(); });
+  assert.deepEqual(list.seen, [{ type: "list", items: [], total: 0, stopped: false }], "snapshot is pushed during setup");
+  await list.next();
+
+  const square = await Square.build({ path, markdown: "Reply loop", ledgerLocation });
+  t.after(() => square.close());
+  const created = (await list.next()).items[0];
+  assert.equal(created.path, path);
+  assert.equal(created.humanJoined, false);
+  assert.equal(created.humanPending, 0);
+
+  const { participant: rei } = await square.join("rei", { owner: "test:list-rei" });
+  await sendSquareMessage({ path, body: "@rei what do you see?" });
+  const joined = (await list.next()).items[0];
+  assert.equal(joined.humanJoined, true);
+  assert.equal(joined.humanPending, 0);
+
+  await rei.express("@human a reply awaits", { force: true });
+  assert.equal((await list.next()).items[0].humanPending, 1);
+  assert.equal((await listWorkspaceSquares({ cwd })).items[0].humanPending, 1, "manual refresh shares the same facts");
+
+  const closeViewer = await watchSquare({ path }, { signal: t.signal, async push() {} });
+  try {
+    const drained = (await list.next()).items[0];
+    assert.equal(drained.humanJoined, true);
+    assert.equal(drained.humanPending, 0);
+  } finally {
+    await closeViewer();
+  }
+
+  writeFileSync(join(cwd, ".square", "scratch.txt"), "not part of the list");
+  await delay(800);
+  assert.equal(list.seen.length, 5, "an unrelated file change must not repush the same snapshot");
+
+  list.abort();
+  await leaveSquareAsHuman({ path });
+  assert.equal((await listWorkspaceSquares({ cwd })).items[0].humanJoined, false);
+  await delay(500);
+  assert.equal(list.seen.length, 5, "abort stops updates before the cleanup callback runs");
+});
+
+test("the live list publishes under continuous filesystem writes", { timeout: 4_000 }, async t => {
+  const cwd = mkdtempSync(join(root, "list-busy-"));
+  const dir = join(cwd, ".square");
+  mkdirSync(dir);
+  const list = await subscribeToList(cwd, t.signal);
+  t.after(async () => { list.cleanup(); await list.closeQueue(); });
+  assert.deepEqual((await list.next()).items, []);
+
+  let writes = 0;
+  const chatter = setInterval(() => writeFileSync(join(dir, "scratch.txt"), String(++writes)), 80);
+  try {
+    const path = join(dir, "new.square");
+    await (await Square.build({ path, markdown: "New", ledgerLocation })).close();
+    assert.deepEqual((await list.next()).items.map(item => item.path), [path]);
+    assert.ok(writes >= 4, "the snapshot arrived while events kept the trailing debounce dirty");
+  } finally {
+    clearInterval(chatter);
+  }
+});
+
+test("the live list recovers from a workspace directory missing at setup", { timeout: 10_000 }, async t => {
+  const cwd = join(root, "not-yet", "nested", "workspace");
+  const list = await subscribeToList(cwd, t.signal);
+  t.after(async () => { list.cleanup(); await list.closeQueue(); });
+  assert.deepEqual((await list.next()).items, []);
+
+  const path = join(cwd, ".square", "new.square");
+  const square = await Square.build({ path, markdown: "New workspace", ledgerLocation });
+  t.after(() => square.close());
+  assert.deepEqual((await list.next()).items.map(item => item.path), [path]);
+
+  await sendSquareMessage({ path, body: "here now" });
+  assert.equal((await list.next()).items[0].humanJoined, true, "the watcher moved into the new .square directory");
+});
+
+for (const suffix of ["", "nested"]) {
+  test(`the live list follows atomic retargeting of ${suffix ? "a cwd ancestor" : "cwd itself"}`, { timeout: 10_000 }, async t => {
+    const base = mkdtempSync(join(root, "retarget-"));
+    const a = join(base, "workspace-a");
+    const b = join(base, "workspace-b");
+    const write = async (path: string) => { await (await Square.build({ path, markdown: "Shared", ledgerLocation })).close(); };
+    await write(join(a, suffix, ".square", "before.square"));
+    mkdirSync(join(b, suffix, ".square"), { recursive: true });
+    const alias = join(base, "current");
+    symlinkSync(a, alias, "dir");
+
+    const list = await subscribeToList(join(alias, suffix), t.signal);
+    t.after(async () => { list.cleanup(); await list.closeQueue(); });
+    assert.deepEqual((await list.next()).items.map(item => item.name), ["before"]);
+
+    const replacement = join(base, "replacement");
+    symlinkSync(b, replacement, "dir");
+    renameSync(replacement, alias);
+    // No mutation in A: the alias change must itself trigger discovery.
+    assert.deepEqual((await list.next()).items, []);
+    await write(join(b, suffix, ".square", "after.square"));
+    assert.deepEqual((await list.next()).items.map(item => item.name), ["after"]);
+  });
+}
+
+test("a worktree list watches a missing, removed and recreated main-root .square", { timeout: 10_000 }, async t => {
+  const main = realpathSync(mkdtempSync(join(root, "main-")));
+  const cwd = join(root, "linked-worktree");
+  const git = (...args: string[]) => execFileSync("git", ["-C", main, ...args], { stdio: "ignore" });
+  git("init");
+  git("-c", "user.name=Square", "-c", "user.email=square@example.invalid", "commit", "--allow-empty", "-m", "initial");
+  git("worktree", "add", "--detach", cwd);
+
+  const list = await subscribeToList(cwd, t.signal);
+  t.after(async () => { list.cleanup(); await list.closeQueue(); });
+  assert.deepEqual((await list.next()).items, []);
+  const dir = join(main, ".square");
+  const original = join(dir, "nested", "main.square");
+  const write = async (path: string) => { await (await Square.build({ path, markdown: "Shared", ledgerLocation })).close(); };
+  await write(original);
+  assert.deepEqual((await list.next()).items.map(item => item.path), [original]);
+  const nested = join(dir, "nested", "next.square");
+  await write(nested);
+  assert.equal((await list.next()).total, 2, "changes inside existing nested directories are observed");
+
+  rmSync(dir, { recursive: true });
+  assert.deepEqual((await list.next()).items, []);
+  const replacement = join(dir, "replacement.square");
+  await write(replacement);
+  assert.deepEqual((await list.next()).items.map(item => item.path), [replacement]);
+
+  list.cleanup();
+  await write(join(dir, "after-cleanup.square"));
+  await delay(500);
+  assert.equal(list.seen.length, 5, "cleanup stops updates even without a subscriber abort");
 });
 
 test("a missing or invalid file refuses setup with an ordinary readable error", async () => {

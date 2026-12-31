@@ -16,6 +16,7 @@ import {
   reconcileScrollEvent,
   reconcileScrollViewport,
   resolveFocusedKeyboardFrame,
+  viewerPresence,
 } from "../shared/viewer-state.ts";
 
 const say: SquareActivity = { id: "act/2", actor: "rei", at: 1_000, kind: "say", body: "hello", mentions: [] };
@@ -30,6 +31,7 @@ test("only square file origins offer a jump, and the panel can also launch witho
 test("a snapshot, overlapping stream and older page retain one chronological copy and the live total", () => {
   const initial = applySnapshot({
     type: "snapshot", path: "/test.square", name: "test", participants: [], standingCount: 0, hardCap: null,
+    hereCount: 0, lingeringCount: 0, awayCount: 0,
     activities: [say], totalMatches: 2, hasMore: true, oldestId: say.id,
   });
   assert.equal(appendLiveActivity(initial, { ...say }), initial);
@@ -204,29 +206,54 @@ test("findActiveMention matches Square boundary rules across CJK, emails, URLs, 
   assert.deepEqual(findActiveMention("```py\n@app\n```\n@rei", 19), { start: 15, end: 19, query: "rei" });
 });
 
-test("rankMentionCandidates excludes human and departed seats and ranks prefix > segment > substring", () => {
+test("the header shows only here participants and the drawer opens for idle or away seats alone", () => {
+  const live = { name: "rei", presence: "active" as const };
+  const watching = { name: "bo", presence: "watching" as const };
+  const idle = { name: "aoi", presence: "lingering" as const };
+  const away = { name: "mio", presence: "away" as const };
+  const status = { participants: [], hereCount: 0, lingeringCount: 0, awayCount: 0 };
+  const roster = viewerPresence({
+    participants: [idle, watching, { name: "sol", presence: "done" }, away, live],
+    hereCount: 2, lingeringCount: 1, awayCount: 1,
+  }, false);
+  assert.deepEqual(roster, {
+    activeHere: [watching, live], lingering: [idle], away: [away], departed: ["sol"],
+    summary: "2 here · 1 idle · 1 away", hasDrawerInfo: true,
+  });
+  const idleOnly = viewerPresence({ ...status, participants: [idle], lingeringCount: 1 }, false);
+  assert.equal(idleOnly.summary, "0 here · 1 idle");
+  assert.deepEqual(idleOnly.activeHere, []);
+  assert.equal(idleOnly.hasDrawerInfo, true);
+  assert.equal(viewerPresence({ ...status, participants: [away], awayCount: 1 }, false).hasDrawerInfo, true);
+  assert.equal(viewerPresence({ ...status, participants: [live], hereCount: 1 }, false).hasDrawerInfo, false);
+});
+
+test("rankMentionCandidates ranks match quality first, then here > idle > away", () => {
   const roster = [
     { name: "human", presence: "active" as const },
     { name: "ghost", presence: "done" as const },
     { name: "lead", presence: "away" as const },
     { name: "fleet-desk", presence: "active" as const },
+    { name: "a/desk", presence: "lingering" as const },
+    { name: "desk-away", presence: "away" as const },
     { name: "team/desk", presence: "watching" as const },
     { name: "re-desker", presence: "away" as const },
     { name: "prodesk", presence: "active" as const },
     { name: "desktop", presence: "active" as const },
   ];
 
-  // Empty query returns all standing non-human seats, active/watching before away.
+  // Empty query shows all standing non-human seats grouped by presence.
   assert.deepEqual(
     rankMentionCandidates(roster, "").map(c => c.name),
-    ["desktop", "fleet-desk", "prodesk", "team/desk", "lead", "re-desker"],
+    ["desktop", "fleet-desk", "prodesk", "team/desk", "a/desk", "desk-away", "lead", "re-desker"],
   );
 
-  // Query "desk": prefix ("desktop") > segment prefixes ("fleet-desk", "team/desk", then away "re-desker") > substring ("prodesk").
   assert.deepEqual(rankMentionCandidates(roster, "desk"), [
     { name: "desktop", presence: "active", matchRange: [0, 4] },
+    { name: "desk-away", presence: "away", matchRange: [0, 4] },
     { name: "fleet-desk", presence: "active", matchRange: [6, 10] },
     { name: "team/desk", presence: "watching", matchRange: [5, 9] },
+    { name: "a/desk", presence: "lingering", matchRange: [2, 6] },
     { name: "re-desker", presence: "away", matchRange: [3, 7] },
     { name: "prodesk", presence: "active", matchRange: [3, 7] },
   ]);

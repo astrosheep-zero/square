@@ -18,8 +18,31 @@ export interface MentionTrigger {
 
 export interface MentionCandidate {
   name: string;
-  presence: "active" | "watching" | "away";
+  presence: "active" | "watching" | "lingering" | "away";
   matchRange?: [number, number];
+}
+
+type RosterStatus = Pick<ViewerState, "participants" | "hereCount" | "lingeringCount" | "awayCount" | "throttlePerMinute">;
+
+export function viewerPresence(status: RosterStatus, hasContext: boolean) {
+  const activeHere: MentionCandidate[] = [];
+  const lingering: MentionCandidate[] = [];
+  const away: MentionCandidate[] = [];
+  const departed: string[] = [];
+  for (const { name, presence } of status.participants) {
+    if (presence === "active" || presence === "watching") activeHere.push({ name, presence });
+    else if (presence === "lingering") lingering.push({ name, presence });
+    else if (presence === "away") away.push({ name, presence });
+    else if (presence === "done") departed.push(name);
+  }
+  const summary = [`${status.hereCount} here`];
+  if (status.lingeringCount > 0) summary.push(`${status.lingeringCount} idle`);
+  if (status.awayCount > 0) summary.push(`${status.awayCount} away`);
+  return {
+    activeHere, lingering, away, departed,
+    summary: summary.join(" · "),
+    hasDrawerInfo: hasContext || lingering.length > 0 || away.length > 0 || departed.length > 0 || status.throttlePerMinute !== undefined,
+  };
 }
 
 const MENTION_BOUNDARY_BLOCKER = /[A-Za-z0-9_\-/@]/;
@@ -124,7 +147,8 @@ export function findActiveMention(text: string, cursor: number): MentionTrigger 
 
 /**
  * Filters standing non-human participants and ranks them for `@` autocomplete:
- * exact prefix > segment prefix (after `/`, `-`, `_`) > substring, preferring active/watching over away.
+ * Prefix > segment prefix (after `/`, `-`, `_`) > substring; within each match tier,
+ * active/watching before lingering before away.
  */
 export function rankMentionCandidates(
   participants: readonly { name: string; presence: string }[],
@@ -137,12 +161,13 @@ export function rankMentionCandidates(
     if (
       participant.presence !== "active" &&
       participant.presence !== "watching" &&
+      participant.presence !== "lingering" &&
       participant.presence !== "away"
     ) {
       continue;
     }
     if (participant.name.toLowerCase() === "human") continue;
-    const presenceRank = participant.presence === "away" ? 1 : 0;
+    const presenceRank = participant.presence === "away" ? 2 : participant.presence === "lingering" ? 1 : 0;
 
     if (q.length === 0) {
       scored.push({

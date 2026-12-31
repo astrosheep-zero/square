@@ -16,6 +16,8 @@ const summary = z.object({
   context: z.array(z.string()),
   participants: z.array(z.string()),
   activities: z.number(),
+  humanJoined: z.boolean(),
+  humanPending: z.number().int().nonnegative(),
 });
 
 export const squaresListRpc = defineRpc({
@@ -25,6 +27,13 @@ export const squaresListRpc = defineRpc({
 });
 
 export type SquareList = z.infer<typeof squaresListRpc.output>;
+
+export const squaresWatchListSub = defineSubscription({
+  name: "squares.watch-list",
+  input: squaresListRpc.input,
+  event: squaresListRpc.output.extend({ type: z.literal("list") }),
+});
+export type ListEvent = SubscriptionEvent<typeof squaresWatchListSub>;
 
 export const squareActivitySchema = z.object({
   id: z.string(),
@@ -60,9 +69,12 @@ export const squaresHistoryRpc = defineRpc({
 
 const status = z.object({
   standingCount: z.number(),
+  hereCount: z.number().int().nonnegative(),
+  lingeringCount: z.number().int().nonnegative(),
+  awayCount: z.number().int().nonnegative(),
   participants: z.array(z.object({
     name: z.string(),
-    presence: z.enum(["active", "watching", "away", "done", "never-joined"]),
+    presence: z.enum(["active", "watching", "lingering", "away", "done", "never-joined"]),
   })),
   humanStanding: z.boolean().optional(),
   hardCap: z.number().nullable(),

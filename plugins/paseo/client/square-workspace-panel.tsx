@@ -1,22 +1,48 @@
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { useRpc, useTabState, useWorkspace, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
+import { useSubscription, useTabState, useWorkspace, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/react-native";
 import { fontWeights, hairlineWidth, hitSlop, typography, withAlpha } from "@astrosheep/paseo-ui/theme";
 import { z } from "zod";
 import { timeLabel } from "../shared/card-format";
-import { squaresListRpc, squareWorkspaceParamsSchema, type SquareList, type SquareWorkspaceParams } from "../shared/viewer-rpc";
+import { squaresWatchListSub, squareWorkspaceParamsSchema, type SquareList, type SquareWorkspaceParams } from "../shared/viewer-rpc";
 import { squarePalette } from "./palette";
 import { SquareViewer } from "./square-viewer";
 
 const selectionSchema = squareWorkspaceParamsSchema.extend({ revision: z.number() });
 
-export function SquareWorkspacePanel({ workspaceId, params, revision, tab, theme, layout }: PluginWorkspacePanelProps<SquareWorkspaceParams>) {
-  const directory = useWorkspace(workspaceId, w => w.directory);
-  const list = useRpc(squaresListRpc);
+type PanelProps = PluginWorkspacePanelProps<SquareWorkspaceParams>;
+
+export function SquareWorkspacePanel(props: PanelProps) {
+  const directory = useWorkspace(props.workspaceId, w => w.directory);
+  if (directory) return <WorkspaceSquares key={directory} {...props} directory={directory} />;
+  const { theme, layout } = props;
+  return (
+    <Text style={{ ...typography(theme, layout.platform).sm, color: theme.colors.foregroundMuted, padding: 14 }}>
+      Workspace unavailable
+    </Text>
+  );
+}
+
+function SquaresListSubscription({ directory, onList, onError }: {
+  directory: string;
+  onList: (result: SquareList) => void;
+  onError: (message: string) => void;
+}) {
+  const subscription = useSubscription(squaresWatchListSub, { cwd: directory }, ({ type: _type, ...result }) => {
+    onList(result);
+    onError("");
+  });
+  useEffect(() => {
+    if (subscription.status === "error") onError(subscription.error.message);
+  }, [subscription, onError]);
+  return null;
+}
+
+function WorkspaceSquares({ directory, params, revision, tab, theme, layout }: PanelProps & { directory: string }) {
   const [result, setResult] = useState<SquareList>();
   const [error, setError] = useState("");
-  const [refresh, setRefresh] = useState(0);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [saved, save] = useTabState(tab, selectionSchema, { revision: -1 });
   const [resolved, setResolved] = useState("");
   const [panelWidth, setPanelWidth] = useState(0);
@@ -25,16 +51,10 @@ export function SquareWorkspacePanel({ workspaceId, params, revision, tab, theme
   const palette = useMemo(() => squarePalette(theme), [theme]);
   const type = useMemo(() => typography(theme, platform), [theme, platform]);
 
-  useEffect(() => {
-    if (!directory) return;
-    let active = true;
+  function refresh() {
     setError("");
-    list({ cwd: directory }).then(
-      data => { if (active) setResult(data); },
-      reason => { if (active) setError(reason instanceof Error ? reason.message : String(reason)); },
-    );
-    return () => { active = false; };
-  }, [directory, list, refresh, revision]);
+    setRefreshKey(key => key + 1);
+  }
 
   // Measure actual panel width so narrow desktop `beside` splits and Explorer panels never crush beside a sidebar.
   const wide = !compact && panelWidth >= 680;
@@ -43,7 +63,7 @@ export function SquareWorkspacePanel({ workspaceId, params, revision, tab, theme
   const target = revision !== saved.revision && params.path ? params : saved;
   const path = target.path ?? (wide ? result?.items[0]?.path : undefined);
   const { cwd, focusId } = target;
-  const base = cwd ?? directory ?? undefined;
+  const base = cwd ?? directory;
 
   useEffect(() => {
     if (path && (revision !== saved.revision || path !== saved.path || focusId !== saved.focusId)) {
@@ -64,6 +84,7 @@ export function SquareWorkspacePanel({ workspaceId, params, revision, tab, theme
       }}
       style={{ flex: 1, flexDirection: "row", backgroundColor: colors.surface0 }}
     >
+      <SquaresListSubscription key={`${directory}:${refreshKey}`} directory={directory} onList={setResult} onError={setError} />
       {(wide || !path) && (
         <View
           style={
@@ -101,7 +122,7 @@ export function SquareWorkspacePanel({ workspaceId, params, revision, tab, theme
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Refresh squares"
-              onPress={() => setRefresh(value => value + 1)}
+              onPress={refresh}
               hitSlop={hitSlop}
               style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
             >
@@ -117,12 +138,12 @@ export function SquareWorkspacePanel({ workspaceId, params, revision, tab, theme
             )}
             {!error && !result?.items.length && (
               <Text style={{ ...type.sm, color: palette.faint, paddingHorizontal: 14, paddingVertical: 8 }}>
-                {!directory ? "Workspace unavailable" : !result ? "Looking in .square/…" : "No squares in .square/"}
+                {!result ? "Looking in .square/…" : "No squares in .square/"}
               </Text>
             )}
             {result?.items.map(item => {
               const active = item === selected;
-              const livePeople = item.participants.length;
+              const joined = item.participants.length;
               return (
                 <Pressable
                   key={item.path}
@@ -145,7 +166,7 @@ export function SquareWorkspacePanel({ workspaceId, params, revision, tab, theme
                   })}
                 >
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
-                    {livePeople > 0 ? (
+                    {joined > 0 ? (
                       <View
                         style={{
                           width: 6,
@@ -176,7 +197,7 @@ export function SquareWorkspacePanel({ workspaceId, params, revision, tab, theme
                         flex: 1,
                         minWidth: 0,
                         fontWeight: active ? fontWeights.semibold : fontWeights.medium,
-                        color: livePeople > 0 || active ? colors.foreground : colors.foregroundMuted,
+                        color: joined > 0 || active ? colors.foreground : colors.foregroundMuted,
                       }}
                     >
                       {item.name}
@@ -185,17 +206,25 @@ export function SquareWorkspacePanel({ workspaceId, params, revision, tab, theme
                       {timeLabel(item.lastActiveAt, now, true)}
                     </Text>
                   </View>
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      ...type.monoSm,
-                      color: active ? colors.foregroundMuted : palette.faint,
-                      paddingLeft: 12,
-                    }}
-                  >
-                    {livePeople > 0 ? `${livePeople} here` : "quiet"} · {item.activities}{" "}
-                    {item.activities === 1 ? "act" : "acts"}
-                  </Text>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 7, rowGap: 2, paddingLeft: 12 }}>
+                    <Text style={{ ...type.monoSm, color: active ? colors.foregroundMuted : palette.faint }}>
+                      {joined > 0 ? `${joined} joined` : "quiet"} · {item.activities} {item.activities === 1 ? "act" : "acts"}
+                    </Text>
+                    {item.humanPending > 0 ? (
+                      <Text style={{
+                        ...type.monoSm,
+                        color: colors.accent,
+                        backgroundColor: withAlpha(colors.accent, 0.12),
+                        borderRadius: palette.seal.borderRadius,
+                        paddingHorizontal: 4,
+                        fontWeight: fontWeights.semibold,
+                      }}>
+                        {item.humanPending} unread
+                      </Text>
+                    ) : item.humanJoined && (
+                      <Text style={{ ...type.monoSm, color: colors.foregroundMuted }}>@human</Text>
+                    )}
+                  </View>
                 </Pressable>
               );
             })}

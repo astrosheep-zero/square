@@ -30,6 +30,7 @@ import {
   reconcileScrollViewport,
   resolveFocusedKeyboardFrame,
   singleLineSnippet,
+  viewerPresence,
   type KeyboardState,
   type MentionCandidate,
   type ReplyPreview,
@@ -54,7 +55,7 @@ function PresenceMark({
   palette,
   liveColor,
 }: {
-  kind: "live" | "connecting" | "error" | "active" | "watching" | "away";
+  kind: "live" | "connecting" | "error" | MentionCandidate["presence"];
   palette: SquarePalette;
   liveColor?: string;
 }) {
@@ -111,6 +112,30 @@ function PresenceMark({
         flexShrink: 0,
       }}
     />
+  );
+}
+
+function RosterMention({ person, onMention, palette, type }: {
+  person: MentionCandidate;
+  onMention: (name: string) => void;
+  palette: SquarePalette;
+  type: Typography;
+}) {
+  const { name, presence } = person;
+  const { foreground, foregroundMuted } = palette.theme.colors;
+  const muted = presence === "lingering" || presence === "away";
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${formatHandle(name)}, ${presence === "lingering" ? "idle" : presence}`}
+      disabled={name.toLowerCase() === "human"}
+      onPress={() => onMention(name)}
+      hitSlop={hitSlop}
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 5, opacity: pressed ? 0.65 : 1 })}
+    >
+      <PresenceMark kind={presence} palette={palette} />
+      <Text style={{ ...type.sm, color: muted ? foregroundMuted : foreground }}>{formatHandle(name)}</Text>
+    </Pressable>
   );
 }
 
@@ -381,11 +406,12 @@ function MentionAutocomplete({
         >
           {candidates.map((candidate, index) => {
             const isSelected = platform === "web" && index === selectedIndex;
+            const presenceLabel = candidate.presence === "lingering" ? "idle" : candidate.presence;
             return (
               <Pressable
                 key={candidate.name}
                 accessibilityRole="button"
-                accessibilityLabel={`Mention ${formatHandle(candidate.name)}, ${candidate.presence}`}
+                accessibilityLabel={`Mention ${formatHandle(candidate.name)}, ${presenceLabel}`}
                 onPress={() => onSelect(candidate.name)}
                 {...(platform === "web"
                   ? ({
@@ -416,7 +442,7 @@ function MentionAutocomplete({
                   colors={colors}
                 />
                 <Text style={{ ...type.monoSm, color: palette.faint, flexShrink: 0 }}>
-                  {candidate.presence}
+                  {presenceLabel}
                 </Text>
               </Pressable>
             );
@@ -677,14 +703,7 @@ export function SquareViewer({
   }, [state, before, pageError, loadOlder, scrollToKnownRow, seekSeq]);
 
   const stream = useMemo(() => (state ? buildViewerStream(state.activities) : []), [state]);
-  const standing = useMemo(
-    () => (state?.participants ?? []).filter(p => p.presence === "active" || p.presence === "watching" || p.presence === "away"),
-    [state?.participants],
-  );
-  const departed = useMemo(
-    () => (state?.participants ?? []).filter(p => p.presence === "done"),
-    [state?.participants],
-  );
+  const participants = state?.participants;
   const humanStanding = Boolean(state?.humanStanding);
 
   const activeMention = useMemo(
@@ -692,8 +711,8 @@ export function SquareViewer({
     [draft, inputFocused, selection.end, selection.start],
   );
   const mentionCandidates = useMemo(
-    () => (activeMention ? rankMentionCandidates(standing, activeMention.query) : []),
-    [activeMention, standing],
+    () => (activeMention ? rankMentionCandidates(participants ?? [], activeMention.query) : []),
+    [activeMention, participants],
   );
   const mentionMenuOpen =
     activeMention !== null &&
@@ -833,7 +852,7 @@ export function SquareViewer({
       : subscription.status === "live" && state
         ? "live"
         : "connecting";
-  const hasDrawerInfo = Boolean(contextLines?.length || departed.length > 0 || state?.throttlePerMinute !== undefined);
+  const roster = state ? viewerPresence(state, Boolean(contextLines?.length)) : undefined;
   const now = Date.now();
 
   return (
@@ -908,7 +927,7 @@ export function SquareViewer({
           <PresenceMark kind={statusKind} palette={palette} liveColor={colors.statusSuccess} />
         </View>
 
-        {state && (
+        {roster && (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
             <ScrollView
               horizontal
@@ -917,45 +936,20 @@ export function SquareViewer({
               style={{ flex: 1, minWidth: 0 }}
               contentContainerStyle={{ alignItems: "center", gap: twoColumn ? 13 : 10 }}
             >
-              {standing.length === 0 ? (
-                <Text style={{ ...type.sm, color: palette.faint }}>nobody standing right now</Text>
+              {roster.activeHere.length === 0 ? (
+                <Text style={{ ...type.sm, color: palette.faint }}>nobody active right now</Text>
               ) : (
-                standing.map(({ name, presence }) => (
-                  <Pressable
-                    key={name}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${name}, ${presence}. Tap to mention`}
-                    disabled={name.toLowerCase() === "human"}
-                    onPress={() => insertMention(name)}
-                    hitSlop={hitSlop}
-                    style={({ pressed }) => ({
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 5,
-                      opacity: pressed ? 0.65 : 1,
-                    })}
-                  >
-                    <PresenceMark
-                      kind={presence === "watching" ? "watching" : presence === "away" ? "away" : "active"}
-                      palette={palette}
-                    />
-                    <Text
-                      style={{
-                        ...type.sm,
-                        color: presence === "away" ? colors.foregroundMuted : colors.foreground,
-                      }}
-                    >
-                      {formatHandle(name)}
-                    </Text>
-                  </Pressable>
+                roster.activeHere.map(person => (
+                  <RosterMention key={person.name} person={person} onMention={insertMention} palette={palette} type={type} />
                 ))
               )}
             </ScrollView>
 
-            {hasDrawerInfo ? (
+            {roster.hasDrawerInfo ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={showContext ? "Hide square context" : "Show square context"}
+                accessibilityLabel={`Square context, ${roster.summary}`}
+                accessibilityState={{ expanded: showContext }}
                 hitSlop={hitSlop}
                 onPress={() => setShowContext(value => !value)}
                 style={({ pressed }) => ({
@@ -966,21 +960,16 @@ export function SquareViewer({
                   opacity: pressed ? 0.65 : 1,
                 })}
               >
-                <Text style={{ ...type.monoSm, color: palette.faint }}>
-                  {state.standingCount} here
-                  {twoColumn ? " · context" : ""}
-                </Text>
+                <Text style={{ ...type.monoSm, color: palette.faint }}>{roster.summary}</Text>
                 <Icon name={showContext ? "ChevronUp" : "ChevronDown"} size={11} color={palette.faint} />
               </Pressable>
             ) : (
-              <Text style={{ ...type.monoSm, color: palette.faint, flexShrink: 0 }}>
-                {state.standingCount} here
-              </Text>
+              <Text style={{ ...type.monoSm, color: palette.faint, flexShrink: 0 }}>{roster.summary}</Text>
             )}
           </View>
         )}
 
-        {showContext && hasDrawerInfo && (
+        {showContext && roster?.hasDrawerInfo && (
           <View
             style={{
               paddingTop: 6,
@@ -994,12 +983,28 @@ export function SquareViewer({
                 {contextLines.join("\n")}
               </Text>
             )}
-            {(state?.hardCap !== null || state?.throttlePerMinute !== undefined || departed.length > 0) && (
+            {([["idle", roster.lingering], ["away", roster.away]] as const).map(([label, people]) => people.length > 0 && (
+              <View key={label} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <Text style={{ ...type.monoSm, color: palette.faint }}>{label}:</Text>
+                <ScrollView
+                  horizontal
+                  {...(platform === "web" ? {} : { keyboardShouldPersistTaps: "handled" as const })}
+                  showsHorizontalScrollIndicator={false}
+                  style={{ flex: 1, minWidth: 0 }}
+                  contentContainerStyle={{ alignItems: "center", gap: 10 }}
+                >
+                  {people.map(person => (
+                    <RosterMention key={person.name} person={person} onMention={insertMention} palette={palette} type={type} />
+                  ))}
+                </ScrollView>
+              </View>
+            ))}
+            {(state?.hardCap != null || state?.throttlePerMinute !== undefined || roster.departed.length > 0) && (
               <Text style={{ ...type.monoSm, color: palette.faint }}>
                 {[
-                  state?.hardCap !== null && state?.hardCap !== undefined ? `cap ${state.hardCap}` : undefined,
+                  state?.hardCap != null ? `cap ${state.hardCap}` : undefined,
                   state?.throttlePerMinute !== undefined ? `${state.throttlePerMinute}/min` : undefined,
-                  departed.length > 0 ? `stepped out: ${departed.map(p => formatHandle(p.name)).join(", ")}` : undefined,
+                  roster.departed.length > 0 ? `stepped out: ${roster.departed.map(formatHandle).join(", ")}` : undefined,
                 ].filter(Boolean).join(" · ")}
               </Text>
             )}
