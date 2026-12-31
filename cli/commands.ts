@@ -6,6 +6,7 @@ import { type CommandContext, type CommandSpec } from './context.js';
 import { harnessCommand, installCommand, uninstallCommand } from './harness-command.js';
 import { helpCommand, versionCommand } from './meta-commands.js';
 import { mcpServerCommand } from './mcp-server-command.js';
+import { tuiCommand } from './tui-command.js';
 import { antigravityHookCommand, claudeModCommand, codexHookCommand, codexWatchCommand, codexInterruptCommand, inboxCommand, streamCommand } from './observation-commands.js';
 
 export interface RegisteredCommand {
@@ -18,6 +19,7 @@ export const commands: readonly RegisteredCommand[] = [
   ...CLI_OPERATIONS.map(cli => ({ names: cli.names, spec: operationCommand(cli) })),
   { names: ['build'], spec: buildCommand },
   { names: ['stream'], spec: streamCommand },
+  { names: ['tui'], spec: tuiCommand },
   { names: ['inbox'], spec: inboxCommand },
   { names: ['claude-mod'], spec: claudeModCommand },
   { names: ['antigravity-hook'], spec: antigravityHookCommand },

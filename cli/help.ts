@@ -20,6 +20,11 @@ const COMMANDS: readonly CommandHelp[] = [
     details: ['Squares under .square/ are discovered by list and auto-create .square/.gitignore.', '', 'Options:', '  --cap <N|unlimited>  Set a per-participant activity cap (default unlimited).', '  --template <name>    Append a packaged activity guide.', '  --throttle <N>       Allow at most N public activities per minute.', '  -f, --force          Replace an existing artifact.'],
   },
   {
+    names: ['tui'], usage: 'tui [--last <N>] [--plain]', usesSquare: true, group: 'host',
+    summary: 'Watch live activity without joining or marking anything perceived.',
+    details: ['Without --location, start with the most recently active square in .square/.', 'Scroll with ↑/↓, switch with Tab, refresh with r and quit with q.', '', 'Options:', '  --last <N>  Show the last N activities first (default 30, maximum 100; 0 for live only).', '  --plain     Print a live stream until Ctrl+C (automatic when piped).'],
+  },
+  {
     names: ['stream'], usage: 'stream [--ndjson [--for <name>] [--last <N> | --after <id>]]', usesSquare: true, hiddenFromIndex: true,
     summary: 'Follow activity without marking it perceived.',
     details: ['Options:', '  --ndjson       Emit one JSON event per line.', '  --for <name>   With --ndjson, emit notifications for one participant.', '  --last <N>     Emit the last N eligible activities first (default 10, maximum 100).', '  --after <id>   Resume after a canonical activity id (act/12).'],
@@ -78,7 +83,7 @@ export function renderGlobalHelp(): string {
   const groups = { participant: 'In the square:', host: 'Prepare and manage:', maintenance: 'Setup:' } as const;
   return [
     'Usage: square [--location <square>] [--as <name>] [--owner <id>] <command> [args...]',
-    'Location: square-accessing commands require --location <square>. Use square list to find squares in .square/ and your joined names; use --as to select a participant.',
+    'Location: single-square commands require --location <square>. Use square list to find squares in .square/ and your joined names; use --as to select a participant.',
     '', ...Object.entries(groups).flatMap(([group, title]) => [title, ...COMMANDS
       .filter(item => item.group === group && !item.hiddenFromIndex)
       .map(item => `  ${item.names[0]}\n      ${item.summary}`), '']),
