@@ -49,9 +49,13 @@ export interface SquarePalette {
   faint: string;
   name: string;
   warm: string;
+  directGuide: string;
+  ambientGuide: string;
   divider: string;
   focusWash: string;
   inlineCode: string;
+  /** The thin message guide rail under the header. */
+  quote: { borderLeftWidth: number; borderLeftColor: string; paddingLeft: number };
 }
 
 /** Web gets restrained static grain; native keeps the identical base and cut edges without url(). */
@@ -139,8 +143,16 @@ export function squarePalette(theme: PluginTheme): SquarePalette {
     faint: mixColor(palette.foregroundMuted, palette.surface1, 0.3),
     name: mixColor(palette.accent, palette.foreground, 0.2),
     warm: theme.colors.statusWarning,
+    // Warm amber belongs exclusively to incoming direct mentions/replies; ambient attention stays neutral stone.
+    directGuide: withAlpha(theme.colors.statusWarning, 0.9),
+    ambientGuide: withAlpha(palette.foregroundMuted, 0.35),
     divider: withAlpha(palette.foreground, dark ? 0.08 : 0.085),
     focusWash: mixColor(palette.surface1, theme.colors.statusWarning, dark ? 0.08 : 0.07),
     inlineCode: "transparent",
+    quote: {
+      borderLeftWidth: 1,
+      borderLeftColor: withAlpha(palette.foregroundMuted, 0.35),
+      paddingLeft: 9,
+    },
   };
 }

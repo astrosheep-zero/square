@@ -168,7 +168,7 @@ function CollapsibleUtterance({
 
   const lineHeight = type.body.lineHeight ?? 21;
   const collapsedMaxHeight = Math.round(lineHeight * 5 + 2);
-  const overflows = contentHeight > collapsedMaxHeight + Math.round(lineHeight * 0.75);
+  const overflows = contentHeight > collapsedMaxHeight + Math.round(lineHeight * 0.85);
   const collapsed = overflows && !expanded;
   const hiddenLines = Math.max(1, Math.round((contentHeight - collapsedMaxHeight) / lineHeight));
 
@@ -182,50 +182,56 @@ function CollapsibleUtterance({
     [fadeSurface, platform],
   );
 
-  const body = (
-    <View style={collapsed ? { maxHeight: collapsedMaxHeight, overflow: "hidden", position: "relative" } : undefined}>
-      <View onLayout={event => setContentHeight(Math.ceil(event.nativeEvent.layout.height))}>
-        <MarkdownBlock
-          text={text}
-          tokens={tokens}
-          type={type}
-          overrides={overrides}
-          openLinks={!collapsed}
-        />
-      </View>
-      {collapsed && (
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: Math.round(lineHeight * 1.5),
-            ...fadeStyle,
-          }}
-        />
-      )}
-    </View>
-  );
-
-  if (!overflows) return body;
-
   return (
     <View>
-      {collapsed ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Show ${hiddenLines} more lines`}
-          onPress={() => setExpanded(true)}
-          style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
+      <View
+        style={
+          collapsed
+            ? { height: collapsedMaxHeight, overflow: "hidden", position: "relative" }
+            : { position: "relative" }
+        }
+      >
+        <View
+          style={collapsed ? { position: "absolute", top: 0, left: 0, right: 0 } : undefined}
+          onLayout={event => {
+            const next = Math.ceil(event.nativeEvent.layout.height);
+            setContentHeight(prev => (Math.abs(prev - next) <= 1 ? prev : next));
+          }}
         >
-          {body}
-        </Pressable>
-      ) : (
-        body
-      )}
-      {(!focused || collapsed) && (
+          <MarkdownBlock
+            text={text}
+            tokens={tokens}
+            type={type}
+            overrides={overrides}
+            openLinks={!collapsed}
+          />
+        </View>
+        {collapsed && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Show ${hiddenLines} more lines`}
+            onPress={() => setExpanded(true)}
+            style={({ pressed }) => ({
+              position: "absolute",
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              justifyContent: "flex-end",
+              opacity: pressed ? 0.85 : 1,
+            })}
+          >
+            <View
+              pointerEvents="none"
+              style={{
+                height: Math.round(lineHeight * 1.6),
+                ...fadeStyle,
+              }}
+            />
+          </Pressable>
+        )}
+      </View>
+      {overflows && (!focused || collapsed) && (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={collapsed ? `Show ${hiddenLines} more lines` : "Collapse message"}
@@ -284,32 +290,73 @@ export function SquareViewer({
   const [sendNotices, setSendNotices] = useState(() => [] as string[]);
 
   const scroll = useRef<ScrollView>(null);
+  const contentRef = useRef<View>(null);
   const inputRef = useRef<TextInput>(null);
-  const viewport = useRef({ pinned: true, height: 0, offset: 0, prepending: false });
-  const rowOffsets = useRef(new Map<string, number>());
-  const seeking = useRef(focusId);
+  const viewport = useRef({ pinned: !focusId, height: 0, offset: 0, prepending: false });
+  const rowOffsets = useRef(new Map() as Map<string, number>);
+  const rowRefs = useRef(new Map() as Map<string, View>);
+  const activeSeek = useRef({ token: 1, id: focusId ?? "", settled: false, until: 0 });
   const padX = layout.compact ? 14 : 22;
 
+  const currentSeekId = () => {
+    const cur = activeSeek.current;
+    return cur.id && (!cur.settled || Date.now() <= cur.until) ? cur.id : "";
+  };
+
+  const beginManualScroll = useCallback(() => {
+    activeSeek.current = { token: activeSeek.current.token + 1, id: "", settled: false, until: 0 };
+  }, []);
+
   const scrollToKnownRow = useCallback((id: string, animated: boolean) => {
-    const y = rowOffsets.current.get(id);
-    if (y === undefined) return false;
-    seeking.current = undefined;
-    viewport.current.pinned = false;
-    scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated });
+    const token = activeSeek.current.token;
+    if (!id || activeSeek.current.id !== id) return false;
+    if (activeSeek.current.settled && Date.now() > activeSeek.current.until) return false;
+    const applyY = (y: number) => {
+      const cur = activeSeek.current;
+      if (cur.token !== token || cur.id !== id) return;
+      if (cur.settled && Date.now() > cur.until) return;
+      rowOffsets.current.set(id, y);
+      if (!cur.settled) {
+        cur.settled = true;
+        cur.until = Date.now() + 450;
+      }
+      viewport.current.pinned = false;
+      scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated });
+    };
+    const rowNode = rowRefs.current.get(id);
+    const baseNode = contentRef.current;
+    if (rowNode && baseNode && typeof rowNode.measureLayout === "function") {
+      rowNode.measureLayout(
+        baseNode,
+        (_x, y) => applyY(y),
+        () => {
+          const cached = rowOffsets.current.get(id);
+          if (cached !== undefined) applyY(cached);
+        },
+      );
+      return true;
+    }
+    const cached = rowOffsets.current.get(id);
+    if (cached === undefined) return false;
+    applyY(cached);
     return true;
   }, []);
 
   const seekToActivity = useCallback((id: string) => {
     setActiveFocusId(id);
-    seeking.current = id;
-    if (!scrollToKnownRow(id, true)) setSeekSeq(value => value + 1);
+    activeSeek.current = { token: activeSeek.current.token + 1, id, settled: false, until: 0 };
+    viewport.current.pinned = false;
+    if (!scrollToKnownRow(id, false)) setSeekSeq(value => value + 1);
   }, [scrollToKnownRow]);
 
   useEffect(() => {
     setActiveFocusId(focusId);
-    seeking.current = focusId;
-    if (focusId && !scrollToKnownRow(focusId, true)) {
-      setSeekSeq(value => value + 1);
+    activeSeek.current = { token: activeSeek.current.token + 1, id: focusId ?? "", settled: false, until: 0 };
+    if (focusId) {
+      viewport.current.pinned = false;
+      if (!scrollToKnownRow(focusId, false)) {
+        setSeekSeq(value => value + 1);
+      }
     }
   }, [focusKey, focusId, scrollToKnownRow]);
 
@@ -337,7 +384,7 @@ export function SquareViewer({
     setPageError("");
     try {
       const page = await history({ path: squarePath, cwd, before });
-      viewport.current.prepending = !seeking.current && page.activities.length > 0;
+      viewport.current.prepending = !currentSeekId() && page.activities.length > 0;
       setState(current => (current?.oldestId === before ? prependOlderPage(current, page) : current));
     } catch (error) {
       setPageError(error instanceof Error ? error.message : String(error));
@@ -348,16 +395,17 @@ export function SquareViewer({
 
   // Page backward when seeking an activity older than the loaded page.
   useEffect(() => {
-    const id = seeking.current;
-    if (!state || !id) return;
-    if (state.activities.some(row => row.id === id)) {
-      scrollToKnownRow(id, false);
+    const cur = activeSeek.current;
+    if (!state || !cur.id || cur.settled) return;
+    if (state.activities.some(row => row.id === cur.id)) {
+      scrollToKnownRow(cur.id, false);
       return;
     }
-    if (state.hasMore && before && /^act\/\d+$/.test(id) && Number(id.slice(4)) < Number(before.slice(4))) {
+    if (state.hasMore && before && /^act\/\d+$/.test(cur.id) && Number(cur.id.slice(4)) < Number(before.slice(4))) {
       if (!pageError) void loadOlder();
     } else {
-      seeking.current = undefined;
+      activeSeek.current = { token: cur.token + 1, id: "", settled: false, until: 0 };
+      viewport.current.pinned = true;
       scroll.current?.scrollToEnd({ animated: false });
     }
   }, [state, before, pageError, loadOlder, scrollToKnownRow, seekSeq]);
@@ -399,6 +447,7 @@ export function SquareViewer({
       setDraft("");
       setReplyTarget(undefined);
       setSendNotices(res.notices);
+      beginManualScroll();
       viewport.current.pinned = true;
       setUnreadNew(0);
       // Let the authoritative live watch stream append join/say in monotonic index order.
@@ -435,7 +484,10 @@ export function SquareViewer({
 
   return (
     <View
-      onLayout={event => setViewerWidth(Math.round(event.nativeEvent.layout.width))}
+      onLayout={event => {
+        const next = Math.round(event.nativeEvent.layout.width);
+        setViewerWidth(prev => (Math.abs(prev - next) <= 1 ? prev : next));
+      }}
       style={{ flex: 1, minWidth: 0, position: "relative", backgroundColor: colors.surface0 }}
     >
       {/* Compact 2-row architectural header */}
@@ -588,37 +640,51 @@ export function SquareViewer({
         </Text>
       )}
 
-      <View style={{ flex: 1, position: "relative" }}>
+      <View style={{ flex: 1, minHeight: 0, position: "relative" }}>
       {state && (
         <ScrollView
           ref={scroll}
           style={{ flex: 1 }}
-          contentContainerStyle={{
-            paddingHorizontal: padX,
-            paddingTop: 8,
-            paddingBottom: 40,
-            maxWidth: 820,
-            width: "100%",
-            alignSelf: "center",
-          }}
           scrollEventThrottle={32}
+          onScrollBeginDrag={beginManualScroll}
+          onTouchStart={beginManualScroll}
+          {...(platform === "web"
+            ? ({ onWheel: beginManualScroll, onMouseDown: beginManualScroll } as Record<string, unknown>)
+            : {})}
           onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
             const view = viewport.current;
             view.offset = contentOffset.y;
+            if (currentSeekId()) return;
             view.pinned = contentSize.height - layoutMeasurement.height - contentOffset.y < 48;
-            if (view.pinned) setUnreadNew(0);
+            if (view.pinned) setUnreadNew(prev => (prev === 0 ? prev : 0));
           }}
           onContentSizeChange={(_, height) => {
             const view = viewport.current;
+            const prevHeight = view.height;
+            const delta = Math.abs(height - prevHeight);
+            view.height = height;
+            const seekId = currentSeekId();
             if (view.prepending) {
-              scroll.current?.scrollTo({ y: view.offset + height - view.height, animated: false });
+              scroll.current?.scrollTo({ y: view.offset + height - prevHeight, animated: false });
               view.prepending = false;
-            } else if (view.pinned && !seeking.current) {
+            } else if (seekId && delta >= 1) {
+              scrollToKnownRow(seekId, false);
+            } else if (delta >= 1 && view.pinned && !seekId) {
               scroll.current?.scrollToEnd({ animated: false });
             }
-            view.height = height;
           }}
         >
+          <View
+            ref={contentRef}
+            style={{
+              paddingHorizontal: padX,
+              paddingTop: 8,
+              paddingBottom: 40,
+              maxWidth: 820,
+              width: "100%",
+              alignSelf: "center",
+            }}
+          >
           {state.hasMore && (
             <Pressable
               accessibilityRole="button"
@@ -658,10 +724,22 @@ export function SquareViewer({
               return (
                 <View
                   key={entry.key}
+                  ref={node => {
+                    for (const id of entry.ids) {
+                      if (node) rowRefs.current.set(id, node);
+                      else rowRefs.current.delete(id);
+                    }
+                  }}
                   onLayout={({ nativeEvent: { layout: { y } } }) => {
+                    const prevY = entry.ids[0] ? rowOffsets.current.get(entry.ids[0]) : undefined;
                     for (const id of entry.ids) rowOffsets.current.set(id, y);
-                    if (seeking.current && entry.ids.includes(seeking.current)) {
-                      scrollToKnownRow(seeking.current, false);
+                    const seekId = currentSeekId();
+                    if (
+                      seekId &&
+                      entry.ids.includes(seekId) &&
+                      (!activeSeek.current.settled || prevY === undefined || Math.abs(prevY - y) > 1)
+                    ) {
+                      scrollToKnownRow(seekId, false);
                     }
                   }}
                   style={[
@@ -733,9 +811,17 @@ export function SquareViewer({
             return (
               <View
                 key={row.id}
+                ref={node => {
+                  if (node) rowRefs.current.set(row.id, node);
+                  else rowRefs.current.delete(row.id);
+                }}
                 onLayout={({ nativeEvent: { layout: { y } } }) => {
+                  const prevY = rowOffsets.current.get(row.id);
                   rowOffsets.current.set(row.id, y);
-                  if (seeking.current === row.id) {
+                  if (
+                    currentSeekId() === row.id &&
+                    (!activeSeek.current.settled || prevY === undefined || Math.abs(prevY - y) > 1)
+                  ) {
                     scrollToKnownRow(row.id, false);
                   }
                 }}
@@ -804,6 +890,7 @@ export function SquareViewer({
               </View>
             );
           })}
+          </View>
         </ScrollView>
       )}
 
@@ -813,6 +900,7 @@ export function SquareViewer({
           accessibilityLabel={`Jump to ${unreadNew} new activities`}
           hitSlop={hitSlop}
           onPress={() => {
+            beginManualScroll();
             viewport.current.pinned = true;
             setUnreadNew(0);
             scroll.current?.scrollToEnd({ animated: true });

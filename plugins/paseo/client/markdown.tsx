@@ -60,7 +60,7 @@ export function SquareByline({
   onPressReference,
   time,
   interactive = true,
-  marginBottom = 3,
+  marginBottom = 4,
 }: SquareBylineProps) {
   const chipStyle = useMemo(() => squareRefChipStyle(palette), [palette]);
   const hasByline = author !== undefined || reach !== undefined || reference !== undefined || time !== undefined;
@@ -68,7 +68,7 @@ export function SquareByline({
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom }}>
       <Text numberOfLines={1} style={{ ...type.sm, flex: 1, minWidth: 0 }}>
-        {author !== undefined && <Text style={{ color: palette.name, fontWeight: fontWeights.semibold }}>{author}</Text>}
+        {author !== undefined && <Text style={{ ...type.base, color: palette.name, fontWeight: fontWeights.semibold }}>{author}</Text>}
         {reach !== undefined && <Text style={{ fontWeight: fontWeights.medium, color: reachColor ?? palette.warm }}>{author === undefined ? "" : " "}{reach}</Text>}
         {time !== undefined && <Text style={{ color: palette.faint, fontVariant: ["tabular-nums"] }}>
           {author !== undefined || reach !== undefined ? "  " : ""}{time}
@@ -124,7 +124,7 @@ export function SquareMarkdownBody({ text, palette, type, author, reach, reachCo
       onPressReference={onPressReference}
       time={time}
       interactive={openLinks}
-      marginBottom={text.length > 0 ? 3 : 0}
+      marginBottom={text.length > 0 ? 4 : 0}
     />
     {text.length > 0 && (
       <MarkdownBlock

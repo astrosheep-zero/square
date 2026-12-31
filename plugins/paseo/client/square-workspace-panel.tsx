@@ -58,7 +58,10 @@ export function SquareWorkspacePanel({ workspaceId, params, revision, tab, theme
 
   return (
     <View
-      onLayout={event => setPanelWidth(Math.round(event.nativeEvent.layout.width))}
+      onLayout={event => {
+        const next = Math.round(event.nativeEvent.layout.width);
+        setPanelWidth(prev => (Math.abs(prev - next) <= 1 ? prev : next));
+      }}
       style={{ flex: 1, flexDirection: "row", backgroundColor: colors.surface0 }}
     >
       {(wide || !path) && (

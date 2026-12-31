@@ -19,6 +19,9 @@ test("the mineral slip keeps only plane-internal cut edges and a square seal", (
     const layers = palette.card.boxShadow.replace(/rgba\([^)]*\)/g, "color").split(",").map(layer => layer.trim());
     assert.ok(layers.every(layer => layer.startsWith("inset ")), "nothing lifts off the timeline plane");
     assert.equal(palette.seal.borderRadius, 0, "the ■ seal is a true square");
+    assert.equal(palette.quote.borderLeftWidth, 1);
+    assert.equal(palette.quote.paddingLeft, 9);
+    assert.notEqual(palette.directGuide, palette.ambientGuide);
   }
 });
 

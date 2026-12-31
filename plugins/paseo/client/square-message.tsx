@@ -61,47 +61,65 @@ interface ActivityCardRow {
   time?: string;
 }
 
-/** 15x15 architectural stamp aligned to Paseo's timeline icon column. */
-function SquareStamp({ kind, palette }: { kind: StampKind; palette: SquarePalette }) {
+/** Unboxed mineral seal: crisp 0px-radius ■ / □ square or minimal ◎ / ○ perceive mark. */
+function SquareMark({ kind, palette }: { kind: StampKind; palette: SquarePalette }) {
   const { accent, foregroundMuted } = palette.theme.colors;
-  const tone = kind === "direct" ? palette.warm : kind === "quiet" ? foregroundMuted : accent;
-  const filledPlane = kind === "incoming" || kind === "direct" || kind === "watching";
+  if (kind === "outgoing") {
+    return (
+      <View
+        style={{
+          width: 5.5,
+          height: 5.5,
+          borderRadius: palette.seal.borderRadius,
+          borderWidth: 1.15,
+          borderColor: accent,
+          flexShrink: 0,
+        }}
+      />
+    );
+  }
+  if (kind === "watching") {
+    return (
+      <View
+        style={{
+          width: 7,
+          height: 7,
+          borderRadius: 3.5,
+          borderWidth: 0.9,
+          borderColor: accent,
+          alignItems: "center",
+          justifyContent: "center",
+          flexShrink: 0,
+        }}
+      >
+        <View style={{ width: 2.5, height: 2.5, borderRadius: 1.25, backgroundColor: accent }} />
+      </View>
+    );
+  }
+  if (kind === "quiet") {
+    return (
+      <View
+        style={{
+          width: 5.5,
+          height: 5.5,
+          borderRadius: 3,
+          borderWidth: 0.9,
+          borderColor: withAlpha(foregroundMuted, 0.65),
+          flexShrink: 0,
+        }}
+      />
+    );
+  }
   return (
     <View
       style={{
-        width: 15,
-        height: 15,
-        borderRadius: 2.5,
-        borderWidth: 0.75,
-        borderColor: withAlpha(tone, kind === "quiet" ? 0.3 : 0.42),
-        backgroundColor: filledPlane ? withAlpha(tone, 0.09) : "transparent",
-        alignItems: "center",
-        justifyContent: "center",
+        width: 5,
+        height: 5,
+        borderRadius: palette.seal.borderRadius,
+        backgroundColor: kind === "direct" ? palette.warm : accent,
         flexShrink: 0,
       }}
-    >
-      {kind === "outgoing" ? (
-        <View style={{ width: 5.5, height: 5.5, borderWidth: 1.15, borderColor: tone }} />
-      ) : kind === "watching" ? (
-        <View
-          style={{
-            width: 7.5,
-            height: 7.5,
-            borderRadius: 4,
-            borderWidth: 0.9,
-            borderColor: tone,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <View style={{ width: 2.5, height: 2.5, borderRadius: 1.25, backgroundColor: tone }} />
-        </View>
-      ) : kind === "quiet" ? (
-        <View style={{ width: 5.5, height: 5.5, borderRadius: 3, borderWidth: 0.9, borderColor: withAlpha(tone, 0.65) }} />
-      ) : (
-        <View style={{ width: 5, height: 5, backgroundColor: tone }} />
-      )}
-    </View>
+    />
   );
 }
 
@@ -148,7 +166,6 @@ function CardHeader({
   stamp,
   title,
   subtitle,
-  subtitleColor,
   onJump,
   overflows,
   open,
@@ -162,7 +179,6 @@ function CardHeader({
   stamp: StampKind;
   title: string;
   subtitle?: string;
-  subtitleColor?: string;
   onJump?: () => void;
   overflows: boolean;
   open: boolean;
@@ -178,7 +194,7 @@ function CardHeader({
   const detail = platform === "web" && hovered ? muted : palette.faint;
   const mark = (
     <>
-      <SquareStamp kind={stamp} palette={palette} />
+      <SquareMark kind={stamp} palette={palette} />
       <Text numberOfLines={1} style={{ ...type.sm, color: muted, fontWeight: fontWeights.medium, flexShrink: 1, minWidth: 0 }}>
         {title}
       </Text>
@@ -189,9 +205,8 @@ function CardHeader({
     <>
       {!onJump && mark}
       {subtitle !== undefined && subtitle.length > 0 && (
-        <Text numberOfLines={1} style={{ ...type.sm, color: subtitleColor ?? palette.faint, flexShrink: 1, minWidth: 0 }}>
-          <Text style={{ color: palette.faint }}>· </Text>
-          {subtitle}
+        <Text numberOfLines={1} style={{ ...type.sm, color: palette.faint, flexShrink: 1, minWidth: 0 }}>
+          · {subtitle}
         </Text>
       )}
       <View style={{ flex: 1 }} />
@@ -289,7 +304,7 @@ function IncomingSquareCard({
   const collapsed = overflows && !open;
   const bodyLineHeight = type.body.lineHeight ?? 21;
   const lone = rows.length === 1 ? rows[0] : undefined;
-  const collapsedMaxHeight = Math.round(bodyLineHeight * 4 + (lone || rows.length === 0 ? 2 : 24));
+  const collapsedMaxHeight = Math.round(bodyLineHeight * 4 + (lone || rows.length === 0 ? 4 : 28));
   const extraCount = rows.length > 1 ? rows.length - 1 : 0;
   const resolvedStamp = stamp ?? (rows.some(row => row.direct) ? "direct" : "incoming");
   const rightMeta = headerMeta ?? (lone?.time ? undefined : rows.length > 1 ? String(rows.length) : undefined);
@@ -337,31 +352,45 @@ function IncomingSquareCard({
         platform={platform}
       />
 
-      <View style={{ marginTop: 5 }}>
+      <View style={{ marginTop: 6, marginLeft: 2 }}>
         {notice !== undefined && rows.length > 0 && (
-          <Text selectable style={{ ...type.sm, color: notice.color, marginBottom: 5 }}>
+          <Text selectable style={{ ...type.sm, color: notice.color, marginBottom: 6 }}>
             {notice.text}
           </Text>
         )}
         {rows.length === 0 ? (
           notice !== undefined ? (
-            <CollapsibleFadeBox
-              expanded={expanded}
-              collapsedMaxHeight={collapsedMaxHeight}
-              expandedMaxHeight={320}
-              fadeColor={palette.theme.colors.surface1}
-              platform={platform}
-              onOverflowChange={setOverflows}
-              onExpand={() => setExpanded(true)}
-              expandAccessibilityLabel={`Expand ${originName}`}
+            <View
+              style={{
+                borderLeftWidth: palette.quote.borderLeftWidth,
+                borderLeftColor: palette.ambientGuide,
+                paddingLeft: palette.quote.paddingLeft,
+              }}
             >
-              <Text selectable style={{ ...type.sm, color: notice.color }}>
-                {notice.text}
-              </Text>
-            </CollapsibleFadeBox>
+              <CollapsibleFadeBox
+                expanded={expanded}
+                collapsedMaxHeight={collapsedMaxHeight}
+                expandedMaxHeight={320}
+                fadeColor={palette.theme.colors.surface1}
+                platform={platform}
+                onOverflowChange={setOverflows}
+                onExpand={() => setExpanded(true)}
+                expandAccessibilityLabel={`Expand ${originName}`}
+              >
+                <Text selectable style={{ ...type.sm, color: notice.color }}>
+                  {notice.text}
+                </Text>
+              </CollapsibleFadeBox>
+            </View>
           ) : null
         ) : lone ? (
-          <View>
+          <View
+            style={{
+              borderLeftWidth: palette.quote.borderLeftWidth,
+              borderLeftColor: lone.direct ? palette.directGuide : palette.ambientGuide,
+              paddingLeft: palette.quote.paddingLeft,
+            }}
+          >
             <SquareByline
               palette={palette}
               type={type}
@@ -370,7 +399,7 @@ function IncomingSquareCard({
               reachColor={lone.direct ? palette.warm : palette.faint}
               reference={lone.reference}
               onPressReference={lone.onPressReference}
-              marginBottom={lone.body.length > 0 ? 3 : 0}
+              marginBottom={lone.body.length > 0 ? 4 : 0}
             />
             {lone.body.length > 0 && (
               <CollapsibleFadeBox
@@ -382,6 +411,11 @@ function IncomingSquareCard({
                 onOverflowChange={setOverflows}
                 onExpand={() => setExpanded(true)}
                 expandAccessibilityLabel={`Expand ${originName}`}
+                overflowHint={
+                  <Text style={{ ...type.sm, color: palette.faint, fontWeight: fontWeights.medium }}>
+                    Show more
+                  </Text>
+                }
               >
                 <MarkdownBlock
                   text={lone.body}
@@ -404,26 +438,20 @@ function IncomingSquareCard({
             onExpand={() => setExpanded(true)}
             expandAccessibilityLabel={`Expand ${originName}`}
             overflowHint={
-              extraCount > 0 ? (
-                <Text style={{ ...type.sm, color: palette.faint, fontWeight: fontWeights.medium }}>
-                  +{extraCount} more
-                </Text>
-              ) : undefined
+              <Text style={{ ...type.sm, color: palette.faint, fontWeight: fontWeights.medium }}>
+                {extraCount > 0 ? `+${extraCount} more · Show all` : "Show more"}
+              </Text>
             }
           >
             {rows.map((row, index) => (
               <View
                 key={index}
-                style={
-                  index > 0
-                    ? {
-                        marginTop: 7,
-                        paddingTop: 6,
-                        borderTopWidth: hairlineWidth,
-                        borderTopColor: palette.divider,
-                      }
-                    : undefined
-                }
+                style={{
+                  borderLeftWidth: palette.quote.borderLeftWidth,
+                  borderLeftColor: row.direct ? palette.directGuide : palette.ambientGuide,
+                  paddingLeft: palette.quote.paddingLeft,
+                  marginTop: index > 0 ? 10 : 0,
+                }}
               >
                 <SquareMarkdownBody
                   text={row.body}
@@ -449,7 +477,6 @@ function IncomingSquareCard({
 function HollowMarkdownCard({
   roomName,
   subtitle,
-  subtitleColor,
   status,
   runningLabel,
   error,
@@ -466,7 +493,6 @@ function HollowMarkdownCard({
 }: {
   roomName: string;
   subtitle?: string;
-  subtitleColor?: string;
   status: "running" | "ok" | "error";
   runningLabel: string;
   error?: string;
@@ -510,7 +536,6 @@ function HollowMarkdownCard({
         stamp="outgoing"
         title={roomName}
         subtitle={subtitle}
-        subtitleColor={subtitleColor}
         onJump={onJump}
         overflows={overflows}
         open={open}
@@ -541,7 +566,15 @@ function HollowMarkdownCard({
       )}
 
       {(byline !== undefined || body.length > 0) && (
-        <View style={{ marginTop: 5 }}>
+        <View
+          style={{
+            marginTop: 6,
+            marginLeft: 2,
+            borderLeftWidth: palette.quote.borderLeftWidth,
+            borderLeftColor: palette.ambientGuide,
+            paddingLeft: palette.quote.paddingLeft,
+          }}
+        >
           {byline}
           {body.length > 0 && (
             <CollapsibleFadeBox
@@ -553,6 +586,11 @@ function HollowMarkdownCard({
               onOverflowChange={setOverflows}
               onExpand={() => setExpanded(true)}
               expandAccessibilityLabel={`Expand ${actionSubject}`}
+              overflowHint={
+                <Text style={{ ...type.sm, color: palette.faint, fontWeight: fontWeights.medium }}>
+                  Show more
+                </Text>
+              }
             >
               <MarkdownBlock
                 text={body}
@@ -594,14 +632,11 @@ function OutgoingSquareCard({
   const handle = outgoing.as ? formatHandle(outgoing.as) : undefined;
   const mentionsLabel = outgoingActivityLabel(outgoing) || undefined;
   const sentTime = timestamp ? timeLabel(timestamp.getTime(), Date.now(), compact) : undefined;
-  const condenseHandle = handle !== undefined && mentionsLabel === undefined && outgoing.reply === undefined;
-  const showByline = !condenseHandle && (handle !== undefined || mentionsLabel !== undefined || outgoing.reply !== undefined);
+  const showByline = handle !== undefined || mentionsLabel !== undefined || outgoing.reply !== undefined;
 
   return (
     <HollowMarkdownCard
       roomName={roomName}
-      subtitle={condenseHandle ? handle : undefined}
-      subtitleColor={palette.name}
       status={outgoing.status}
       runningLabel="SENDING"
       error={outgoing.error}
@@ -619,10 +654,10 @@ function OutgoingSquareCard({
             type={type}
             author={handle}
             reach={mentionsLabel}
-            reachColor={palette.warm}
+            reachColor={palette.action}
             reference={outgoing.reply ? `↩ ${outgoing.reply}` : undefined}
             onPressReference={outgoing.reply ? onJumpReply : undefined}
-            marginBottom={outgoing.body.length > 0 ? 3 : 0}
+            marginBottom={outgoing.body.length > 0 ? 4 : 0}
           />
         ) : undefined
       }
@@ -708,7 +743,7 @@ function PerceiveSquareCard({
       body: row.body,
       author: row.author,
       label: row.label,
-      direct: row.direct,
+      direct: false,
       reference: row.ref,
       onPressReference: row.ref && canJump ? jump(perceive.location, row.ref) : undefined,
       time: row.time,
