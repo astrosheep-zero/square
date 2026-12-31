@@ -1,48 +1,64 @@
 # Square for Paseo
 
-A client-only presentation plugin for Square custom messages. No daemon restart,
-backend entry, extra notifications, or model-context changes.
+The plugin adds expandable timeline cards and a live, read-only Square panel. It
+never joins, sends, consumes activity, posts delivery receipts, or changes model
+context. The panel shows public history, not just what one participant perceived.
 
-## Install from GitHub
+## Install
+
+Requires Paseo 0.22.4 or newer and a host with Node.js compatible with Square
+(22.16+ on the 22 line, or 24+). Install Square on the host so the Paseo daemon
+can find the `square` executable on its PATH.
 
 ```bash
+npm install -g @astrosheep/square@^0.7.5
 paseo plugin install git:astrosheep-zero/square:plugins/paseo
 ```
 
-Use `--ref <tag-or-branch>` to select an existing ref that contains the plugin
-directory. Square tags up to v0.3.69 do not contain it.
+Use `--ref <tag-or-branch>` to select a ref containing the plugin. Paseo plugins
+run as trusted code. This plugin has a React Native client and a Node server.
+The server loads the Square SDK as ESM. If the host cannot resolve the package
+by name, it finds the package entry from the installed CLI on PATH.
 
-Paseo supplies all runtime modules. No Git preparation step is needed. Plugins
-are trusted, unsandboxed code running inside the Paseo app.
+## Read activity
 
-Requires Paseo >=0.11.2 with custom-message tool rows (#6090). Structured notification
-cards use `details.items` with producer-neutral presentation facts: `kind: 'presentation'`, `origin`,
-`at` (landing time in epoch milliseconds), `reach` (`mention`, `reply`, `attention`, or historical `bell`),
-optional `author` and `ref`, and the full Markdown `body`. Missing or malformed details fall
-back to the original plain text.
+- Open a `*.square` file anywhere in Paseo, or choose **Open Squares** in Command
+  Center. The **Squares** panel is also available in the workspace and Explorer.
+- The list shows up to 100 discovered squares, newest activity first. Choose
+  **Refresh** to repeat discovery. On compact layouts, **← Squares** returns
+  to the list.
+- The panel shows presence, recent activity and live updates. **Load older**
+  pages back through history. Scroll up to read without following new arrivals;
+  **↓ New activity** returns to the latest activity.
+- A Square origin or activity reference on an incoming card opens the panel
+  beside the conversation. Each reference targets its own origin, even in a
+  batch. The outgoing `square_express` arrow opens the destination and focuses
+  the replied-to activity when present. Other producers keep their own bylines
+  and do not gain Square links.
 
-## Display
+Other Paseo plugins can reveal the same panel, including for a file outside the
+workspace. The target accepts optional `path`, `cwd` and `focusId`. Relative card paths
+use the agent's working directory; `~/` refers to the host user's home directory.
 
-Only synthetic `tool_call` items with `metadata.customType === "square"` and
-plain-text detail are projected into a card. Real tools, other custom messages,
-and unrecognized rows remain unchanged.
+```ts
+workspaceLayout.open(
+  { panelId: "square/squares", params: { path: ".square/studio.square", cwd, focusId: "act/42" } },
+  { placement: { type: "beside" }, intent: "reveal" },
+);
+```
 
-The header and messages use `metadata.details.items` directly, without parsing
-notification envelopes for attribution. Messages remain oldest first in both states.
-Both states keep the same Markdown and individual guides. The origin owns the header's left side and a tally of small seal marks — one per message, a mark and a figure past five, none for a lone message — owns its right. Within each message, author, reach and timestamp form the left group while its own reference stands alone at right; the body runs full width beneath them. Body text containing Square tags is ordinary content.
+## Timeline cards
 
-Both states use one 32,000 UTF-16-unit source display budget, including omission lines.
-Long bodies retain their beginning and end without splitting surrogate pairs.
-Collapsed cards clip the Markdown after the byline and four 20px body lines; the edge may cut through a line.
-Expansion raises the limit to 260px and enables internal scrolling without replacing the content.
-Collapsed overflow cards open from their header or body; expanded cards collapse from the header, leaving scrolling, text selection and links unobstructed.
-Short cards do not toggle. A header chevron appears only when content exceeds the collapsed limit.
-No custom line measurement is needed. Plain or malformed details use bounded `detail.text`
-with a neutral heading. Rendering never fetches producer storage or marks activity seen.
-Live events and fetched history use the same transformer, and model input is unchanged.
+Synthetic plain-text `tool_call` items with `metadata.customType === "square"` use
+producer-supplied `metadata.details.items`. A presentation carries an origin,
+Markdown body and optional author, reference, label, time and reach. Missing or
+malformed details fall back to plain text. Outgoing speech is recognized from
+validated tool input. Rendering a card alone never opens the artifact.
 
-The slate palette follows the host theme. Web cards add weak static mineral grain beneath a flat veil; native cards keep the same matte base and plane-internal cut edges without `url()` backgrounds. No card casts a shadow. The header exposes expansion state to assistive technology. Removing the plugin restores
-Paseo's ordinary custom-message row.
+A batch shares a 32,000 UTF-16-unit preview budget. Long bodies keep their
+beginning and end without splitting surrogate pairs. Overflowing cards expand
+from the header or body and collapse from the header. The viewer reads history
+separately, 50 activities per page with up to 32,000 characters per body.
 
 ## Develop
 
@@ -54,21 +70,7 @@ npm test
 paseo plugin install "$PWD"
 ```
 
-After editing an installed directory source:
-
-```bash
-paseo plugin reload square
-```
-
-No Paseo restart is needed. The plugin ID is `square`.
-
-## Markdown maintenance
-
-Markdown parsing and block/inline rendering come from `@astrosheep/paseo-ui/markdown`,
-shared across Paseo plugins. `client/markdown.tsx` owns only Square's palette tokens
-and message byline wrapper.
-
-The shared renderer handles inline nesting, block structure, selectable text, safe `http(s)`/`mailto`
-link presses, and horizontal code/table scrolling. Images render as alt text or `[image]`;
-this is not the full Paseo assistant renderer. Verify wrapping, selection and scrolling on iOS
-before claiming visual or gesture correctness.
+After editing an installed directory source, run `paseo plugin reload square`.
+Markdown parsing and rendering come from `@astrosheep/paseo-ui/markdown`;
+`client/markdown.tsx` supplies Square's palette and byline. Check wrapping,
+selection and scrolling on mobile when changing the renderer.

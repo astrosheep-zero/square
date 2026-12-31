@@ -20,6 +20,7 @@ const allowed = {
   cli: ['core', 'storage', 'artifact', 'ledger', 'app', 'hosts', 'api', 'surfaces', 'cli', 'paseo-shared'],
   entry: ['*'], 'agent-delivery': ['agent-delivery'], 'paseo-shared': ['paseo-shared'],
   'paseo-plugin': ['paseo-plugin', 'paseo-shared'],
+  'paseo-server': ['paseo-server', 'paseo-shared', 'entry'],
   'square-plugin': ['core', 'storage', 'ledger', 'hosts', 'api', 'surfaces', 'square-plugin', 'paseo-shared', 'agent-delivery'],
   'slack-consumer': ['slack-consumer', 'entry'], 'example-consumer': ['example-consumer', 'entry', 'ledger'],
   'build-tooling': ['build-tooling'],
@@ -34,6 +35,7 @@ const artifactPortOwners = new Set([artifactOwner, ...privateApp, 'app/square-po
 function layer(file) {
   if (entryFiles.has(file)) return 'entry';
   if (file.startsWith('plugins/paseo/shared/')) return 'paseo-shared';
+  if (file === 'plugins/paseo/index.server.ts' || file.startsWith('plugins/paseo/server/')) return 'paseo-server';
   if (file.startsWith('plugins/paseo/')) return 'paseo-plugin';
   if (file.startsWith('plugins/')) return 'square-plugin';
   if (file.startsWith('packages/agent-delivery/src/')) return 'agent-delivery';
@@ -125,6 +127,11 @@ function scan(file, source, issue) {
   });
   for (const call of calls) {
     if (!ts.isImportCall(call) && ts.findAncestor(call.parent, (scope) => shadows.has(scope))) continue;
+    // The CLI-resolved ESM fallback targets the same public package as the bare import.
+    if (file === 'plugins/paseo/server/sdk.ts' && ts.isImportCall(call) && call.arguments[0]?.getText() === 'await installedEntry()') {
+      record(call, '@astrosheep/square');
+      continue;
+    }
     const arg = unwrap(call.arguments[0]);
     const launcher = file === 'hosts/keiyaku-delivery.ts' && isKeiyakuLauncher(call, arg);
     record(call, launcher ? '@astrosheep/keiyaku' : text(arg) ?? constants.get(arg?.text));
@@ -164,7 +171,7 @@ function violations(sources, pkg = manifest) {
     const { from, target, specifier, names } = edge, origin = layer(from), destination = layer(target ?? '');
     if (specifier === undefined) issue('dynamic-import', edge);
     if (target === undefined) issue('unresolved-import', edge);
-    if (target && origin && destination && ((!allowed[origin].includes('*') && !allowed[origin].includes(destination)) || (origin === 'entry' && destination === 'paseo-plugin'))) issue('layer-direction', edge);
+    if (target && origin && destination && ((!allowed[origin].includes('*') && !allowed[origin].includes(destination)) || (origin === 'entry' && ['paseo-plugin', 'paseo-server'].includes(destination)))) issue('layer-direction', edge);
     if (['core/receive.ts', 'core/attention.ts'].includes(from)) issue('leaf-import', edge);
     if (sqlite.test(specifier) && !sqlOwner(from)) issue('raw-sqlite', edge);
     if (origin === 'square-plugin' && from.startsWith('plugins/pi/') && /^(?:node:)?fs(?:\/promises)?$|^(?:node:|bun:)sqlite$/.test(specifier)) issue('pi-raw', edge);
@@ -244,6 +251,16 @@ test('new files are classified, dependencies resolved, and capabilities fenced',
   check({ 'plugins/pi/new.ts': "import '../../app/square.js';" }, 'layer-direction', 'app/square.ts');
   for (const file of ['plugins/opencode/new.ts', 'plugins/pi/helper.ts']) check({ [file]: "import '../../ledger/delivery-ledger-sqlite.js';" }, 'driver-private', 'ledger/delivery-ledger-sqlite.ts');
   check({ 'packages/agent-delivery/src/new.ts': "import '../../../core/model.js';" }, 'layer-direction', 'core/model.ts');
+  const paseoSdk = 'plugins/paseo/server/sdk.ts';
+  const fallback = 'async function load() { return import(await installedEntry()); }';
+  pass({ 'plugins/paseo/index.server.ts': "import './server/sdk.ts';", [paseoSdk]: fallback });
+  check({ [paseoSdk]: 'import(variable);' }, 'dynamic-import', undefined);
+  check({ 'plugins/paseo/server/other.ts': fallback }, 'dynamic-import', undefined);
+  for (const file of ['plugins/paseo/client/new.ts', 'plugins/paseo/shared/new.ts']) {
+    check({ [file]: "import '@astrosheep/square';" }, 'layer-direction', 'index.ts');
+    check({ [file]: "import '../server/sdk.ts';", [paseoSdk]: '' }, 'layer-direction', paseoSdk);
+    check({ [file]: fallback }, 'dynamic-import', undefined);
+  }
   check({ 'plugins/paseo/shared/new.ts': "import '../../../core/model.js';" }, 'layer-direction', 'core/model.ts');
   for (const file of ['index.ts', 'paseo.ts']) check({ [file]: "import './plugins/paseo/client/grain.js';" }, 'layer-direction', 'plugins/paseo/client/grain.ts');
   check({ 'index.ts': "import './cli/help.js';" }, 'sdk-direction', 'cli/help.ts');

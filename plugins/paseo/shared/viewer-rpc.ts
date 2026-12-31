@@ -1,0 +1,79 @@
+import { defineRpc, defineSubscription, type SubscriptionEvent } from "@getpaseo/plugin";
+import { z } from "zod";
+
+export const squareWorkspaceParamsSchema = z.object({
+  path: z.string().optional(),
+  cwd: z.string().optional(),
+  focusId: z.string().optional(),
+});
+export type SquareWorkspaceParams = z.infer<typeof squareWorkspaceParamsSchema>;
+
+const summary = z.object({
+  path: z.string(),
+  displayPath: z.string(),
+  name: z.string(),
+  lastActiveAt: z.number(),
+  context: z.array(z.string()),
+  participants: z.array(z.string()),
+  activities: z.number(),
+});
+
+export const squaresListRpc = defineRpc({
+  name: "squares.list",
+  input: z.object({ cwd: z.string() }),
+  output: z.object({ items: z.array(summary), total: z.number(), stopped: z.boolean() }),
+});
+
+export type SquareList = z.infer<typeof squaresListRpc.output>;
+
+export const squareActivitySchema = z.object({
+  id: z.string(),
+  at: z.number(),
+  kind: z.enum(["join", "say", "done", "listen", "ignore", "unlisten"]),
+  actor: z.string(),
+  body: z.string().optional(),
+  mentions: z.array(z.string()),
+  reach: z.literal("bell").optional(),
+  reply: z.string().optional(),
+  target: z.string().optional(),
+});
+export type SquareActivity = z.infer<typeof squareActivitySchema>;
+
+const watchInput = z.object({
+  path: z.string(),
+  cwd: z.string().optional(),
+  limit: z.number().int().min(1).max(100).optional(),
+});
+const page = z.object({
+  activities: z.array(squareActivitySchema),
+  totalMatches: z.number(),
+  hasMore: z.boolean(),
+  oldestId: z.string().optional(),
+});
+export type HistoryPage = z.infer<typeof page>;
+
+export const squaresHistoryRpc = defineRpc({
+  name: "squares.history",
+  input: watchInput.extend({ before: z.string().optional() }),
+  output: page,
+});
+
+const status = z.object({
+  standingCount: z.number(),
+  participants: z.array(z.object({
+    name: z.string(),
+    presence: z.enum(["active", "watching", "away", "done", "never-joined"]),
+  })),
+  hardCap: z.number().nullable(),
+  throttlePerMinute: z.number().optional(),
+});
+export const squaresWatchSub = defineSubscription({
+  name: "squares.watch",
+  input: watchInput,
+  event: z.discriminatedUnion("type", [
+    z.object({ type: z.literal("snapshot"), path: z.string(), name: z.string(), ...status.shape, ...page.shape }),
+    z.object({ type: z.literal("activity"), activity: squareActivitySchema }),
+    status.extend({ type: z.literal("status") }),
+  ]),
+});
+export type WatchEvent = SubscriptionEvent<typeof squaresWatchSub>;

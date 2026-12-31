@@ -37,7 +37,11 @@ export function timeLabel(at: number, now = Date.now(), compact = false): string
   return `${shortDate} ${clock}`;
 }
 
-/** Display form: meaningful room name without path prefix or `.square` file extension. */
+export function isSquareOrigin(origin: string): boolean {
+  return /\.square$/i.test(origin.trim());
+}
+
+/** Display name without the path or file extension. */
 export function shortOrigin(origin: string): string {
   const tail = origin.split(/[\\/]/).filter(Boolean).at(-1) || origin;
   return tail.replace(/\.square$/i, "") || tail;

@@ -22,7 +22,7 @@ export function squareMarkdownTokens(palette: SquarePalette): MarkdownTokens {
 }
 
 /** Speaker, reach and time form the left group; the message's own reference stands alone at right. */
-export function SquareMarkdownBody({ text, palette, type, author, reach, reachColor, reference, time, openLinks = true }: {
+export function SquareMarkdownBody({ text, palette, type, author, reach, reachColor, reference, onPressReference, time, openLinks = true }: {
   text: string;
   palette: SquarePalette;
   type: Typography;
@@ -30,6 +30,7 @@ export function SquareMarkdownBody({ text, palette, type, author, reach, reachCo
   reach?: string;
   reachColor?: string;
   reference?: string;
+  onPressReference?: () => void;
   time?: string;
   openLinks?: boolean;
 }) {
@@ -45,7 +46,12 @@ export function SquareMarkdownBody({ text, palette, type, author, reach, reachCo
         </Text>}
       </Text>
       {reference !== undefined && <Text numberOfLines={1}
-        style={{ ...type.monoSm, color: palette.faint, textAlign: "right", flexShrink: 0 }}>
+        accessibilityRole={onPressReference ? "link" : undefined}
+        onPress={onPressReference && (event => {
+          event.stopPropagation();
+          onPressReference();
+        })}
+        style={{ ...type.monoSm, color: onPressReference ? palette.theme.colors.accent : palette.faint, textAlign: "right", flexShrink: 0 }}>
         {reference}
       </Text>}
     </View>}

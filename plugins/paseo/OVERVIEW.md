@@ -1,14 +1,12 @@
 # Square
 
-Expandable Square context in the Paseo conversation. A compact card tells you
-who reached you and where. Expand it to see the original custom-message content,
-select text, or copy it in full. The card follows the active Paseo theme on
-desktop and mobile.
+Open a .square file to read live activity and participant presence. The Squares
+panel in the workspace and Explorer lists discovered squares. Open Squares in
+Command Center opens the same panel.
 
-Requires Paseo 0.11.2 or newer with custom-message tool rows (#6090). Structured messages
-carry producer-neutral origin, author, reference, landing time, reach and full body details. Plain messages and
-joining context use a neutral notification heading.
+Timeline cards show incoming messages and outgoing Square speech. An origin
+or activity reference opens the corresponding square beside the conversation.
+The panel loads older history and follows new activity without joining,
+marking anything seen or changing model context.
 
-The plugin changes presentation only. It does not send prompts or alter model
-context. Expansion shows the delivered full display body, within a bounded preview,
-while model-facing text stays clipped as before. No producer storage fetch is needed.
+Requires Paseo 0.22.4 or newer and Square on the Paseo host.

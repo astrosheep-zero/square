@@ -1,4 +1,4 @@
-import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
+import { useAgent, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/react-native";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -19,6 +19,7 @@ import {
   activityLabel,
   formatHandle,
   isDirectCardReach,
+  isSquareOrigin,
   shortOrigin,
   timeLabel,
 } from "../shared/card-format";
@@ -34,18 +35,22 @@ import {
   type SquarePalette,
 } from "./palette";
 
+export type OpenSquare = (workspaceId: string, target: { path: string; cwd: string; focusId?: string }) => void;
+
 interface IncomingRow {
   body: string;
   author?: string;
   label?: string;
   direct: boolean;
   reference?: string;
+  onPressReference?: () => void;
   time?: string;
 }
 
 function IncomingSquareCard({
   rows,
   originName,
+  onJump,
   palette,
   type,
   platform,
@@ -53,6 +58,7 @@ function IncomingSquareCard({
 }: {
   rows: IncomingRow[];
   originName: string;
+  onJump?: () => void;
   palette: SquarePalette;
   type: Typography;
   platform: PluginPlatform;
@@ -70,6 +76,14 @@ function IncomingSquareCard({
   // 4 body lines + byline + top breathing room, scaled dynamically with host typography.
   const collapsedMaxHeight = Math.round(bodyLineHeight * 4 + 28);
   const extraCount = rows.length > 1 ? rows.length - 1 : 0;
+  const title = (
+    <>
+      <View style={{ width: 5, height: 5, backgroundColor: accent }} />
+      <Text numberOfLines={1} style={{ ...type.sm, color: muted, fontWeight: fontWeights.medium, flexShrink: 1 }}>
+        {originName}
+      </Text>
+    </>
+  );
 
   return (
     <View
@@ -82,29 +96,39 @@ function IncomingSquareCard({
         },
       ]}
     >
-      <Pressable
-        disabled={!overflows}
-        hitSlop={overflows ? hitSlop : undefined}
-        onPress={() => setExpanded((value) => !value)}
-        accessibilityRole={overflows ? "button" : undefined}
-        accessibilityLabel={`${open ? "Collapse" : "Expand"} ${originName}`}
-        aria-expanded={overflows ? open : undefined}
-        onHoverIn={() => setHovered(true)}
-        onHoverOut={() => setHovered(false)}
-        style={{ flexDirection: "row", alignItems: "center", gap: 7, height: 16 }}
-      >
-        <View style={{ width: 5, height: 5, backgroundColor: accent }} />
-        <Text numberOfLines={1} style={{ ...type.sm, color: muted, fontWeight: fontWeights.medium, flexShrink: 1 }}>
-          {originName}
-        </Text>
-        <View style={{ flex: 1 }} />
-        {rows.length > 1 && (
-          <Text style={{ ...type.monoSm, color: detail }} accessibilityLabel={`${rows.length} messages`}>
-            {rows.length}
-          </Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+        {onJump && (
+          <Pressable
+            accessibilityRole="link"
+            accessibilityLabel={`Open ${originName}`}
+            onPress={onJump}
+            style={{ flexDirection: "row", alignItems: "center", maxWidth: "80%", gap: 7 }}
+          >
+            {title}
+            <Icon name="ArrowUpRight" size={12} color={accent} />
+          </Pressable>
         )}
-        {overflows && <Icon name={open ? "ChevronUp" : "ChevronDown"} size={11} color={detail} />}
-      </Pressable>
+        <Pressable
+          disabled={!overflows}
+          hitSlop={overflows ? hitSlop : undefined}
+          onPress={() => setExpanded((value) => !value)}
+          accessibilityRole={overflows ? "button" : undefined}
+          accessibilityLabel={`${open ? "Collapse" : "Expand"} ${originName}`}
+          aria-expanded={overflows ? open : undefined}
+          onHoverIn={() => setHovered(true)}
+          onHoverOut={() => setHovered(false)}
+          style={{ flexDirection: "row", alignItems: "center", gap: 7, height: 16, flex: 1 }}
+        >
+          {!onJump && title}
+          <View style={{ flex: 1 }} />
+          {rows.length > 1 && (
+            <Text style={{ ...type.monoSm, color: detail }} accessibilityLabel={`${rows.length} messages`}>
+              {rows.length}
+            </Text>
+          )}
+          {overflows && <Icon name={open ? "ChevronUp" : "ChevronDown"} size={11} color={detail} />}
+        </Pressable>
+      </View>
 
       <View style={{ marginTop: 4, marginLeft: 2 }}>
         <CollapsibleFadeBox
@@ -139,6 +163,7 @@ function IncomingSquareCard({
                 author={row.author}
                 reach={row.label}
                 reference={row.reference}
+                onPressReference={row.onPressReference}
                 time={row.time}
                 openLinks={!collapsed}
               />
@@ -152,6 +177,7 @@ function IncomingSquareCard({
 
 function OutgoingSquareCard({
   outgoing,
+  onJump,
   palette,
   theme,
   type,
@@ -160,6 +186,7 @@ function OutgoingSquareCard({
   timestamp,
 }: {
   outgoing: SquareOutgoing;
+  onJump?: () => void;
   palette: SquarePalette;
   theme: PluginTimelineItemProps<SquareMessageData>["theme"];
   type: Typography;
@@ -212,58 +239,65 @@ function OutgoingSquareCard({
         },
       ]}
     >
-      <Pressable
-        disabled={!overflows}
-        hitSlop={overflows ? hitSlop : undefined}
-        onPress={() => setExpanded((value) => !value)}
-        accessibilityRole={overflows ? "button" : undefined}
-        accessibilityLabel={`${open ? "Collapse" : "Expand"} outgoing message to ${roomName}`}
-        aria-expanded={overflows ? open : undefined}
-        style={{ flexDirection: "row", alignItems: "center", gap: 7 }}
-      >
-        <View
-          accessibilityLabel={outgoing.status}
-          style={{
-            paddingHorizontal: 6,
-            paddingVertical: 1.5,
-            borderRadius: 999,
-            backgroundColor: pillBg,
-            borderWidth: isSent ? 0 : 0.5,
-            borderColor: pillBorder,
-            flexShrink: 0,
-          }}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+        <Pressable
+          disabled={!overflows}
+          hitSlop={overflows ? hitSlop : undefined}
+          onPress={() => setExpanded((value) => !value)}
+          accessibilityRole={overflows ? "button" : undefined}
+          accessibilityLabel={`${open ? "Collapse" : "Expand"} outgoing message to ${roomName}`}
+          aria-expanded={overflows ? open : undefined}
+          style={{ flexDirection: "row", alignItems: "center", gap: 7, flex: 1 }}
         >
-          <Text
+          <View
+            accessibilityLabel={outgoing.status}
             style={{
-              fontSize: pillFontSize,
-              lineHeight: Math.round(pillFontSize * 1.25),
-              fontFamily: type.sm.fontFamily,
-              fontWeight: fontWeights.semibold,
-              letterSpacing: 0.45,
-              color: pillFg,
+              paddingHorizontal: 6,
+              paddingVertical: 1.5,
+              borderRadius: 999,
+              backgroundColor: pillBg,
+              borderWidth: isSent ? 0 : 0.5,
+              borderColor: pillBorder,
+              flexShrink: 0,
             }}
           >
-            {pillLabel}
-          </Text>
-        </View>
-        <Text numberOfLines={1} style={{ ...type.sm, flex: 1, minWidth: 0, color: palette.faint }}>
-          {handle !== undefined && (
-            <Text style={{ ...type.base, color: palette.name, fontWeight: fontWeights.semibold }}>
-              {handle}{" "}
+            <Text
+              style={{
+                fontSize: pillFontSize,
+                lineHeight: Math.round(pillFontSize * 1.25),
+                fontFamily: type.sm.fontFamily,
+                fontWeight: fontWeights.semibold,
+                letterSpacing: 0.45,
+                color: pillFg,
+              }}
+            >
+              {pillLabel}
             </Text>
-          )}
-          {targetLabel.length > 0 && (
-            <Text style={{ color: palette.action, fontWeight: fontWeights.medium }}>{targetLabel}</Text>
-          )}
-          {showRoomTag && <Text style={{ color: palette.faint }}> · {roomName}</Text>}
-        </Text>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
-          {sentTime !== undefined && (
-            <Text style={{ ...type.monoSm, color: palette.faint }}>{sentTime}</Text>
-          )}
-          {overflows && <Icon name={open ? "ChevronUp" : "ChevronDown"} size={11} color={palette.faint} />}
-        </View>
-      </Pressable>
+          </View>
+          <Text numberOfLines={1} style={{ ...type.sm, flex: 1, minWidth: 0, color: palette.faint }}>
+            {handle !== undefined && (
+              <Text style={{ ...type.base, color: palette.name, fontWeight: fontWeights.semibold }}>
+                {handle}{" "}
+              </Text>
+            )}
+            {targetLabel.length > 0 && (
+              <Text style={{ color: palette.action, fontWeight: fontWeights.medium }}>{targetLabel}</Text>
+            )}
+            {showRoomTag && <Text style={{ color: palette.faint }}> · {roomName}</Text>}
+          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
+            {sentTime !== undefined && (
+              <Text style={{ ...type.monoSm, color: palette.faint }}>{sentTime}</Text>
+            )}
+            {overflows && <Icon name={open ? "ChevronUp" : "ChevronDown"} size={11} color={palette.faint} />}
+          </View>
+        </Pressable>
+        {onJump && (
+          <Pressable accessibilityRole="link" accessibilityLabel={`Open ${roomName}`} onPress={onJump} hitSlop={hitSlop}>
+            <Icon name="ArrowUpRight" size={14} color={palette.theme.colors.accent} />
+          </Pressable>
+        )}
+      </View>
 
       {outgoing.status === "error" && outgoing.error !== undefined && (
         <Text
@@ -300,7 +334,12 @@ function OutgoingSquareCard({
   );
 }
 
-export function SquareMessage({ item, theme, layout, timestamp }: PluginTimelineItemProps<SquareMessageData>) {
+export function SquareMessage({ agentId, item, theme, layout, timestamp, openSquare }:
+  PluginTimelineItemProps<SquareMessageData> & { openSquare?: OpenSquare }) {
+  const agent = useAgent(agentId, a => ({ workspaceId: a.workspaceId, cwd: a.cwd }));
+  const jump = (path: string, focusId?: string) => agent && openSquare
+    ? () => openSquare(agent.workspaceId, { path, cwd: agent.cwd, focusId })
+    : undefined;
   const palette = useMemo(() => squarePalette(theme), [theme]);
   const type = useMemo(() => typography(theme, layout.platform), [theme, layout.platform]);
   const outgoing = "outgoing" in item.data ? item.data.outgoing : undefined;
@@ -309,6 +348,7 @@ export function SquareMessage({ item, theme, layout, timestamp }: PluginTimeline
     return (
       <OutgoingSquareCard
         outgoing={outgoing}
+        onJump={jump(outgoing.location, outgoing.reply)}
         palette={palette}
         theme={theme}
         type={type}
@@ -321,7 +361,9 @@ export function SquareMessage({ item, theme, layout, timestamp }: PluginTimeline
 
   const entries = "items" in item.data ? item.data.items : "text" in item.data ? [{ text: item.data.text }] : [];
   const presentations = entries.filter((entry) => "origin" in entry);
-  const originName = [...new Set(presentations.map((entry) => shortOrigin(entry.origin)))].join(", ") || "Notification";
+  const origins = [...new Set(presentations.map(entry => entry.origin.trim()))];
+  const originName = [...new Set(origins.map(shortOrigin))].join(", ") || "Notification";
+  const singleOrigin = origins.length === 1 && isSquareOrigin(origins[0]) ? origins[0] : undefined;
   const now = Date.now();
   const rows: IncomingRow[] = entries.map((entry) => {
     if (!("origin" in entry)) return { body: entry.text, direct: false };
@@ -331,6 +373,7 @@ export function SquareMessage({ item, theme, layout, timestamp }: PluginTimeline
       label: activityLabel(entry.reach, entry.recipient, entry.replyTo, entry.label) || undefined,
       direct: isDirectCardReach(entry.reach),
       reference: entry.ref,
+      onPressReference: entry.ref && isSquareOrigin(entry.origin) ? jump(entry.origin.trim(), entry.ref) : undefined,
       time: entry.at === undefined ? undefined : timeLabel(entry.at, now, layout.compact),
     };
   });
@@ -339,6 +382,7 @@ export function SquareMessage({ item, theme, layout, timestamp }: PluginTimeline
     <IncomingSquareCard
       rows={rows}
       originName={originName}
+      onJump={singleOrigin ? jump(singleOrigin, rows.length === 1 ? rows[0].reference : undefined) : undefined}
       palette={palette}
       type={type}
       platform={layout.platform}

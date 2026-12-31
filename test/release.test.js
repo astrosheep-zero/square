@@ -78,7 +78,7 @@ test('generated release artifacts expose the current identity and supported host
   assert.equal(antigravityPlugin.version, packageJson.version);
   assert.equal(claudePlugin.version, packageJson.version);
   assert.equal(codexPlugin.version, packageJson.version);
-  assert.equal(paseoPlugin.requirements.paseo, '>=0.11.2');
+  assert.equal(paseoPlugin.requirements.paseo, '>=0.22.4');
   assert.equal(fs.existsSync(path.join(root, 'skills', 'square', '.claude-plugin')), false);
   assert.equal(fs.existsSync(path.join(root, 'skills', 'square', 'hooks')), false);
   assert.deepEqual(claudeHooks, { modules: ['./register.js'] });
@@ -147,6 +147,7 @@ test('packed root ships its plugin entries and SDK-free shared transports', asyn
     'plugins/pi/square-pi.js',
     'plugins/paseo/paseo-plugin.json',
     'plugins/paseo/index.client.tsx',
+    'plugins/paseo/index.server.ts',
     'plugins/paseo/client/square-message.tsx',
     'dist/plugins/keiyaku/index.js',
     'dist/plugins/keiyaku/index.d.ts',
