@@ -63,7 +63,7 @@ export interface HistoryContinuation {
 }
 
 export const HISTORY_DEFAULT_LIMIT = 10;
-const HISTORY_DEFAULT_MAX_CHARS = 1000;
+export const HISTORY_DEFAULT_MAX_CHARS = 1000;
 const STATUS_HERE_WINDOW_MS = 30 * 60_000;
 const NON_READ = ['join', 'done', 'say', 'listen', 'ignore', 'unlisten'] as const;
 

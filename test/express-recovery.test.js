@@ -66,7 +66,7 @@ test('missing and malformed replies keep the raw draft and explain the choice wi
   }
 });
 
-test('a throttle names the wait and keeps the unsent draft when noWait is set', async () => {
+test('a throttle names the wait and keeps the unsent draft when --no-wait is set', async () => {
   const file = await persistSquare(async ({ square, body }) => {
     const alice = (await square.join('Alice', { owner: body })).participant;
     await alice.express('first');
@@ -75,7 +75,7 @@ test('a throttle names the wait and keeps the unsent draft when noWait is set', 
   const result = run(withName(file, 'Alice', ['express', '--no-wait', '-']), { input: body, env: { SQUARE_NOW_MS: '3000' } });
   assert.equal(result.status, 1, result.stderr);
   assert.match(recovery(result, body), /· a lull opens in .+\n· draft kept: .+\n$/);
-  assert.match(renderExpressWaiting({ reason: 'throttled', delayMs: 1000 }), /pass noWait to save a draft and return immediately$/);
+  assert.match(renderExpressWaiting({ reason: 'throttled', delayMs: 1000 }), /pass --no-wait to save a draft and return immediately$/);
   assert.deepEqual((await says(file)).map(activity => activity.body), ['first']);
 });
 

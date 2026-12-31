@@ -74,7 +74,7 @@ test('Pi carries full producer bodies in mixed rich cards without consuming unre
   t.after(() => square.close());
   const sender = (await square.join('sender', { owner: 'source:sender' })).participant;
   const recipient = (await square.join('recipient', { owner: f.owner })).participant;
-  const body = `Full **body**\r\none\r\r\ntwo\r\n${'鱼'.repeat(250)}\nlast line`;
+  const body = `Full **body**\r\none\r\r\ntwo\r\n${'鱼'.repeat(512)}\nlast line`;
   const { activity } = await sender.express({ body, mentions: ['recipient'] });
   const before = await recipient.pending();
   const cards = await f.ledger.pending(f.owner, { generation: f.initial.generation });

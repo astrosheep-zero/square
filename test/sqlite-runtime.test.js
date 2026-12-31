@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { DeliveryLedger } from '../dist/ledger/delivery-ledger.js';
+
+test('CommonJS hosts can load Square and its SQLite ledger synchronously', () => {
+  const require = createRequire(import.meta.url);
+  assert.equal(require('@astrosheep/square').DeliveryLedger, DeliveryLedger);
+});
 
 const exec = promisify(execFile);
 const fixture = fileURLToPath(new URL('./fixtures/sqlite-runtime.mjs', import.meta.url));

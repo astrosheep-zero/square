@@ -43,7 +43,7 @@ export const streamCommand: CommandSpec<StreamIntent> = {
   async execute(intent, context) {
     const squarePath = requireSquarePath(context);
     if (!intent.ndjson) {
-      process.stderr.write('✕ interactive stream was removed\n· use stream with ndjson for structured output\n');
+      process.stderr.write('✕ interactive stream was removed\n· use stream with --ndjson for structured output\n');
       process.exitCode = 2;
       return;
     }
@@ -92,8 +92,8 @@ export const inboxCommand: CommandSpec<InboxIntent, string> = {
       }
       else usage(context.command);
     }
-    if (!owner) fail('inbox requires forOwner.');
-    const hint = `· use inbox with a single limit up to ${PAGE_CAP}`;
+    if (!owner) fail('inbox requires --for-owner.');
+    const hint = `· use inbox with a single --limit up to ${PAGE_CAP}`;
     if (duplicateLimit) fail(`✕ inbox accepts one limit\n${hint}`);
     const limit = hasLimit ? parseBoundedLimit(limitValue, PAGE_CAP, hint) : INBOX_DEFAULT_LIMIT;
     return { owner, limit };

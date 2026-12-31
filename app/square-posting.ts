@@ -88,7 +88,7 @@ const openLedger = (ledgerLocation: string, clock: () => number, signal?: AbortS
 function requireFiniteClock(clock: () => number): void {
   if (!Number.isFinite(clock())) throw new SquareError('invalid_args', 'Square time must be a finite number.');
 }
-const ATTENTION_BODY_MAX = 200;
+const ATTENTION_BODY_MAX = 512;
 function displayAttentionPath(squarePath: string): string {
   return squarePath.startsWith(homedir()) ? `~${squarePath.slice(homedir().length)}` : squarePath;
 }
@@ -126,8 +126,8 @@ function renderPost(location: string, post: SquarePost, replyTo?: string): { tex
     ...(remaining > 0 ? [`truncated="${remaining} more chars"`] : []),
   ];
   const text = [`<square-activity ${attributes.join(' ')}>`, `${activityDescription(post.from, route)}.`, '', escapeSquareTags(preview),
-    ...(full ? [] : ['', metadataOnly ? `Use history for ${ref} to find the structured activity.`
-      : `Use history for ${ref} with maxChars ${rawBody.length} to read the full activity.`]),
+    '', full ? 'Delivered in full — no need to perceive.'
+      : `Use perceive for ${ref} to take in the ${metadataOnly ? 'structured' : 'full'} activity.`,
     '</square-activity>'].join('\n');
   return { text, full, details: { kind: 'presentation', origin, ref, author: post.from, label: 'express',
     body: rawBody, at: post.at, reach: route, recipient: post.recipient, ...(replyTo === undefined ? {} : { replyTo }) } };

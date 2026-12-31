@@ -3,6 +3,7 @@ import path from 'node:path';
 import { formatHardCap, sameName } from '../core/model.js';
 import { EMPTY_LIST_HINT, EXPRESS_NO_AUDIENCE_HINT } from '../core/hints.js';
 import { truncateChars } from '../core/neutral.js';
+import { HISTORY_DEFAULT_MAX_CHARS } from '../core/observations.js';
 import { participantIdentity } from '../core/square-values.js';
 import type {
   ExpressResult,
@@ -179,7 +180,9 @@ export function renderStatusResult(squarePath: string, data: StatusResult): stri
   if (data.joinCount > 3) latest.push(style('dim', `  → … ${data.joinCount - 3} more stepped in`));
   if (visible.bodyClipped && data.latestActivity !== undefined) {
     const { id, body = '' } = data.latestActivity;
-    latest.push(`  · use history for ${id} with maxChars ${[...body].length} to read the full body`);
+    const fullLen = [...body].length;
+    const limit = fullLen > HISTORY_DEFAULT_MAX_CHARS ? ` with maxChars ${fullLen}` : '';
+    latest.push(`  · use history for ${id}${limit} to read the full body`);
   }
   const counts = [
     `${orderedHere.length} here`,

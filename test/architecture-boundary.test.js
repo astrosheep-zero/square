@@ -64,6 +64,16 @@ function writesEnv(env) {
   const callee = unwrap(parent.expression);
   return ts.isAccessExpression(callee) && ['Object.assign', 'Object.defineProperty', 'Object.defineProperties', 'Reflect.set', 'Reflect.defineProperty', 'Reflect.deleteProperty'].includes(`${unwrap(callee.expression).text}.${member(callee)}`);
 }
+function isKeiyakuLauncher(call, arg) {
+  if (!ts.isImportCall(call) || !id(arg, 'entry')) return false;
+  const scope = ts.getEnclosingBlockScopeContainer(call);
+  const block = ts.isFunctionLike(scope) ? scope.body : scope;
+  if (!block || !ts.isBlock(block) || !ts.findAncestor(block, ts.isFunctionLike)) return false;
+  const entry = block.statements.flatMap(stmt => ts.isVariableStatement(stmt) ? stmt.declarationList.declarations : [])
+    .find(decl => decl.end < call.pos && ts.isVarConst(decl) && id(decl.name, 'entry'))?.initializer;
+  return entry && ts.isConditionalExpression(entry) && entry.condition.getText() === 'override === undefined'
+    && text(entry.whenTrue) === '@astrosheep/keiyaku' && entry.whenFalse.getText() === 'pathToFileURL(override).href';
+}
 function requireScope(identifier) {
   if (!id(identifier, 'require') || identifier.parent.name !== identifier) return;
   const binding = ts.getRootDeclaration(identifier.parent);
@@ -116,7 +126,7 @@ function scan(file, source, issue) {
   for (const call of calls) {
     if (!ts.isImportCall(call) && ts.findAncestor(call.parent, (scope) => shadows.has(scope))) continue;
     const arg = unwrap(call.arguments[0]);
-    const launcher = ts.isImportCall(call) && file === 'hosts/keiyaku-delivery.ts' && arg && ts.isConditionalExpression(arg) && text(arg.whenTrue) === '@astrosheep/keiyaku' && arg.whenFalse.getText() === 'pathToFileURL(override).href';
+    const launcher = file === 'hosts/keiyaku-delivery.ts' && isKeiyakuLauncher(call, arg);
     record(call, launcher ? '@astrosheep/keiyaku' : text(arg) ?? constants.get(arg?.text));
   }
   if (file === 'api/types.ts') for (const node of parsed.statements) {
@@ -256,9 +266,11 @@ test('new files are classified, dependencies resolved, and capabilities fenced',
   assert.ok(violations(sources, { ...fixturePkg, bin: { square: './wrong.js' } }).some(({ code }) => code === 'package-bin'));
   assert.ok(violations(sources, { ...fixturePkg, exports: { ...fixturePkg.exports, './missing': './dist/missing.js' } }).some(({ code }) => code === 'package-target'));
   for (const source of ["import './cli/help.js';", "import type { runCli } from './cli/program.js';"]) check({ 'square.ts': source }, 'entry-shape', undefined);
-  const launcher = "flag ? '@astrosheep/keiyaku' : pathToFileURL(override).href";
-  pass({ 'hosts/keiyaku-delivery.ts': `import(${launcher});` });
-  check({ 'hosts/keiyaku-delivery.ts': `require(${launcher});` }, 'dynamic-import', undefined);
+  const launcher = "const entry = override === undefined ? '@astrosheep/keiyaku' : pathToFileURL(override).href;";
+  const load = (call, binding = launcher) => ({ 'hosts/keiyaku-delivery.ts': `function loadKeiyaku() { ${binding} return ${call}; }` });
+  pass(load('import(entry)'));
+  for (const call of ['require(entry)', 'import(other)', '() => import(entry)']) check(load(call), 'dynamic-import', undefined);
+  check(load('import(entry)', 'const entry = override;'), 'dynamic-import', undefined);
   pass({ 'core/new.ts': "function f(require) { return require('./missing.js'); }", 'api/types.ts': "import { type X } from '../core/model.js';" });
   pass({ 'core/new.ts': "const target = './model.js'; import(target);" });
   check({ 'packages/agent-delivery/src/new.ts': `import '${fixturePkg.name}';` }, 'layer-direction', 'index.ts');

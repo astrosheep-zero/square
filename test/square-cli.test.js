@@ -23,6 +23,10 @@ test('CLI build reads stdin, keeps capacity flags, and requires explicit force t
   assert.match(blank.stderr, /Missing Markdown body snippet on stdin/);
   assert.equal(fs.existsSync(file), false);
 
+  const invalid = build(['--cap', '0'], 'CLI build context');
+  assert.equal(invalid.status, 2);
+  assert.equal(invalid.stderr, '✕ invalid build option: --cap must be a positive integer or unlimited\n');
+
   const built = build(['--cap', '5', '--throttle', '7', '--template', 'brainstorm'], 'CLI build context');
   assert.equal(built.status, 0, built.stderr);
   assert.match(built.stdout, /cap 5\s+· throttle 7\/min/);
@@ -73,29 +77,24 @@ test('CLI joins, refuses a foreign body, and takes over the same name', async (t
   assert.deepEqual(lifecycle, ['join', 'done', 'join']);
 });
 
-test('status expands the latest body only when it is actually clipped', async () => {
-  const file = await persistSquare(async ({ square, body }) => {
+test('status suggests a history limit only when the clipped body exceeds the history default', async () => {
+  await persistSquare(async ({ square, body, file }) => {
     const alice = (await square.join('Alice', { owner: body })).participant;
+    const status = () => {
+      const result = run(withName(file, 'Alice', ['status']), { env: { SQUARE_NOW_MS: '10000' } });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout;
+    };
     await alice.express('the phrase more chars fits without clipping', { force: true });
-  }, { hardCap: 10 });
-  const status = () => run(withName(file, 'Alice', ['status']), { env: { SQUARE_NOW_MS: '10000' } });
-  const first = status();
-  assert.equal(first.status, 0, first.stderr);
-  const literal = first.stdout;
-  assert.match(literal, /more chars fits without clipping/);
-  assert.doesNotMatch(literal, /use history/);
+    const literal = status();
+    assert.match(literal, /more chars fits without clipping/);
+    assert.doesNotMatch(literal, /use history/);
 
-  const square = await Square.at({ path: file });
-  let latest;
-  try {
-    const alice = await square.participant('Alice', { owner: `codex:${encodeURIComponent(path.resolve(file))}` });
-    await alice.express('🟦'.repeat(260), { force: true });
-    latest = (await square.history()).activities.at(-1);
-  } finally { await square.close(); }
-  const after = status();
-  assert.equal(after.status, 0, after.stderr);
-  const clipped = after.stdout;
-  assert.ok(clipped.includes(`· use history for ${latest.id} with maxChars 260 to read the full body`), clipped);
+    const fits = await alice.express('🟦'.repeat(1000), { force: true });
+    assert.ok(status().includes(`· use history for ${fits.activity.id} to read the full body`));
+    const longer = await alice.express('🟦'.repeat(1001), { force: true });
+    assert.ok(status().includes(`· use history for ${longer.activity.id} with maxChars 1001 to read the full body`));
+  });
 });
 
 test('missing locations stay quiet and point at discovery', () => {
@@ -173,5 +172,5 @@ test('stream parses a canonical cursor and refuses without ndjson', async () => 
   const file = await persistSquare(async () => {});
   const refused = run(withPath(file, ['stream']));
   assert.equal(refused.status, 2);
-  assert.match(refused.stderr, /· use stream with ndjson for structured output\n$/);
+  assert.match(refused.stderr, /· use stream with --ndjson for structured output\n$/);
 });

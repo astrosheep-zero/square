@@ -5,11 +5,15 @@ import { pathToFileURL } from 'node:url';
 import { validateOwner, type Owner } from '../core/neutral.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync as NodeDatabaseSync, DatabaseSyncOptions, SQLInputValue } from 'node:sqlite';
+import { inSqliteTransaction, retrySqliteBusy, awaitSqliteQueue } from '../storage/sqlite-transaction.js';
+import { validateSchema } from '../storage/sqlite-framing.js';
 
 const bunSqlite = 'bun:sqlite';
-const { DatabaseSync } = await (process.versions.bun
-  ? import(bunSqlite).then(({ Database }) => ({
-      DatabaseSync: class {
+let databaseSync: Promise<typeof NodeDatabaseSync> | undefined;
+
+async function loadDatabaseSync(): Promise<typeof NodeDatabaseSync> {
+  return databaseSync ??= process.versions.bun
+    ? import(bunSqlite).then(({ Database }) => class {
         private readonly db: InstanceType<typeof Database>;
         constructor(location: string, options?: DatabaseSyncOptions) {
           this.db = new Database(location, options?.readOnly ? { readonly: true } : { create: true, readwrite: true });
@@ -24,12 +28,9 @@ const { DatabaseSync } = await (process.versions.bun
             run: (...values: SQLInputValue[]) => statement.run(...values),
           };
         }
-      },
-    }))
-  : import('node:sqlite')) as { DatabaseSync: typeof NodeDatabaseSync };
-type DatabaseSync = NodeDatabaseSync;
-import { inSqliteTransaction, retrySqliteBusy, awaitSqliteQueue } from '../storage/sqlite-transaction.js';
-import { validateSchema } from '../storage/sqlite-framing.js';
+      } as unknown as typeof NodeDatabaseSync)
+    : import('node:sqlite').then(sqlite => sqlite.DatabaseSync);
+}
 
 type Row = Record<string, SQLInputValue>;
 
@@ -137,7 +138,7 @@ ${RECEIPTS_SQL};
 CREATE TABLE cancellations (owner TEXT PRIMARY KEY, generation TEXT NOT NULL, through_seq INTEGER NOT NULL);`;
 }
 
-function validate(db: DatabaseSync, location: string): void {
+function validate(db: NodeDatabaseSync, location: string): void {
   const header = db.prepare('SELECT application_id, user_version FROM pragma_application_id, pragma_user_version').get();
   if (header?.application_id !== APPLICATION_ID || header.user_version !== FORMAT) throw new Error('Unsupported delivery ledger format');
   validateSchema(db, ledgerSchema(5), location);
@@ -186,16 +187,17 @@ export class LedgerStore {
   private readonly cancellation = new AbortController();
   private readonly ordinaryCancellation = new AbortController();
   private closing?: Promise<void>;
-  private constructor(readonly location: string, private readonly db: DatabaseSync, private readonly clock: () => number) {}
+  private constructor(readonly location: string, private readonly db: NodeDatabaseSync, private readonly clock: () => number) {}
   static async open(location: string, clock: () => number, signal?: AbortSignal, readOnly = false): Promise<LedgerStore> {
     signal?.throwIfAborted();
+    const DatabaseSync = await loadDatabaseSync();
     try { await fs.access(location); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       if (readOnly) throw error;
       await fs.mkdir(path.dirname(location), { recursive: true, mode: 0o700 });
       const temporary = location + '.' + randomUUID() + '.tmp';
-      let initial: DatabaseSync | undefined;
+      let initial: NodeDatabaseSync | undefined;
       try {
         await (await fs.open(temporary, 'wx', 0o600)).close();
         initial = await retrySqliteBusy(() => new DatabaseSync(temporary), signal);
@@ -653,7 +655,7 @@ export class LedgerStore {
 
 type LedgerSnapshot = Record<'meta' | 'sessions' | 'cards' | 'suppressions' | 'attempts' | 'receipts' | 'cancellations', Row[]>;
 const KEY_TABLES = ['cards', 'receipts', 'suppressions'] as const;
-function migrationSnapshot(db: DatabaseSync, location: string, signal?: AbortSignal): { version: 4 | 5; rows: LedgerSnapshot } {
+function migrationSnapshot(db: NodeDatabaseSync, location: string, signal?: AbortSignal): { version: 4 | 5; rows: LedgerSnapshot } {
   signal?.throwIfAborted();
   const header = db.prepare('SELECT application_id, user_version FROM pragma_application_id, pragma_user_version').get();
   if (header?.application_id !== APPLICATION_ID || ![4, 5].includes(Number(header.user_version))) throw new Error('Unsupported delivery ledger format');
@@ -718,11 +720,12 @@ function migrationSnapshot(db: DatabaseSync, location: string, signal?: AbortSig
 
 /** The only SQLite boundary for explicit offline preservation migration. */
 async function migrateLedgerStore(location: string, convertKey: (legacy: string) => string, convertPrefix: (legacy: string) => string, signal?: AbortSignal): Promise<MigrateDeliveryLedgerResult> {
+  signal?.throwIfAborted();
+  const DatabaseSync = await loadDatabaseSync();
   const open = (readOnly: boolean) => {
     const uri = pathToFileURL(location); uri.searchParams.set('mode', readOnly ? 'ro' : 'rw');
     return new DatabaseSync(uri.href, { readOnly });
   };
-  signal?.throwIfAborted();
   const probe = await retrySqliteBusy(() => open(true), signal);
   const { source, converted } = await inSqliteTransaction(probe, false, () => migrationSnapshot(probe, location, signal), snapshot => {
     if (snapshot.version === 5) return { source: snapshot, converted: undefined };

@@ -98,7 +98,7 @@ try {
     assert.ok(tell.tellId && !tell.text.includes(nonce));
     const coordinates = { location: file, as: name, ids: [id] };
     assert.equal(tell.text, `Someone addressed you in Square (${file}, as ${name}, ${id}). `
-      + `Use perceive for ${id} if unread, or history for ${id} with a larger maxChars to read the full activity.`);
+      + `Use perceive for ${id} if unread, or history for ${id} if already perceived.`);
     const trace = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
     assert.deepEqual(trace.at(-2).args, coordinates);
     assert.equal(trace.at(-2).tool, name === 'pi-seat' ? 'codemode' : 'square_perceive');

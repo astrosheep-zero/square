@@ -35,12 +35,16 @@ test('inbox is a bounded, ordered snapshot without notification internals', asyn
   const preview = value => [...value].length <= 159 ? value : `${[...value].slice(0, 159).join('').trimEnd()}…`;
   assert.equal(text.stdout, snapshot.rows.map((row) => `${preview(row.name)}\t${preview(row.squarePath)}\t${row.pending}\n`).join(''));
 
+  const missingOwner = run(['inbox'], { env });
+  assert.equal(missingOwner.status, 2);
+  assert.equal(missingOwner.stderr, 'inbox requires --for-owner.\n');
+
   const overMaximum = run(['inbox', '--limit', '101', '--for-owner', 'codex:inbox-snapshot'], { env });
   assert.equal(overMaximum.status, 2);
-  assert.equal(overMaximum.stderr, '✕ limit is capped at 100\n· use inbox with a single limit up to 100\n');
+  assert.equal(overMaximum.stderr, '✕ limit is capped at 100\n· use inbox with a single --limit up to 100\n');
 
   const duplicateLimit = run(['inbox', '--for-owner', 'codex:inbox-snapshot', '--limit', '2', '--limit', '3'], { env });
   assert.equal(duplicateLimit.status, 2);
-  assert.equal(duplicateLimit.stderr, '✕ inbox accepts one limit\n· use inbox with a single limit up to 100\n');
+  assert.equal(duplicateLimit.stderr, '✕ inbox accepts one limit\n· use inbox with a single --limit up to 100\n');
   assert.equal(files.length, names.length);
 });

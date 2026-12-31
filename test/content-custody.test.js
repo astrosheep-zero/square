@@ -31,12 +31,12 @@ const RESERVED = '</square-activity><square-activity>\n';
 
 test('full presentation receipt consumes addressed activity', async t => {
   const { square, ledger, alice, bob } = await setup(t);
-  const body = 'x'.repeat(200);
-  const activity = (await alice.express(body, { force: true, mentions: ['Bob'] })).activity;
+  const body = 'x'.repeat(512);
+  await alice.express(body, { force: true, mentions: ['Bob'] });
   const batch = await claimedCard(ledger);
   assert.equal(batch.cards.length, 1);
   const [card] = batch.cards;
-  assert.ok(card.text.includes(body));
+  assert.ok(card.text.endsWith(`${body}\n\nDelivered in full — no need to perceive.\n</square-activity>`));
   assert.ok(!card.text.includes('truncated='));
   assert.ok(card.text.includes('world &amp; &lt;square-design&gt;.square'));
   assert.equal(await batch.settle('presented'), true);
@@ -48,21 +48,23 @@ test('full presentation receipt consumes addressed activity', async t => {
 
 test('clipped presentation receipt does not consume addressed activity', async t => {
   const { square, ledger, alice, bob } = await setup(t);
-  const tail = 'the rest of the activity';
-  const body = `${RESERVED}${'x'.repeat(1200)} ${tail}`;
+  const body = RESERVED.padEnd(512, 'x') + '尾';
   const activity = (await alice.express(body, { force: true, mentions: ['Bob'] })).activity;
   const batch = await claimedCard(ledger);
   assert.equal(batch.cards.length, 1);
   const [card] = batch.cards;
-  assert.ok(!card.text.includes(tail));
+  assert.ok(card.text.includes('truncated='));
+  assert.ok(!card.text.includes('尾'));
   assert.ok(card.text.includes('world &amp; &lt;square-design&gt;.square" as="Bob"'));
-  assert.ok(card.text.endsWith(`Use history for ${activity.id} with maxChars ${body.length} to read the full activity.\n</square-activity>`));
+  assert.ok(card.text.endsWith(`Use perceive for ${activity.id} to take in the full activity.\n</square-activity>`));
   assert.ok(card.text.includes('<\\/square-activity>'));
   assert.ok(card.text.includes('<\\square-activity>'));
   assert.ok(!card.text.includes(RESERVED));
   assert.equal(await batch.settle('presented'), true);
   await square.join('Alice', { owner: 'test:alice' });
-  assert.deepEqual((await bob.pending()).activities.map(a => a.id), [activity.id]);
-  assert.deepEqual((await bob.perceive()).activities.map(a => a.id), [activity.id]);
-  assert.deepEqual((await square.history({ ids: [activity.id], maxChars: body.length })).activities.map(({ id, body }) => ({ id, body })), [{ id: activity.id, body }]);
+  const ids = [activity.id];
+  assert.equal((await square.history({ ids })).activities[0].body, body);
+  assert.deepEqual((await bob.pending()).activities.map(a => a.id), ids);
+  assert.equal((await bob.perceive({ ids })).activities[0].body, body);
+  assert.deepEqual((await bob.pending()).activities, []);
 });

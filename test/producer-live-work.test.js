@@ -17,7 +17,7 @@ test('receipt folds and owner watermarks commit atomically, replay safely and sk
   await c.insert({ body: 'first full receipt' });
   await c.insert({ body: 'second full receipt' });
   await c.flush();
-  const truncated = await c.alice.express('long '.repeat(100), { mentions: ['Bob'], force: true });
+  const truncated = await c.alice.express('long '.repeat(120), { mentions: ['Bob'], force: true });
   await c.ledger.post({ owner: c.session.owner, key: ["another-producer","key"], text: 'foreign receipt' });
   const claim = await c.ledger.claimPresentation(c.session.owner, { generation: c.session.generation, budgetChars: 100000 });
   await claim.settle('presented');
@@ -370,7 +370,7 @@ test('perceive maintenance is driven by live ledger evidence, not consumed or un
   assert.deepEqual(await c.cards(), []);
 
   const full = (await c.alice.express('full receipt', { mentions: ['Bob'], force: true })).activity;
-  const truncated = (await c.alice.express('long '.repeat(100), { mentions: ['Bob'], force: true })).activity;
+  const truncated = (await c.alice.express('long '.repeat(120), { mentions: ['Bob'], force: true })).activity;
   const claim = await c.ledger.claimPresentation(c.session.owner, { generation: c.session.generation, budgetChars: 100000 });
   await claim.settle('presented');
   const [target, acked] = (await c.artifact.transactAs({ kind: 'participant', seat: c.alice.seat }, facts =>

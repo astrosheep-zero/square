@@ -90,7 +90,7 @@ export function parseNonNegativeInteger(value: string, flag: string): number {
 export function parseHardCap(value: string): HardCap {
   if (value === 'unlimited') return null;
   const parsed = Number(value);
-  if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(parsed)) fail('✕ invalid build option: hardCap must be a positive integer or unlimited');
+  if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(parsed)) fail('✕ invalid build option: --cap must be a positive integer or unlimited');
   return parsed;
 }
 

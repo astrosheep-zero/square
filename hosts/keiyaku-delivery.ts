@@ -15,8 +15,11 @@ export async function loadKeiyaku(): Promise<KeiyakuSdk | undefined> {
   const override = process.env.SQUARE_KEIYAKU_SDK;
   if (override !== undefined && !path.isAbsolute(override)) throw new Error('Expected an absolute Keiyaku SDK entry point');
   let sdk: Partial<KeiyakuSdk>;
-  try { sdk = await import(override === undefined ? '@astrosheep/keiyaku' : pathToFileURL(override).href); }
-  catch (error) {
+  try {
+    // Keep the optional SDK a runtime import even when a CommonJS host bundles Square.
+    const entry = override === undefined ? '@astrosheep/keiyaku' : pathToFileURL(override).href;
+    sdk = await import(entry);
+  } catch (error) {
     if ((error as NodeJS.ErrnoException | undefined)?.code === 'ERR_MODULE_NOT_FOUND') return;
     throw error;
   }
@@ -37,7 +40,7 @@ export class KeiyakuWakeTransport implements DeliveryTransport {
     if (post?.kind !== 'activity') return 'not-capable';
     const id = formatActivityId(post.index);
     const prompt = `Someone addressed you in Square (${location}, as ${post.recipientKey}, ${id}). `
-      + `Use perceive for ${id} if unread, or history for ${id} with a larger maxChars to read the full activity.`;
+      + `Use perceive for ${id} if unread, or history for ${id} if already perceived.`;
     const current = () => !context.signal.aborted && Date.now() < context.deadline;
     let sdk: KeiyakuSdk, target: Akuma;
     try {

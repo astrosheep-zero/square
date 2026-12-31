@@ -105,6 +105,6 @@ export function renderExpressWaiting(opts: { reason: 'throttled'; delayMs?: numb
   return [
     '· the square is packed — your activity is waiting',
     `  · a lull opens in ${formatDuration(opts.delayMs)}`,
-    '  · pass noWait to save a draft and return immediately',
+    '  · pass --no-wait to save a draft and return immediately',
   ].join('\n');
 }
