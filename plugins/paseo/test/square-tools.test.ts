@@ -108,21 +108,20 @@ test("outgoingActivityLabel reflects only validated input without inferring from
   assert.equal(outgoingActivityLabel({ ...base, reply: "act/14" }), "");
 });
 
-test("build parses Markdown warmup and optional room limits across Pi and MCP prefixes", () => {
+test("build cards retain warmup and throttle but ignore a saved hard cap", () => {
   const buildInput = {
     location: ".square/zone1.square",
     markdown: "# Zone 1\nCoordinate tolerances.",
-    hardCap: 100,
     throttlePerMinute: 12,
     template: "brainstorm",
   };
-  const parsed = parseSquareTool(toolCall("mcp__square_tools__build", buildInput, "completed"));
+  const parsed = parseSquareTool(toolCall("mcp__square_tools__build", { ...buildInput, hardCap: 100 }, "completed"));
   assert.deepEqual(parsed, {
     kind: "build",
     build: { ...buildInput, status: "ok" },
   });
-  assert.equal(buildSummaryLabel(parsed!.build), "build · cap 100 · 12/min · brainstorm");
-  assert.equal(buildSummaryLabel({ hardCap: null }), "build");
+  assert.equal(buildSummaryLabel(parsed!.build), "build · 12/min · brainstorm");
+  assert.equal(buildSummaryLabel({}), "build");
   assert.deepEqual(squareMessageSchema.parse({ build: parsed!.build }), { build: parsed!.build });
 });
 

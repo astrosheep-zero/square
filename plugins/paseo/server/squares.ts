@@ -333,7 +333,7 @@ export async function loadOlderHistory({ path, cwd, before, search, from, limit 
 }
 
 async function readStatus(square: Square, owner: Owner, signal: AbortSignal) {
-  const [{ context, standingCount, participants, hardCap, throttlePerMinute, orderedHereNames, lingeringCount, classificationByName }, seats] = await Promise.all([
+  const [{ context, standingCount, participants, throttlePerMinute, orderedHereNames, lingeringCount, classificationByName }, seats] = await Promise.all([
     square.status({}, { signal }),
     square.seatsOf(owner),
   ]);
@@ -344,7 +344,6 @@ async function readStatus(square: Square, owner: Owner, signal: AbortSignal) {
       hereCount: orderedHereNames.length,
       lingeringCount,
       awayCount: participants.filter(p => p.presence === "away").length,
-      hardCap,
       throttlePerMinute,
       humanStanding: seats.some(seat => seat.name.toLowerCase() === HUMAN_NAME),
       participants: participants.map(({ name, presence }) => ({
@@ -360,7 +359,7 @@ type Status = Awaited<ReturnType<typeof readStatus>>["status"];
 function statusChanged(before: Status, next: Status): boolean {
   if (before.humanStanding !== next.humanStanding || before.standingCount !== next.standingCount ||
     before.hereCount !== next.hereCount || before.lingeringCount !== next.lingeringCount || before.awayCount !== next.awayCount ||
-    before.hardCap !== next.hardCap || before.throttlePerMinute !== next.throttlePerMinute ||
+    before.throttlePerMinute !== next.throttlePerMinute ||
     before.participants.length !== next.participants.length) return true;
 
   // A speaker moving to the front of a recent-activity roster isn't a presence change.

@@ -22,7 +22,6 @@ export type SquareOutgoing = z.output<typeof squareOutgoingSchema>;
 const buildInputSchema = z.object({
   location: z.string(),
   markdown: z.string(),
-  hardCap: z.number().int().positive().nullable().optional(),
   throttlePerMinute: z.number().int().positive().optional(),
   template: z.string().optional(),
 });
@@ -308,10 +307,9 @@ export function outgoingActivityLabel(outgoing: SquareOutgoing): string {
   return `${outgoing.as ? "→ " : ""}${outgoing.mentions.map(formatHandle).join(", ")}`;
 }
 
-export function buildSummaryLabel(build: Pick<SquareBuild, "hardCap" | "throttlePerMinute" | "template">): string {
+export function buildSummaryLabel(build: Pick<SquareBuild, "throttlePerMinute" | "template">): string {
   return [
     "build",
-    build.hardCap !== undefined && build.hardCap !== null ? `cap ${build.hardCap}` : undefined,
     build.throttlePerMinute !== undefined ? `${build.throttlePerMinute}/min` : undefined,
     build.template,
   ].filter(Boolean).join(" · ");

@@ -31,7 +31,7 @@ test("only square file origins offer a jump, and the panel can also launch witho
 
 test("a snapshot, overlapping stream and older page retain one chronological copy and the live total", () => {
   const initial = applySnapshot({
-    type: "snapshot", path: "/test.square", name: "test", context: [], participants: [], standingCount: 0, hardCap: null,
+    type: "snapshot", path: "/test.square", name: "test", context: [], participants: [], standingCount: 0,
     hereCount: 0, lingeringCount: 0, awayCount: 0,
     activities: [say], totalMatches: 2, hasMore: true, oldestId: say.id,
   });

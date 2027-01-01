@@ -1013,7 +1013,6 @@ export function SquareViewer({
           {state && (
             <Text style={{ ...type.monoSm, color: palette.faint, flexShrink: 0 }}>
               {state.totalMatches} {state.totalMatches === 1 ? "act" : "acts"}
-              {twoColumn && state.hardCap !== null ? ` · cap ${state.hardCap}` : ""}
             </Text>
           )}
           <Pressable
@@ -1106,10 +1105,9 @@ export function SquareViewer({
                 </ScrollView>
               </View>
             ))}
-            {roster && (state?.hardCap != null || state?.throttlePerMinute !== undefined || roster.departed.length > 0) && (
+            {roster && (state?.throttlePerMinute !== undefined || roster.departed.length > 0) && (
               <Text style={{ ...type.monoSm, color: palette.faint }}>
                 {[
-                  state?.hardCap != null ? `cap ${state.hardCap}` : undefined,
                   state?.throttlePerMinute !== undefined ? `${state.throttlePerMinute}/min` : undefined,
                   roster.departed.length > 0 ? `stepped out: ${roster.departed.map(formatHandle).join(", ")}` : undefined,
                 ].filter(Boolean).join(" · ")}

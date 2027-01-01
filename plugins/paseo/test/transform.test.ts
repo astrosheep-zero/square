@@ -79,7 +79,7 @@ test("express, build, and perceive tool calls project through the shared rendere
 
   const hugeMarkdown = `HEAD\n${"x".repeat(OUTPUT_DISPLAY_MAX_CHARS + 500)}\nTAIL`;
   const buildCall = { ...row(), name: "mcp__square_tools__build", metadata: undefined,
-    detail: { type: "unknown" as const, input: { location: ".square/new.square", markdown: hugeMarkdown, hardCap: 40 }, output: "ok" } };
+    detail: { type: "unknown" as const, input: { location: ".square/new.square", markdown: hugeMarkdown }, output: "ok" } };
   const built = data(buildCall);
   assert.ok("build" in built);
   assert.ok(built.build.markdown.length <= OUTPUT_DISPLAY_MAX_CHARS);

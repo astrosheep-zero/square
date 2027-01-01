@@ -81,7 +81,6 @@ const status = z.object({
     presence: z.enum(["active", "watching", "lingering", "away", "done", "never-joined"]),
   })),
   humanStanding: z.boolean().optional(),
-  hardCap: z.number().nullable(),
   throttlePerMinute: z.number().optional(),
 });
 export const squaresWatchSub = defineSubscription({

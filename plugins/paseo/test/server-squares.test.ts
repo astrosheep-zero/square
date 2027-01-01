@@ -93,7 +93,7 @@ test("history filters by text, regex, id and speaker without consuming or breaki
 test("watch spans snapshot and stream, refreshes presence and shuts down on abort", { timeout: 10_000 }, async t => {
   const path = join(root, "external.square");
   const context = ["# Watch", "", "**Stay close.**"];
-  const square = await Square.build({ path, markdown: context.join("\n"), hardCap: 12, ledgerLocation });
+  const square = await Square.build({ path, markdown: context.join("\n"), ledgerLocation });
   t.after(() => square.close());
   const { participant: rei } = await square.join("rei", { owner: "test:observer-rei" });
   const controller = new AbortController();
@@ -112,7 +112,6 @@ test("watch spans snapshot and stream, refreshes presence and shuts down on abor
     const initial = await next();
     assert.equal(initial.type, "snapshot");
     assert.equal(initial.humanStanding, false);
-    assert.equal(initial.hardCap, 12);
     assert.deepEqual(initial.context, context);
     assert.equal(initial.activities[0].kind, "join");
     const say = await next();
