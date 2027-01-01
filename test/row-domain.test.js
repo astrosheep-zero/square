@@ -9,7 +9,6 @@ const T0 = 1_700_000_000_000;
 function fixtureState(acts, options = {}) {
   const lastIndex = acts.reduce((max, act) => Math.max(max, act.index), -1);
   return {
-    hardCap: options.hardCap === undefined ? null : options.hardCap,
     preamble: ['preamble line'],
     warmup: ['warmup line'],
     acts,

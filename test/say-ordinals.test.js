@@ -7,7 +7,7 @@ import { createSqliteDriver, initializeSqlite } from '../dist/artifact/square-st
 
 function state() {
   return {
-    hardCap: null, preamble: [], warmup: [],
+    preamble: [], warmup: [],
     acts: [
       { kind: 'join', actor: 'Bob', at: 0, index: 1 },
       { kind: 'say', actor: 'Alice', body: 'before join', at: 1, index: 2 },

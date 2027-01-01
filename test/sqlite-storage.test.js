@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createArtifactPort, createSquareFile, readSquareSnapshot } from '../dist/artifact/artifact.js';
 
 const root = path.resolve(import.meta.dirname, '..');
-const initial = () => ({ hardCap: null, preamble: [], warmup: [], acts: [], runtime: { nextActIndex: 0, observations: {}, leases: {} } });
+const initial = () => ({ preamble: [], warmup: [], acts: [], runtime: { nextActIndex: 0, observations: {}, leases: {} } });
 async function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'square-row-lifecycle-'));
   const file = path.join(dir, 'test.square');

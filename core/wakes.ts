@@ -5,7 +5,7 @@ import type { SquareArtifactPort } from './ports.js';
 import type { Seat } from './model.js';
 
 export type WatchLeaseStart = { readonly type: 'started'; readonly leaseId: string; readonly replaced: boolean; readonly heartbeatAt: number } | { readonly type: 'active' };
-export type WatchLeasePulse = { readonly type: 'replaced' } | { readonly type: 'terminal'; readonly status: 'capped' | 'quorum' } | { readonly type: 'sleep'; readonly heartbeatAt?: number };
+export type WatchLeasePulse = { readonly type: 'replaced' } | { readonly type: 'terminal'; readonly status: 'quorum' } | { readonly type: 'sleep'; readonly heartbeatAt?: number };
 
 function newLease(leaseId: string, at: number, options: WatchOptions): WatchLease {
   const filter = { ...(options.participants === undefined ? {} : { participants: [...options.participants] }), ...(options.mention === undefined ? {} : { mention: options.mention }) };

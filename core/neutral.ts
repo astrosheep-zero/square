@@ -11,7 +11,6 @@ export type SquareErrorCode =
   | 'not_joined'
   | 'already_joined'
   | 'already_done'
-  | 'capped'
   | 'throttled'
   | 'behind'
   | 'io'
@@ -19,7 +18,6 @@ export type SquareErrorCode =
 
 export type InternalSquareErrorCode = SquareErrorCode
   | 'not_found'
-  | 'cap_reached'
   | 'conflict'
   | 'pending_peer';
 
@@ -46,9 +44,6 @@ export interface SquareErrorFacts {
   /** Who spoke while an express was away; the refusal rests on exactly these. */
   activitySummaries?: readonly UnreadActivitySummary[];
   retryAfterMs?: number;
-  /** A capped speaker's spoken count against the square's cap. */
-  spoken?: number;
-  hardCap?: number;
 }
 
 export interface PerceiveWaitStart {

@@ -23,11 +23,8 @@ export interface SeatWatchLease {
   readonly lease: WatchLease;
 }
 
-export type HardCap = number | null;
-
 export interface BuildOptions {
   force: boolean;
-  hardCap?: HardCap;
   template?: string;
   throttlePerMinute?: number;
 }
@@ -64,10 +61,6 @@ export interface WatchOptions {
   participants?: readonly string[];
   mention?: string;
   replace?: boolean;
-}
-
-export function formatHardCap(hardCap: HardCap): string {
-  return hardCap === null ? '-1' : String(hardCap);
 }
 
 export function parseParticipantList(value: string): string[] {

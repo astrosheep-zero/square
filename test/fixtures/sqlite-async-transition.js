@@ -6,7 +6,7 @@ import { createArtifactPort, prepareSquareBuild } from '../../dist/artifact/arti
 const [kind, squarePath] = process.argv.slice(2);
 const cell = kind === 'file'
   ? createArtifactPort(squarePath)
-  : createArtifactPort(':memory:', await prepareSquareBuild({ force: true, hardCap: null }, 'async transition fixture'));
+  : createArtifactPort(':memory:', await prepareSquareBuild({ force: true }, 'async transition fixture'));
 let unhandled;
 process.on('unhandledRejection', (reason) => { unhandled = reason; });
 

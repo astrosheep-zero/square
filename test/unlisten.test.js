@@ -14,7 +14,7 @@ test('unlisten returns to neutral on landing and replay without rewriting audien
     await alice.express('heard while listening');
     await bob.attention({ target: 'Alice', state: 'ignore' });
     await alice.express('muted @Bob');
-  }, { hardCap: null });
+  });
   const root = path.dirname(file);
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const neutral = run(withName(file, 'Bob', ['unlisten', 'alice']));

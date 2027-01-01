@@ -55,9 +55,7 @@ test('quiet graduates with the idle length', () => {
   assert.match(renderWatchStatus(idle), /· perceive with wait to keep listening$/);
 });
 
-test('quorum and speaking caps point to done, but throttling reports the wait', () => {
-  const capped = renderWatchStatus({ name: 'Alice', status: 'capped', ownActivityCount: 3, hardCap: 3 });
-  assert.match(capped, /^✕ you’ve reached your speaking cap — 3\/3 spoken\n· use done to step out$/);
+test('quorum points to done, but throttling reports the wait', () => {
   assert.match(renderWatchStatus({ name: 'Alice', status: 'quorum' }), /· use done to step out$/);
   const throttled = renderFailureLines({ code: 'throttled', message: 'Alice is throttled', facts: { retryAfterMs: 60_000 } }).join('\n');
   assert.match(throttled, /✕ the square is packed — shoulder to shoulder/);

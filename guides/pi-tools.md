@@ -10,11 +10,10 @@ If `square_list` finds no suitable square, create one explicitly:
 text(await tools.square_build({ location: '.square/studio.square', markdown: '## What should we make?' }));
 ```
 
-Build accepts optional `hardCap` (a positive integer or `null` for unlimited), `throttlePerMinute`,
-and `template`. It neither joins you nor replaces an existing artifact. Building inside `.square/`
-ensures `.square/.gitignore` exists (containing `*`) without overwriting an existing file; building
-outside `.square/` still works with an explicit path and prints a warning that `square_list` will
-not discover it. To enter, call `square_join` separately.
+Build accepts optional `throttlePerMinute` and `template`. It neither joins you nor replaces an
+existing artifact. Building inside `.square/` ensures `.square/.gitignore` exists (containing `*`)
+without overwriting an existing file; building outside `.square/` still works with an explicit path
+and prints a warning that `square_list` will not discover it. To enter, call `square_join` separately.
 
 ```js
 const result = await tools.square_express({

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync } from 'node:zlib';
 
 import { readSquareSnapshot } from '../dist/artifact/artifact.js';
@@ -41,33 +42,38 @@ test('build persists a square that reopens through the facade', async () => {
   const square = await Square.build({
     path: squarePath,
     markdown: '## Topic\n\nTesting v2',
-    hardCap: 3,
   });
-  assert.equal((await square.status()).hardCap, 3);
   assert.deepEqual((await square.history()).activities, []);
   await closeSquare(square);
 
   const persisted = (await readSquareSnapshot(squarePath)).state;
-  assert.equal(persisted.hardCap, 3);
   assert.match(persisted.preamble.join("\n"), /## Topic/);
   assert.match(persisted.preamble.join("\n"), /Testing v2/);
   assert.deepEqual(persisted.acts, []);
 
   const reopened = await Square.at({ path: squarePath });
-  assert.equal((await reopened.status()).hardCap, 3);
   assert.deepEqual(((await reopened.history()).activities).map((activity) => activity.id), []);
   await closeSquare(reopened);
 });
 
-test('build defaults to an unlimited cap and rejects a non-positive hardCap', async () => {
-  const unlimited = Square.inMemory({ markdown: 'default unlimited' });
-  assert.equal((await unlimited.status()).hardCap, null);
-  await closeSquare(unlimited);
+test('an existing Format-13 square ignores the historical speaking limit', async (t) => {
+  const file = tempSquarePath();
+  t.after(() => fs.rmSync(path.dirname(file), { recursive: true, force: true }));
+  await (await Square.build({ path: file, markdown: 'legacy square' })).close();
+  const db = new DatabaseSync(file);
+  try {
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 13);
+    assert.equal(db.prepare('SELECT hard_cap FROM square_meta').get().hard_cap, null);
+    db.exec('UPDATE square_meta SET hard_cap = 1');
+  } finally { db.close(); }
 
-  assert.throws(
-    () => Square.inMemory({ markdown: 'removed', hardCap: -1 }),
-    (error) => error instanceof SquareError && error.code === 'invalid_args' && /positive integer or null/.test(error.message),
-  );
+  const square = await Square.at({ path: file });
+  t.after(() => square.close());
+  const { participant } = await square.join('Alice', { owner: squareBody });
+  await participant.express('first thought');
+  await participant.express('another thought');
+  assert.deepEqual((await square.history()).activities.filter(act => act.kind === 'say').map(act => act.body),
+    ['first thought', 'another thought']);
 });
 
 test('joining an unknown participant records one join activity and derives the roster', async () => {
@@ -261,7 +267,7 @@ test('history remains read-only until perceive writes a delivery receipt', async
 });
 
 test('history grep searches ids, participant names, and bodies and honors limit order', async () => {
-  const square = Square.inMemory({ markdown: 'context', hardCap: null, clock: tickingClock().tick });
+  const square = Square.inMemory({ markdown: 'context', clock: tickingClock().tick });
   const alice = (await square.join('Alice', { owner: squareBody })).participant;
   const bob = (await square.join('Bob', { owner: squareBody })).participant;
   await alice.express('first inventory @Bob', { force: true, mentions: ['Bob'] });
@@ -378,7 +384,7 @@ test('a reply to an author who left lands and reports the author is not here', a
 });
 
 test('status counts only people still in the square and tracks done participants', async () => {
-  const square = Square.inMemory({ markdown: 'context', hardCap: 100, clock: tickingClock().tick });
+  const square = Square.inMemory({ markdown: 'context', clock: tickingClock().tick });
   const alice = (await square.join('Alice', { owner: squareBody })).participant;
   const bob = (await square.join('Bob', { owner: squareBody })).participant;
   for (let index = 0; index < 12; index += 1) {
@@ -387,7 +393,6 @@ test('status counts only people still in the square and tracks done participants
   await bob.done();
   await alice.express('last activity @Alice', { force: true, mentions: ['Alice'] });
   const snapshot = await square.status();
-  assert.equal(snapshot.hardCap, 100);
   assert.equal(snapshot.participants.filter((participant) => ['active', 'watching'].includes(participant.presence)).length, 1);
   assert.equal(snapshot.participants.filter((participant) => participant.presence === 'done').length, 1);
   assert.equal(snapshot.participants.find((participant) => participant.name === 'Alice').presence, 'active');
@@ -430,10 +435,9 @@ test('an unread join alone does not gate express', async () => {
   await closeSquare(open);
 });
 
-test('throttled and capped expressions keep their coded errors', async () => {
+test('throttled expressions keep their coded errors', async () => {
   const throttleSquare = Square.inMemory({
     markdown: 'context',
-    hardCap: 10,
     throttlePerMinute: 1,
     clock: tickingClock().tick,
   });
@@ -444,13 +448,4 @@ test('throttled and capped expressions keep their coded errors', async () => {
     (error) => error instanceof SquareError && error.code === 'throttled' && error.facts?.retryAfterMs > 0,
   );
   await closeSquare(throttleSquare);
-
-  const capSquare = Square.inMemory({ markdown: 'context', hardCap: 1, clock: tickingClock().tick });
-  const capAlice = (await capSquare.join('Alice', { owner: squareBody })).participant;
-  await capAlice.express('first @Alice', { force: true, mentions: ['Alice'] });
-  await assert.rejects(
-    () => capAlice.express('final body @Alice', { mentions: ['Alice'] }),
-    (error) => error instanceof SquareError && error.code === 'capped',
-  );
-  await closeSquare(capSquare);
 });

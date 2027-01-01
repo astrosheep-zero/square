@@ -131,7 +131,6 @@ export async function persistSquare(fill, options = {}) {
   const square = await Square.build({
     path: file,
     markdown: options.markdown ?? '## Topic\n\nTesting v2',
-    hardCap: 'hardCap' in options ? options.hardCap : 3,
     ...(options.throttlePerMinute === undefined ? {} : { throttlePerMinute: options.throttlePerMinute }),
     clock: options.manualClock ? time.now : time.tick,
   });
@@ -144,7 +143,7 @@ export async function persistSquare(fill, options = {}) {
 }
 
 export function build(file, extraArgs = []) {
-  return run(['build', '--location', file, '--cap', '3', '--force', ...extraArgs], {
+  return run(['build', '--location', file, '--force', ...extraArgs], {
     input: '## Topic\n\nTesting v2\n',
   });
 }

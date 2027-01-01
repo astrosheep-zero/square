@@ -38,7 +38,7 @@ async function establishSeat(cell, participant, at) {
 /** Seed each participant and sender through their own authority. */
 async function stateWithHistory(unrelatedSays, participants = 96) {
   const cell = createArtifactPort(':memory:', {
-    hardCap: null, preamble: [], warmup: ['test'], acts: [],
+    preamble: [], warmup: ['test'], acts: [],
     runtime: { nextActIndex: 0, observations: {}, leases: {} },
   });
   const alice = await establishSeat(cell, 'Alice', 0);
@@ -123,7 +123,7 @@ test('perceive renders its transaction-selected records without rehydrating them
 });
 
 test('perceive fences selection and captures the page facts in its receipt transaction', async t => {
-  const cell = createArtifactPort(':memory:', { hardCap: 5, preamble: [], warmup: [], acts: [], runtime: { nextActIndex: 0, observations: {}, leases: {} } });
+  const cell = createArtifactPort(':memory:', { preamble: [], warmup: [], acts: [], runtime: { nextActIndex: 0, observations: {}, leases: {} } });
   t.after(() => cell.close());
   const artifact = { ...cell };
   const body = bodyFor('owner');
@@ -168,30 +168,8 @@ test('perceive fences selection and captures the page facts in its receipt trans
   assert.equal(perceived.standingCount, 2);
   assert.equal(perceived.now, 100);
   assert.equal(perceived.ownActivityCount, 0);
-  assert.equal(perceived.hardCap, 5);
   assert.deepEqual((await cell.read(facts => ({
     receipt: facts.receipt('Bob', 2), remaining: facts.directedCount('Bob', { unseenOnly: true }),
     ownActivityCount: facts.participant('Bob').sayCount,
   }))).value, { receipt: { at: 100 }, remaining: 2, ownActivityCount: 1 });
-});
-
-test('a capped idle perceive through the shared SDK owner hydrates no bodies and writes no receipts', async t => {
-  const cell = createArtifactPort(':memory:', { hardCap: 1, preamble: [], warmup: [], acts: [], runtime: { nextActIndex: 0, observations: {}, leases: {} } });
-  t.after(() => cell.close());
-  const { counters, artifact } = instrumentCell(cell);
-  const body = bodyFor('p0');
-  const resource = await resourceWithArtifact(t, artifact);
-  const alice = (await resource.join('Alice', { owner: body })).participant;
-  const participant = (await resource.join('P0', { owner: body })).participant;
-  await alice.express('pending for P0', { force: true, mentions: ['P0'] });
-  await participant.express('only say', { force: true });
-  const before = (await cell.read(facts => facts.receipt('P0', 2))).value;
-  assert.equal(before, undefined);
-  counters.hydrated = [];
-  const perceived = await participant.perceive({ wait: '1ms' }, { signal: AbortSignal.timeout(2000) });
-  assert.equal(perceived.reason, 'capped');
-  assert.equal(perceived.remaining, 1);
-  assert.deepEqual(perceived.activities, []);
-  assert.equal(counters.hydrated.flat().length, 0);
-  assert.equal((await cell.read(facts => facts.receipt('P0', 2))).value, before);
 });

@@ -144,7 +144,7 @@ test('MCP build is explicit and cannot replace context, activities, or seats', a
   const markdown = 'Original build context';
   try {
     for (const args of [
-      { location: undefined }, { markdown: ' \n' }, { hardCap: 0 }, { throttlePerMinute: 1.5 },
+      { location: undefined }, { markdown: ' \n' }, { throttlePerMinute: 1.5 },
       { template: 'not-a-guide' }, { force: true }, { as: 'rei' }, { takeover: true },
     ]) {
       const refused = await call('build', { location, markdown, ...args });
@@ -153,10 +153,10 @@ test('MCP build is explicit and cannot replace context, activities, or seats', a
     assert.equal((await call('join', { location, as: 'rei' })).isError, true);
     assert.equal(fs.existsSync(fullPath), false);
 
-    const built = await call('build', { location, markdown, hardCap: 3 });
+    const built = await call('build', { location, markdown });
     assert.equal(built.isError, undefined, built.content[0].text);
     assert.ok(built.content[0].text.includes(fullPath));
-    assert.match(built.content[0].text, /0 in the square[\s\S]*cap 3/);
+    assert.match(built.content[0].text, /0 in the square/);
     assert.equal(fs.existsSync(ledgerLocation), false);
     const listed = await call('list', {});
     assert.equal(listed.isError, undefined, listed.content[0].text);

@@ -13,7 +13,7 @@ async function setup(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'square-host-'));
   const location = path.join(root, 'world.square');
   const ledgerLocation = path.join(root, 'delivery.sqlite');
-  await createSquareFile(location, { hardCap: null, preamble: [], warmup: [], acts: [], runtime: { nextActIndex: 0, observations: {}, leases: {} } });
+  await createSquareFile(location, { preamble: [], warmup: [], acts: [], runtime: { nextActIndex: 0, observations: {}, leases: {} } });
   const square = await Square.at({ path: location, ledgerLocation });
   const ledger = await DeliveryLedger.open({ location: ledgerLocation });
   t.after(async () => { await square.close(); await ledger.close(); await fs.rm(root, { recursive: true, force: true }); });

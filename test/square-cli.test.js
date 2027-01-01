@@ -25,20 +25,16 @@ test('CLI build accepts stdin or inline Markdown and requires explicit force to 
   assert.match(blank.stderr, /Missing Markdown body snippet on stdin/);
   assert.equal(fs.existsSync(file), false);
 
-  const invalid = build(['--cap', '0'], 'CLI build context');
-  assert.equal(invalid.status, 2);
-  assert.equal(invalid.stderr, '✕ invalid build option: --cap must be a positive integer or unlimited\n');
-
-  const built = build(['--cap', '5', '--throttle', '7', '--template', 'brainstorm', '-'], 'CLI build context');
+  const built = build(['--throttle', '7', '--template', 'brainstorm', '-'], 'CLI build context');
   assert.equal(built.status, 0, built.stderr);
-  assert.match(built.stdout, /cap 5\s+· throttle 7\/min/);
+  assert.match(built.stdout, /· throttle 7\/min/);
   const refused = build([], 'Replacement context');
   assert.equal(refused.status, 2, refused.stderr);
   assert.match(refused.stderr, /Refusing to overwrite existing square/);
   assert.match(refused.stderr, /· use build with force to overwrite\n$/);
-  const replaced = build(['--force', '--hard-cap', '8', '--throttle-per-minute', '2', '- Replacement context']);
+  const replaced = build(['--force', '--throttle-per-minute', '2', '- Replacement context']);
   assert.equal(replaced.status, 0, replaced.stderr);
-  assert.match(replaced.stdout, /cap 8\s+· throttle 2\/min/);
+  assert.match(replaced.stdout, /· throttle 2\/min/);
   const joined = run(withName(file, 'rei', ['join']));
   assert.equal(joined.status, 0, joined.stderr);
   assert.match(joined.stdout, /Replacement context/);
@@ -64,7 +60,6 @@ test('CLI joins, refuses a foreign body, and takes over the same name', async (t
   const square = await Square.at({ path: file });
   t.after(() => square.close());
   const status = await square.status();
-  assert.equal(status.hardCap, null, 'build defaults to unlimited');
   assert.deepEqual(status.context, ['## Topic', '', 'Ownership']);
 
   const owner = harnessOwner({ channel: 'codex', session: 'alice-body' });
@@ -165,7 +160,7 @@ test('flag-shaped search values are literal; dash-led Markdown is a positional b
     const { participant } = await square.join('Alice', { owner });
     await participant.express('unrelated activity');
     await participant.express('search terms: --location -C --help');
-  }, { hardCap: null });
+  });
   for (const term of ['--location', '-C', '--help']) {
     const found = run(['history', '--search', term, '--location', file]);
     assert.equal(found.status, 0, found.stderr);
@@ -200,7 +195,7 @@ test('an unknown history option points at its help', async () => {
 
 test('doctor refuses Markdown bytes without changing them', () => {
   const file = tempSquare();
-  const markdown = '---\nhard_cap: 3\n---\n\n## Warmup\nwarmup\n';
+  const markdown = '---\ntopic: testing\n---\n\n## Warmup\nwarmup\n';
   fs.writeFileSync(file, markdown);
   const result = run(withPath(file, ['doctor']));
   assert.notEqual(result.status, 0);
@@ -232,7 +227,7 @@ test('scoped help resolves aliases and refuses unknown commands', () => {
   assert.doesNotMatch(renderSubcommandHelp('done'), /<body/);
   assert.match(renderSubcommandHelp('express'), /<body \| ->\s+What you say or do/);
   assert.match(renderSubcommandHelp('history'), /--ids .*like act\/12/);
-  assert.match(renderSubcommandHelp('build'), /--hard-cap.*\[<markdown \| ->\]/);
+  assert.match(renderSubcommandHelp('build'), /--throttle.*\[<markdown \| ->\]/);
   assert.match(renderSubcommandHelp('express'), /Pass -- before text starting with -/);
   assert.match(renderSubcommandHelp('stream'), /stream --ndjson.*\n\n.*tui --plain/);
   assert.match(renderSubcommandHelp('harness'), /delivery\s+Check host delivery ledger health/);

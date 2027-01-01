@@ -62,7 +62,6 @@ export type ActDecision =
   | ({ type: 'sent'; act: TimedAct<'say'> } & { replyAuthorNotHere?: string; unmatchedMentions?: readonly string[] })
   | { type: 'duplicate'; existing: Extract<StoredAct, { kind: 'say' }> }
   | { type: 'blocked'; activitySummaries: UnreadActivitySummary[] }
-  | { type: 'capped' }
   | { type: 'throttled'; delayMs: number };
 
 function sameJsonValue(a: JsonValue | undefined, b: JsonValue | undefined): boolean {
@@ -175,7 +174,6 @@ export function decideAct(facts: SquareRead, input: { name: string; body?: strin
       }
     }
   }
-  if (header.hardCap !== null && current.sayCount >= header.hardCap) return { type: 'capped' };
   if (header.throttlePerMinute !== undefined) {
     const recent = facts.recentSayTimes(now - THROTTLE_WINDOW_MS, header.throttlePerMinute);
     if (recent.length >= header.throttlePerMinute) return { type: 'throttled', delayMs: Math.max(1, recent[0] + THROTTLE_WINDOW_MS - now) };

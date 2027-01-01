@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
 
 import { DeliveryLedger } from '../dist/ledger/delivery-ledger.js';
 import { Square } from '../dist/api/square-api.js';
 import { renderExpression } from '../dist/surfaces/operation-presentation.js';
-import { draftPathFrom, persistSquare, run, withName } from './square-cli-helpers.js';
+import { persistSquare, run, withName } from './square-cli-helpers.js';
 
 test('express warns once for absent and observed away targets and resumes without rejoining', async (t) => {
   const ledger = await DeliveryLedger.open({ location: process.env.SQUARE_DELIVERY });
@@ -39,17 +38,4 @@ test('words and gestures render their own receipts', async (t) => {
   const gesture = await alice.express('*shrugs slowly*', { force: true });
   assert.match(renderExpression(words), /● your words land — act\/\d+/);
   assert.match(renderExpression(gesture), /● your gesture lands — act\/\d+/);
-});
-
-test('a capped express keeps the exact stdin bytes and points at done', async () => {
-  const file = await persistSquare(async ({ square, body }) => {
-    const alice = (await square.join('Alice', { owner: body })).participant;
-    await alice.express('the one activity', { force: true });
-  }, { hardCap: 1 });
-  const raw = '  one more @Alice\r\n';
-  const capped = run(withName(file, 'Alice', ['express', '--mention', 'Alice', '-']), { input: raw });
-  assert.equal(capped.status, 1, capped.stdout + capped.stderr);
-  assert.match(capped.stdout, /✕ you’ve reached your speaking cap — 1\/1 spoken/);
-  assert.equal(fs.readFileSync(draftPathFrom(capped.stdout), 'utf8'), raw);
-  assert.match(capped.stdout, /· your words stay unsent; use done to step out\n$/);
 });

@@ -9,16 +9,13 @@ export const DUPLICATE_EXPRESS_WINDOW_MS = 15000;
 
 export function inSquareCount(facts: SquareRead): number { return facts.participantCounts().joined; }
 
-export function terminalStatusFor(current: ParticipantFact | undefined, hardCap: number | null, counts: ParticipantCounts): 'capped' | 'quorum' | undefined {
-  if (hardCap !== null && (current?.sayCount ?? 0) >= hardCap) return 'capped';
+export function terminalStatusFor(current: ParticipantFact | undefined, counts: ParticipantCounts): 'quorum' | undefined {
   const peers = counts.known - Number(current !== undefined);
   const donePeers = counts.done - Number(current?.done === true);
   return peers > 0 && donePeers === peers ? 'quorum' : undefined;
 }
-export function watchTerminalStatus(facts: SquareRead, name: string): 'capped' | 'quorum' | undefined {
-  const cap = facts.header().hardCap, current = facts.participant(name);
-  if (cap !== null && (current?.sayCount ?? 0) >= cap) return 'capped';
-  return terminalStatusFor(current, cap, facts.participantCounts());
+export function watchTerminalStatus(facts: SquareRead, name: string): 'quorum' | undefined {
+  return terminalStatusFor(facts.participant(name), facts.participantCounts());
 }
 
 /** A continuous prefix stops at the first unseen historical audience edge after join. */

@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { APPLICATION_ID, CURRENT_USER_VERSION } from '../dist/artifact/square-store.js';
 import { createArtifactPort, createSquareFile, diagnoseSquareFile, readSquareSnapshot, writeSquareFile } from '../dist/artifact/artifact.js';
 
-const empty = () => ({ hardCap: null, preamble: ['topic'], warmup: [], acts: [], runtime: { nextActIndex: 0, observations: {}, leases: {} } });
+const empty = () => ({ preamble: ['topic'], warmup: [], acts: [], runtime: { nextActIndex: 0, observations: {}, leases: {} } });
 function location(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'square-rows-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

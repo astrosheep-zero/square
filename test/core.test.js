@@ -14,7 +14,6 @@ import { selectHistory, listPresentation, queryParticipants, queryStatus } from 
 function makeState(overrides = {}) {
   const acts = (overrides.acts ?? []).map((act, index) => ({ ...act, index }));
   return {
-    hardCap: 'hardCap' in overrides ? overrides.hardCap : null,
     throttlePerMinute: overrides.throttlePerMinute,
     preamble: [],
     warmup: ['warmup'],
@@ -341,23 +340,17 @@ test('reply rejects an activity id that has not landed yet', async () => {
   }
 });
 
-test('admission refuses capped and throttled says', async () => {
-  const capped = memorySquare({ hardCap: 1, acts: [
-    { kind: 'join', actor: 'Alice', at: 1 },
-    { kind: 'say', actor: 'Alice', at: 2, body: 'one' },
-  ] });
+test('admission refuses throttled says', async () => {
   const throttled = memorySquare({ throttlePerMinute: 1, acts: [
     { kind: 'join', actor: 'Alice', at: 1 },
     { kind: 'say', actor: 'Alice', at: 10, body: 'one' },
   ] });
   try {
     const decide = (cell, now) => cell.read((facts) => decideAct(facts, { name: 'Alice', body: 'again', force: true, now })).then((result) => result.value);
-    assert.deepEqual(await decide(capped.cell, 20), { type: 'capped' });
     const throttledDecision = await decide(throttled.cell, 1000);
     assert.equal(throttledDecision.type, 'throttled');
     assert.equal(throttledDecision.delayMs, 10 + 60000 - 1000);
   } finally {
-    await capped.cell.close();
     await throttled.cell.close();
   }
 });

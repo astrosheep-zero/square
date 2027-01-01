@@ -276,9 +276,9 @@ test('build inside .square/ auto-creates .square/.gitignore without overwriting 
   const root = tempRoot(t);
   const gitignorePath = path.join(root, '.square', '.gitignore');
 
-  // Failed build (invalid hardCap) must not create .square/.gitignore.
+  // Failed build (invalid throttle) must not create .square/.gitignore.
   await assert.rejects(
-    buildSquare(api, { cwd: root, path: '.square/bad.square', markdown: 'bad', hardCap: 0 }),
+    buildSquare(api, { cwd: root, path: '.square/bad.square', markdown: 'bad', throttlePerMinute: 0 }),
     { code: 'invalid_args' },
   );
   assert.equal(fs.existsSync(gitignorePath), false);

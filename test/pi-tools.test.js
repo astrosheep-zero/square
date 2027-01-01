@@ -81,10 +81,10 @@ test('Pi build creates at the live cwd without joining', async t => {
 
   assert.equal((await call('build', build, AbortSignal.abort())).isError, true);
   assert.equal(fs.existsSync(fullPath), false);
-  const built = await call('build', { ...build, hardCap: null, throttlePerMinute: 4, template: 'brainstorm' });
+  const built = await call('build', { ...build, throttlePerMinute: 4, template: 'brainstorm' });
   assert.equal(built.isError, undefined, built.content[0].text);
   assert.ok(built.content[0].text.includes(fullPath));
-  assert.match(built.content[0].text, /0 in the square[\s\S]*cap unlimited\s+· throttle 4\/min/);
+  assert.match(built.content[0].text, /0 in the square[\s\S]*· throttle 4\/min/);
   const listed = await call('list', {});
   assert.match(listed.content[0].text, /fresh\.square[\s\S]*Pi build context/);
   const joined = await call('join', { location: fullPath, as: 'rei' }, undefined, { ...context, cwd: path.dirname(cwd) });

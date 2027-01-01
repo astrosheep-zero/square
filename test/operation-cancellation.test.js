@@ -79,13 +79,13 @@ test('cancelled force-build leaves no replacement after the artifact lock is rel
   const { fs, path, root } = await tempDirectory('square-build-cancel-');
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const location = path.join(root, 'SQUARE.square');
-  const built = await Square.build({ cwd: root, path: location, markdown: 'original', hardCap: 7 });
+  const built = await Square.build({ cwd: root, path: location, markdown: 'original' });
   await built.close();
   const before = await readSquareSnapshot(location);
   const lock = new DatabaseSync(location);
   lock.exec('BEGIN EXCLUSIVE');
   const controller = new AbortController();
-  const pending = Square.build({ path: location, markdown: 'must not replace original', hardCap: 2, force: true }, { signal: controller.signal });
+  const pending = Square.build({ path: location, markdown: 'must not replace original', force: true }, { signal: controller.signal });
   const abort = setTimeout(() => controller.abort(new Error('force-build cancelled')), 50);
   let deadline;
   try {
@@ -115,13 +115,13 @@ test('a published build keeps its result when cancellation follows publication',
   const link = fs.promises.link;
   fs.promises.link = async (...args) => { await link(...args); controller.abort(new Error('late response cancellation')); };
   try {
-    const result = await Square.build({ path: location, markdown: 'published', hardCap: 3 }, { signal: controller.signal });
+    const result = await Square.build({ path: location, markdown: 'published' }, { signal: controller.signal });
     assert.equal(result.location, location);
-    assert.equal((await result.status()).hardCap, 3);
+    assert.deepEqual((await result.status()).context, ['published']);
     await result.close();
   } finally { fs.promises.link = link; }
   assert.equal(controller.signal.aborted, true);
-  assert.equal((await readSquareSnapshot(location)).state.hardCap, 3);
+  assert.deepEqual((await readSquareSnapshot(location)).state.preamble, ['published']);
 });
 
 test('idle perceive aborts without consuming activity added later', async () => {
@@ -141,7 +141,7 @@ test('idle perceive aborts without consuming activity added later', async () => 
 });
 
 test('memory change wait removes abort listeners on normal settlement', async () => {
-  const cell = createArtifactPort(':memory:', prepareSquareBuild({ force: false, hardCap: null }, 'context'));
+  const cell = createArtifactPort(':memory:', prepareSquareBuild({ force: false }, 'context'));
   const body = "test" + ":" + ('watcher');
   await cell.transactAs({ kind: 'join', participant: 'Watcher', owner: body }, facts => facts.land({ kind: 'join', actor: 'Watcher', at: 0 }));
   const seat = (await cell.read(facts => facts.seat('Watcher'))).value;
@@ -155,7 +155,7 @@ test('memory change wait removes abort listeners on normal settlement', async ()
 });
 
 test('abort inside a transition before commit rolls back the whole change', async () => {
-  const cell = createArtifactPort(':memory:', prepareSquareBuild({ force: false, hardCap: null }, 'context'));
+  const cell = createArtifactPort(':memory:', prepareSquareBuild({ force: false }, 'context'));
   const controller = new AbortController();
   const authority = { kind: 'join', participant: 'Alice', owner: body('alice') };
   await assert.rejects(() => cell.transactAs(authority, facts => {

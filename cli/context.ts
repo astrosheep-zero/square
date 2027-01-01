@@ -3,7 +3,7 @@ import { harnessOwner, localUserOwner, type Owner } from '../api/square-api.js';
 import { akumaActorFromEnvironment, antigravityIdentity, harnessSessionSources, resolveParticipantIdentity } from '../hosts/participant-identity.js';
 import { codexWakeAddress } from '../hosts/codex-address.js';
 
-import { SquareError, type HardCap, type WakeAddress, validateName } from '../core/model.js';
+import { SquareError, type WakeAddress, validateName } from '../core/model.js';
 import { Square } from '../api/square-api.js';
 import { stripLeadingAt } from '../core/operation-inputs.js';
 import type { OperationControl } from '../api/types.js';
@@ -78,7 +78,7 @@ export function parseBoundedLimit(value: string | undefined, max: number, hint: 
     fail(`✕ limit needs a positive integer\n${hint}`);
   }
   const parsed = Number(value);
-  if (parsed > max) fail(`✕ limit is capped at ${max}\n${hint}`);
+  if (parsed > max) fail(`✕ limit must be at most ${max}\n${hint}`);
   return parsed;
 }
 
@@ -89,19 +89,12 @@ export function parseNonNegativeInteger(value: string, flag: string): number {
   return parsed;
 }
 
-export function parseHardCap(value: string, flag: string): HardCap {
-  if (value === 'unlimited') return null;
-  const parsed = Number(value);
-  if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(parsed)) fail(`✕ invalid build option: ${flag} must be a positive integer or unlimited`);
-  return parsed;
-}
-
 export const LOCATION_REQUIRED_COMMANDS = new Set(['build', 'stream', 'doctor', 'migrate']);
 export const GLOBAL_OPTIONS = new Set(['--location', '--as', '--owner']);
 export const SUBCOMMAND_VALUE_OPTIONS = new Set([
   ...CLI_OPERATIONS.flatMap(({ fields }) => fields.flatMap(({ kind, positional, flag, short }) =>
     kind === 'boolean' || positional || GLOBAL_OPTIONS.has(flag) ? [] : short === undefined ? [flag] : [flag, short])),
-  '--cap', '--hard-cap', '--template', '--throttle', '--throttle-per-minute',
+  '--template', '--throttle', '--throttle-per-minute',
   '--cwd', '--last', '--for', '--after', '--for-owner', '--limit',
 ]);
 

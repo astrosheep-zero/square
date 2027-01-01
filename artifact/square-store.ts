@@ -2,7 +2,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { validateActivityMetadata, activityMetadataHasContent, type ActivityMetadata, type ActivityObservation, type HardCap, type Seat, type StoredAct, type HydratedAct, type WatchLease } from '../core/model.js';
+import { validateActivityMetadata, activityMetadataHasContent, type ActivityMetadata, type ActivityObservation, type Seat, type StoredAct, type HydratedAct, type WatchLease } from '../core/model.js';
 import { InternalSquareError, SquareError } from '../core/neutral.js';
 import type { SquareHeader, SquareRead, ParticipantFact, AttentionFact, ActivityHead, ActivityFilter, DirectedFilter, DirectedHead } from '../core/ports.js';
 import { deriveLanding, landingFacts, type LandingWriter } from '../core/square-domain.js';
@@ -47,7 +47,6 @@ export interface SquareRuntimeState {
     leases: Record<string, WatchLease>;
 }
 export interface SquareState {
-    hardCap: HardCap;
     throttlePerMinute?: number;
     preamble: string[];
     warmup: string[];
@@ -60,7 +59,7 @@ export function emptyRuntimeState(nextActIndex = 0): SquareRuntimeState {
 
 const ACTIVITY_KIND_CHECK = "kind IN ('join','done','say','read','listen','ignore','unlisten')";
 /** Square owns activity, audience, participant, and read-state facts. Format13 framing
- * retains the historical reach column and index; current landing never uses them. */
+ * retains the unused historical hard_cap and reach columns and the reach index. */
 export const AGORA_SCHEMA_SQL = `CREATE TABLE square_meta (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   next_act_index INTEGER NOT NULL CHECK (next_act_index BETWEEN 0 AND 9007199254740991),
@@ -130,15 +129,15 @@ CREATE TABLE catch_leases (
   recipient_key_json TEXT PRIMARY KEY NOT NULL, generation_json TEXT NOT NULL,
   lease_json TEXT NOT NULL CHECK (json_valid(lease_json))
 ) WITHOUT ROWID;`;
-export interface AgoraConfig { readonly hardCap?: number | null; readonly throttlePerMinute?: number; readonly preamble?: readonly string[]; readonly warmup?: readonly string[] }
+export interface AgoraConfig { readonly throttlePerMinute?: number; readonly preamble?: readonly string[]; readonly warmup?: readonly string[] }
 /** Frozen Format12 framing shared with the accepted Format12 offline edge. */
 export const FORMAT12_SQUARE_SQL = [STORAGE_META_SQL, FORMAT12_PRODUCER_SQL, AGORA_SCHEMA_SQL].join('\n');
 /** The only current framing: Format12 plus the two Format13 producer declarations. */
 export const FORMAT13_SQUARE_SQL = [FORMAT12_SQUARE_SQL, FORMAT13_ADDITIONS_SQL].join('\n');
 function initializeAgoraSqlite(db: DatabaseSync, configuration: AgoraConfig = {}): void {
     db.exec(AGORA_SCHEMA_SQL);
-    db.prepare('INSERT INTO square_meta(id,next_act_index,hard_cap,throttle_per_minute,preamble_json,warmup_json) VALUES(1,0,?,?,?,?)')
-        .run(configuration.hardCap ?? null, configuration.throttlePerMinute ?? null, JSON.stringify(configuration.preamble ?? []), JSON.stringify(configuration.warmup ?? []));
+    db.prepare('INSERT INTO square_meta(id,next_act_index,hard_cap,throttle_per_minute,preamble_json,warmup_json) VALUES(1,0,NULL,?,?,?)')
+        .run(configuration.throttlePerMinute ?? null, JSON.stringify(configuration.preamble ?? []), JSON.stringify(configuration.warmup ?? []));
 }
 function resetAgoraSqlite(db: DatabaseSync): void {
     for (const table of ['catch_leases', 'caught_activity', 'participant_seats', 'landed_audience', 'attention', 'participants', 'activities', 'square_meta']) db.exec(`DROP TABLE ${table}`);
@@ -251,12 +250,12 @@ export function validateWatchLease(value: unknown): WatchLease {
     return value as WatchLease;
 }
 function readSquareHeader(db: DatabaseSync): SquareHeader {
-    const rows = db.prepare('SELECT m.*, (SELECT COALESCE(MAX(act_index),-1) FROM activities) AS last_act_index FROM square_meta m').all() as Row[];
+    const rows = db.prepare('SELECT id, next_act_index, throttle_per_minute, preamble_json, warmup_json, (SELECT COALESCE(MAX(act_index),-1) FROM activities) AS last_act_index FROM square_meta').all() as Row[];
     requireFact(rows.length === 1 && rows[0].id === 1, 'header row is malformed.');
     const r = rows[0], nextActIndex = integer(r.next_act_index), lastActIndex = integer(r.last_act_index, -1);
     requireFact(nextActIndex > lastActIndex, 'nextActIndex is behind the activity history.');
     return immutable({ revision: readStorageRevision(db), deliveryRevision: readStorageRevision(db, true), nextActIndex, lastActIndex,
-        hardCap: r.hard_cap === null ? null : integer(r.hard_cap, 1), ...(r.throttle_per_minute === null ? {} : { throttlePerMinute: integer(r.throttle_per_minute, 1) }),
+        ...(r.throttle_per_minute === null ? {} : { throttlePerMinute: integer(r.throttle_per_minute, 1) }),
         preamble: strings(json(r.preamble_json)), warmup: strings(json(r.warmup_json)) });
 }
 interface Selection { sql: string; args: SQLInputValue[]; }
@@ -539,7 +538,6 @@ export function createSqliteDriver(db: DatabaseSync): SqliteDriver {
 export function initializeSqlite(db: DatabaseSync, state: SquareState, revision: number): void {
     integer(revision);
     integer(state.runtime.nextActIndex);
-    if (state.hardCap !== null) integer(state.hardCap, 1);
     if (state.throttlePerMinute !== undefined) integer(state.throttlePerMinute, 1);
     initializeStorageMeta(db, revision);
     db.exec(FORMAT13_ADDITIONS_SQL);
@@ -580,7 +578,7 @@ export function exportSqliteState(db: DatabaseSync): SquareState {
         Object.defineProperty(leases, decoded(row.name_json, true), { value: validateWatchLease(json(row.lease_json)), enumerable: true });
     }
     return {
-        hardCap: h.hardCap, ...(h.throttlePerMinute === undefined ? {} : { throttlePerMinute: h.throttlePerMinute }), preamble: [...h.preamble], warmup: [...h.warmup],
+        ...(h.throttlePerMinute === undefined ? {} : { throttlePerMinute: h.throttlePerMinute }), preamble: [...h.preamble], warmup: [...h.warmup],
         acts: (db.prepare('SELECT * FROM activities ORDER BY act_index').all() as Row[]).map(activity),
         runtime: { nextActIndex: h.nextActIndex, observations, leases }
     };

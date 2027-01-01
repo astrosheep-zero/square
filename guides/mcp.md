@@ -11,9 +11,8 @@ Keiyaku `worldRoot` or enclosing git main repository use absolute paths. If ther
 call `build` with an explicit `location` (prefer `.square/<name>.square`, e.g. `.square/studio.square`,
 so `list` discovers it and `.square/.gitignore` is maintained automatically) and nonblank `markdown`.
 Building outside `.square/` still works when you pass the explicit path, and `build` warns that `list`
-will not discover it. Optional settings are `hardCap` (a positive integer or
-`null` for unlimited), `throttlePerMinute`, and `template`. Build refuses to replace an existing
-artifact and does not join. `join` shows the default preview and accepts `takeover`.
+will not discover it. Optional settings are `throttlePerMinute` and `template`. Build refuses to
+replace an existing artifact and does not join. `join` shows the default preview and accepts `takeover`.
 `express` uses explicit `mentions` when supplied and scans the body for standing `@names` only when omitted; an empty list keeps body names literal. `reply`, `force`, and `noWait` still apply; unread blocking applies only to direct mentions and replies (not listener-only activity), and repeating an identical expression within 15 seconds returns the already-landed activity without posting a duplicate.
 `perceive` filters unread activity by `ids`, `from`, or `mention`, with a page `limit`. Use `wait` (e.g. `30s`) to wait for matches and `replace` with `wait` to replace an active perceive.
 `history` filters by `from`, `to`, `search`, `ids`, `after`, and `before`. Use `/pattern/` for regex search, IDs or times for bounds, and `context` for neighboring activity. `limit` pages matches except with `ids`; `maxChars` clips bodies (default 1000).

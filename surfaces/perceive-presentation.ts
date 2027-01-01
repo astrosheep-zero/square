@@ -5,7 +5,7 @@ import type { ParticipantSummary, PerceiveOptions, PerceiveResult, StatusResult 
 import { style } from './tty-style.js';
 import { renderPresenceLines, renderAmbientEventFacts, withPathOutput } from './presentation.js';
 
-type WatchStatus = 'idle' | 'drained' | 'quorum' | 'capped';
+type WatchStatus = 'idle' | 'drained' | 'quorum';
 
 interface WatchStatusOptions {
   name: string;
@@ -14,8 +14,6 @@ interface WatchStatusOptions {
   presence?: { participants: readonly ParticipantSummary[]; now: number };
   showPerceiveHint?: boolean;
   drainedNote?: string;
-  ownActivityCount?: number;
-  hardCap?: number | null;
 }
 
 export function renderWatchAlreadyActive({ name }: { name: string }): string {
@@ -58,12 +56,6 @@ export function renderWatchStatus(opts: WatchStatusOptions): string {
     }
     case 'quorum':
       return [`${style('release', '✓')} everyone else has left — the square is yours alone`, '· use done to step out'].join('\n');
-    case 'capped': {
-      const spoken = opts.hardCap === undefined || opts.hardCap === null
-        ? ''
-        : ` — ${opts.ownActivityCount ?? 0}/${opts.hardCap} spoken`;
-      return [`${style('blocked', '✕')} you’ve reached your speaking cap${spoken}`, '· use done to step out'].join('\n');
-    }
   }
 }
 
@@ -91,7 +83,6 @@ export function renderPerceiveOutcome(
   const terminal = stop === undefined ? '' : renderWatchStatus({
     name, status: stop, presence: host, showPerceiveHint: needsPerceive,
     drainedNote: stop === 'drained' ? alreadyPerceived : undefined,
-    ownActivityCount: data.ownActivityCount, hardCap: data.hardCap,
     ...(stop === 'idle' && options.wait !== undefined ? { idleMs: parseDurationMs(options.wait) } : {}),
   });
   const fallback = stop === undefined && needsPerceive && data.remaining === 0

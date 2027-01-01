@@ -157,7 +157,7 @@ test('list orders depth and cursor paging, then reports a bounded uncertain walk
   const build = async (relative, markdown, mtimeSec) => {
     const file = path.join(cwd, relative);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const square = await Square.build({ path: file, markdown, hardCap: 3 });
+    const square = await Square.build({ path: file, markdown });
     await square.close();
     if (mtimeSec !== undefined) fs.utimesSync(file, mtimeSec, mtimeSec);
   };
@@ -201,7 +201,7 @@ test('list orders depth and cursor paging, then reports a bounded uncertain walk
   const squareDir = path.join(root, '.square');
   for (const name of ['a-left.square', 'b-right.square']) {
     const file = path.join(squareDir, name);
-    const square = await Square.build({ path: file, markdown: name, hardCap: 3 });
+    const square = await Square.build({ path: file, markdown: name });
     await square.close();
     fs.utimesSync(file, 1_700_000_000, 1_700_000_000);
   }
@@ -227,7 +227,7 @@ test('history names a historical read only when IDs are supplied', async (t) => 
     const alice = (await square.join('Alice', { owner: body })).participant;
     await alice.express('first public activity', { force: true });
     await alice.express('second public activity', { force: true });
-  }, { hardCap: 100 });
+  });
   t.after(() => fs.rmSync(path.dirname(file), { recursive: true, force: true }));
 
   const state = (await readSquareSnapshot(file)).state;

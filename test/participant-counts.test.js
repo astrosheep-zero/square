@@ -5,9 +5,9 @@ import { createArtifactPort } from '../dist/artifact/artifact.js';
 import { observePerceiveSelection, selectPerceivePage } from '../dist/core/perceive-decisions.js';
 import { inSquareCount, terminalStatusFor, watchTerminalStatus } from '../dist/core/runtime.js';
 
-function fixture(t, hardCap = null, acts = []) {
+function fixture(t, acts = []) {
   const cell = createArtifactPort(':memory:', {
-    hardCap, preamble: [], warmup: [], acts,
+    preamble: [], warmup: [], acts,
     runtime: { nextActIndex: acts.length, observations: {}, leases: {} },
   });
   t.after(() => cell.close());
@@ -50,8 +50,8 @@ test('participant counts are immutable, transaction-scoped facts with read-your-
   assert.deepEqual((await cell.read((facts) => facts.participantCounts())).value, counts.at(-1));
 });
 
-test('perceive and terminal summaries use aggregate facts and preserve all-known-peer quorum and cap precedence', async (t) => {
-  const cell = fixture(t, 1, [{ kind: 'say', actor: 'Ghost', body: 'known', at: 0, index: 0 }]);
+test('perceive and terminal summaries use aggregate facts and preserve all-known-peer quorum', async (t) => {
+  const cell = fixture(t, [{ kind: 'say', actor: 'Ghost', body: 'known', at: 0, index: 0 }]);
   const aliceSeat = await establishSeat(cell, 'Alice', 0);
   const bobSeat = await establishSeat(cell, 'Bob', 1);
   await cell.transactAs({ kind: 'participant', seat: aliceSeat }, facts => facts.land({ kind: 'done', actor: 'Alice', at: 3 }));
@@ -75,19 +75,14 @@ test('perceive and terminal summaries use aggregate facts and preserve all-known
   await cell.transactAs({ kind: 'participant', seat: ghostSeat }, facts => facts.land({ kind: 'done', actor: 'Ghost', at: 4 }));
   assert.equal((await summary()).terminalStatus, 'quorum');
   assert.equal((await cell.read((facts) => watchTerminalStatus(wrap(facts), 'Missing'))).value, undefined);
-  await cell.transactAs({ kind: 'participant', seat: bobSeat }, facts => facts.land({ kind: 'say', actor: 'Bob', at: 5, body: 'at cap' }));
-  assert.equal((await cell.read((facts) => watchTerminalStatus({
-    ...wrap(facts),
-    participantCounts() { assert.fail('a capped watcher needs no aggregate read'); },
-  }, 'BOB'))).value, 'capped');
-  assert.equal((await summary()).terminalStatus, 'capped', 'cap takes precedence over quorum');
+  assert.equal((await cell.read(facts => watchTerminalStatus(wrap(facts), 'Bob'))).value, 'quorum');
 
   await cell.transactAs({ kind: 'participant', seat: bobSeat }, facts => facts.land({ kind: 'done', actor: 'Bob', at: 6 }));
   await cell.read((facts) => {
     const counts = facts.participantCounts(), current = facts.participant('Bob');
-    assert.equal(terminalStatusFor(current, null, counts), 'quorum', 'a done caller is subtracted from done peers');
+    assert.equal(terminalStatusFor(current, counts), 'quorum', 'a done caller is subtracted from done peers');
     assert.equal(watchTerminalStatus(wrap(facts), 'Missing'), 'quorum', 'a missing caller excludes no known peer');
-    assert.equal(terminalStatusFor(undefined, null, { known: 0, joined: 0, done: 0 }), undefined);
-    assert.equal(terminalStatusFor(current, null, { known: 1, joined: 0, done: 1 }), undefined, 'quorum needs a peer');
+    assert.equal(terminalStatusFor(undefined, { known: 0, joined: 0, done: 0 }), undefined);
+    assert.equal(terminalStatusFor(current, { known: 1, joined: 0, done: 1 }), undefined, 'quorum needs a peer');
   });
 });

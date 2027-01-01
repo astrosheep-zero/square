@@ -142,7 +142,7 @@ test('behind keeps the draft and offers perceive before a deliberate force', asy
 });
 
 test('only admission rejection proves a failed express unsent; post-commit failure never suggests sending again', async t => {
-  const artifact = createArtifactPort(':memory:', { hardCap: null, preamble: [], warmup: [], acts: [], runtime: { nextActIndex: 0, observations: {}, leases: {} } });
+  const artifact = createArtifactPort(':memory:', { preamble: [], warmup: [], acts: [], runtime: { nextActIndex: 0, observations: {}, leases: {} } });
   t.after(() => artifact.close());
   const square = await resourceWithArtifact(t, artifact);
   const alice = (await square.join('Alice', { owner: ':' })).participant;

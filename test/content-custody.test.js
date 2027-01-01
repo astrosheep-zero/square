@@ -16,7 +16,7 @@ async function setup(t) {
   // The card header must keep the square path distinct from reserved markup.
   const location = path.join(root, 'world & <square-design>.square');
   const ledgerLocation = path.join(root, 'ledger.sqlite');
-  await createSquareFile(location, { hardCap: null, preamble: [], warmup: [], acts: [], runtime: { nextActIndex: 0, observations: {}, leases: {} } });
+  await createSquareFile(location, { preamble: [], warmup: [], acts: [], runtime: { nextActIndex: 0, observations: {}, leases: {} } });
   const square = await Square.at({ path: location, ledgerLocation });
   const ledger = await DeliveryLedger.open({ location: ledgerLocation });
   t.after(async () => { await square.close(); await ledger.close(); await fs.rm(root, { recursive: true, force: true }); });

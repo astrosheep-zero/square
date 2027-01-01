@@ -1,6 +1,6 @@
 // Shared scenes and next steps for settled operations.
 import path from 'node:path';
-import { formatHardCap, sameName } from '../core/model.js';
+import { sameName } from '../core/model.js';
 import { EMPTY_LIST_HINT, EXPRESS_NO_AUDIENCE_HINT } from '../core/hints.js';
 import { truncateChars } from '../core/neutral.js';
 import { HISTORY_DEFAULT_MAX_CHARS } from '../core/observations.js';
@@ -107,12 +107,11 @@ export function renderExpression(data: ExpressResult): string {
     ...(context.remaining === 0 ? [] : [`· ${context.remaining} more unread activities`]),
     '· perceive to take in unread activity',
   ].join('\n');
-  const capCount = data.hardCap === null ? '' : ` · ${data.ownActivityCount}/${data.hardCap}`;
   const confirmation = data.deduplicated
-    ? `○ already landed — ${activity.id}${style('dim', ` · not sent again${capCount}`)}`
+    ? `○ already landed — ${activity.id}${style('dim', ` · not sent again`)}`
     : `● ${activity.mentions.length > 0
       ? `you walk over to ${activity.mentions.map((target) => participantIdentity(target)).join(', ')}`
-      : activity.metadata !== undefined && (activity.body ?? '').trim() === '' ? 'structured activity lands' : isGestureOnly(activity.body ?? '') ? 'your gesture lands' : 'your words land'} — ${activity.id}${style('dim', capCount)}`;
+      : activity.metadata !== undefined && (activity.body ?? '').trim() === '' ? 'structured activity lands' : isGestureOnly(activity.body ?? '') ? 'your gesture lands' : 'your words land'} — ${activity.id}`;
   const notReached = [...(data.unmatchedMentions ?? []), ...(data.replyAuthorNotHere === undefined ? [] : [data.replyAuthorNotHere])]
     .filter((name, index, names) => names.findIndex((other) => sameName(name, other)) === index);
   const reachNotice = notReached.map(name => `\n⚠ ${participantIdentity(name)} is not in this square.`).join('');
@@ -161,7 +160,6 @@ export function renderStatusResult(squarePath: string, data: StatusResult): stri
     }
     if (lingering > 0) people.push(`  ○ … ${lingering} lingering`);
   }
-  const cap = data.hardCap === null ? 'unlimited' : `${data.hardCap} each`;
   const visible = data.latestActivity === undefined
     ? undefined
     : renderAmbientEventFacts(data.latestActivity, {
@@ -190,7 +188,6 @@ export function renderStatusResult(squarePath: string, data: StatusResult): stri
     ...(away.length > 0 ? [`${away.length} away`] : []),
     ...(lingering > 0 ? [`${lingering} lingering`] : []),
     `${data.participants.filter((participant) => participant.presence === 'done').length} done`,
-    `cap ${cap}`,
     `throttle ${data.throttlePerMinute === undefined ? 'none' : `${data.throttlePerMinute}/min`}`,
   ].join(' · ');
   const output = [
@@ -246,7 +243,7 @@ export interface FailureReport {
 }
 
 export function isExpressGate(code: string): boolean {
-  return code === 'behind' || code === 'capped' || code === 'throttled';
+  return code === 'behind' || code === 'throttled';
 }
 
 export function renderFailureLines(
@@ -259,10 +256,6 @@ export function renderFailureLines(
     ...renderUnreadSummary(facts?.activitySummaries ?? []), ...draft,
     '· perceive to take it in, then express again (or express with force to send now)',
   ];
-  if (code === 'capped') {
-    const count = facts?.spoken !== undefined && facts.hardCap !== undefined ? ` — ${facts.spoken}/${facts.hardCap} spoken` : '';
-    return [`✕ you’ve reached your speaking cap${count}`, ...draft, '· your words stay unsent; use done to step out'];
-  }
   if (code === 'throttled') return [
     '✕ the square is packed — shoulder to shoulder', `  · a lull opens in ${formatDuration(facts?.retryAfterMs ?? 1)}`, ...draft,
   ];
@@ -288,9 +281,8 @@ export function renderFailureLines(
   return lines;
 }
 
-export const renderBuildResult: OperationBinding['text']['build'] = ({ location, hardCap, throttlePerMinute, discoverable, hint }) => [
+export const renderBuildResult: OperationBinding['text']['build'] = ({ location, throttlePerMinute, discoverable, hint }) => [
   style('dim', `· ${location} — 0 in the square`), '', '· the square stands ready',
-  `  · cap ${hardCap === null ? 'unlimited' : formatHardCap(hardCap)}`,
   ...(throttlePerMinute === undefined ? [] : [`  · throttle ${throttlePerMinute}/min`]),
   ...(discoverable ? [] : ['', `⚠ built outside .square/ — list will not discover it; pass ${location} explicitly`]),
   ...(hint === undefined ? [] : ['', style('dim', `· ${hint}`)]),

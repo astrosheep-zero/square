@@ -82,7 +82,7 @@ test('an edge during a shared read is rechecked, including a waiter arriving aft
 
 test('an unavailable watcher recovers a real commit through the fallback interval', async (t) => {
   const file = fixture(t);
-  await writeSquareFile(file, await prepareSquareBuild({ force: true, hardCap: null }, 'fallback'));
+  await writeSquareFile(file, await prepareSquareBuild({ force: true }, 'fallback'));
   t.mock.timers.enable({ apis: ['setInterval'] });
   t.mock.method(fs, 'watch', () => { throw Object.assign(new Error('no watcher capacity'), { code: 'ENOSPC' }); });
   const observer = await observeSquareRevision(file);
@@ -116,7 +116,7 @@ test('a missing revision stays quiet, then appears and disappears on real filesy
   const observer = await observeSquareRevision(file);
   t.after(() => observer.close());
   const appeared = observer.changed(null, 4_000);
-  await writeSquareFile(file, await prepareSquareBuild({ force: true, hardCap: null }, 'returned'));
+  await writeSquareFile(file, await prepareSquareBuild({ force: true }, 'returned'));
   watcher.callbacks.at(-1)('rename', path.basename(file));
   assert.equal(await appeared, true);
   assert.equal(await observer.read(), 0);

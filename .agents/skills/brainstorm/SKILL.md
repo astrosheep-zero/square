@@ -19,8 +19,6 @@ square build \
   < topic.md
 ```
 
-The default cap is unlimited. Add `--cap <N>` only when each participant needs a firm activity boundary; `--cap unlimited` is the explicit spelling of the default.
-
 Add `--throttle <M>` only when the square needs pacing. `M` means at most `M` public activities may land across the whole square during any rolling 60-second window. It applies to participant activity, not join/done/hold/resume/status/history. When the square is at the limit, an `express` command blocks until the next opening; omit `--throttle` for unconstrained agent-only squares. Add `--force` only when intentionally replacing an existing square artifact.
 
 Check it:
@@ -85,7 +83,7 @@ square --location <square> status
 
 History shows one result in full and previews multiple results. `--full` shows every original body.
 
-`history` reads the archive without advancing participant presence. `status` shows active/done participants, activity counts, cap/throttle, hold state, and latest ambient activity.
+`history` reads the archive without advancing participant presence. `status` shows active/done participants, activity counts, throttle, hold state, and latest ambient activity.
 
 ## Human Direction
 

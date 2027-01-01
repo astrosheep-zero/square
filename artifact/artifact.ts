@@ -41,9 +41,6 @@ function synchronous(value: unknown): void {
 }
 /** All build paths share configuration validation and lazy guide preparation. */
 export function prepareSquareBuild(options: Omit<BuildOptions, 'force'>, snippet: string): SquareState {
-    if (options.hardCap !== undefined && options.hardCap !== null
-        && (!Number.isSafeInteger(options.hardCap) || options.hardCap < 1))
-        throw new SquareError('invalid_args', 'hardCap must be a positive integer or null');
     if (options.throttlePerMinute !== undefined
         && (!Number.isSafeInteger(options.throttlePerMinute) || options.throttlePerMinute < 1))
         throw new SquareError('invalid_args', 'throttlePerMinute must be a positive integer');
@@ -51,7 +48,6 @@ export function prepareSquareBuild(options: Omit<BuildOptions, 'force'>, snippet
     if (options.template !== undefined)
         guides.push(readGuide(options.template));
     return {
-        hardCap: options.hardCap ?? null,
         ...(options.throttlePerMinute === undefined ? {} : { throttlePerMinute: options.throttlePerMinute }),
         preamble: normalizedLines(snippet), warmup: normalizedLines(guides.join('\n\n')),
         acts: [], runtime: emptyRuntimeState(),

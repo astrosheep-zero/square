@@ -1,18 +1,18 @@
-import { type BuildOptions, type HardCap } from '../core/model.js';
+import type { BuildOptions } from '../core/model.js';
 import { buildShape } from '../core/operation-inputs.js';
 import { buildSquare } from '../surfaces/operations.js';
 import { renderBuildResult } from '../surfaces/operation-presentation.js';
 import * as api from '../api/square-api.js';
-import { type CommandSpec, squareInput, fail, isFlagShaped, parseHardCap, parsePositiveInteger, readStdin, requireValue, usage } from './context.js';
+import { type CommandSpec, squareInput, fail, isFlagShaped, parsePositiveInteger, readStdin, requireValue, usage } from './context.js';
 
 interface BuildIntent {
-  options: BuildOptions & { hardCap: HardCap };
+  options: BuildOptions;
   markdown?: string;
 }
 
 export const buildCommand: CommandSpec<BuildIntent, string> = {
   parse(argv, context) {
-    const options: BuildIntent['options'] = { force: false, hardCap: null };
+    const options: BuildOptions = { force: false };
     let markdown: string | undefined;
     let literal = false;
     for (let index = 0; index < argv.length; index++) {
@@ -20,11 +20,6 @@ export const buildCommand: CommandSpec<BuildIntent, string> = {
       switch (literal ? undefined : flag) {
         case '--':
           literal = true;
-          break;
-        case '--cap':
-        case '--hard-cap':
-          options.hardCap = parseHardCap(requireValue(argv, index, flag), flag);
-          index += 1;
           break;
         case '--template':
           options.template = requireValue(argv, index, flag);

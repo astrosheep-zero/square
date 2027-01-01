@@ -12,7 +12,7 @@ import { DeliveryLedger } from '../dist/ledger/delivery-ledger.js';
 import { decideAct, unreadActivitySummaries } from '../dist/core/decisions.js';
 import { recoveryObservation } from '../dist/core/observations.js';
 import { DUPLICATE_EXPRESS_WINDOW_MS, UNREAD_BLOCK_GRACE_MS } from '../dist/core/runtime.js';
-import { renderExpression, renderFailureLines } from '../dist/surfaces/operation-presentation.js';
+import { renderFailureLines } from '../dist/surfaces/operation-presentation.js';
 import { createSquareMcpServer } from '../dist/surfaces/mcp.js';
 import squarePiExtension from '../plugins/pi/square-pi.js';
 import { persistSquare, run, withName } from './square-cli-helpers.js';
@@ -155,7 +155,7 @@ test('historical Format13 bell route does not trigger the express unread block g
 
 test('short-window duplicate suppression deduplicates identical express across payload fields, clock boundaries, and force', async (t) => {
   const clock = clockAt(10_000);
-  const square = Square.inMemory({ markdown: 'dedup', hardCap: 10, clock: clock.now });
+  const square = Square.inMemory({ markdown: 'dedup', clock: clock.now });
   t.after(() => square.close());
   const alice = (await square.join('Alice', { owner: 'test:alice' })).participant;
   const bob = (await square.join('Bob', { owner: 'test:bob' })).participant;
@@ -288,7 +288,7 @@ test('duplicate suppression distinguishes body, mentions, reply, metadata, inter
   assert.notEqual(afterRejoin.activity.id, a2.activity.id);
 });
 
-test('duplicate suppression precedes hardCap and throttlePerMinute and prevents duplicate delivery under concurrency', async (t) => {
+test('duplicate suppression precedes throttling and prevents duplicate delivery under concurrency', async (t) => {
   const clock = clockAt(100_000);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'square-dedup-delivery-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -297,7 +297,6 @@ test('duplicate suppression precedes hardCap and throttlePerMinute and prevents 
   const square = await Square.build({
     path: squarePath,
     markdown: 'limits',
-    hardCap: 1,
     throttlePerMinute: 1,
     ledgerLocation,
     clock: clock.now,
@@ -307,7 +306,7 @@ test('duplicate suppression precedes hardCap and throttlePerMinute and prevents 
   const alice = (await square.join('Alice', { owner: 'test:alice' })).participant;
   const bob = (await square.join('Bob', { owner: 'test:bob' })).participant;
 
-  // Concurrent identical calls: only one lands, one deduplicates, neither hits cap/throttle, and Bob gets only one card.
+  // Concurrent identical calls: only one lands, one deduplicates, neither is throttled, and Bob gets only one card.
   const results = await Promise.all([
     alice.express('once only @Bob', { mentions: ['Bob'], noWait: true }),
     alice.express('once only @Bob', { mentions: ['Bob'], noWait: true }),
@@ -319,14 +318,13 @@ test('duplicate suppression precedes hardCap and throttlePerMinute and prevents 
   const says = (await square.history({ limit: 100 })).activities.filter((a) => a.kind === 'say');
   assert.equal(says.length, 1);
 
-  // A subsequent retry within the window still deduplicates instead of failing with capped/throttled.
+  // A subsequent retry within the window still deduplicates instead of being throttled.
   clock.advance(5000);
   const retry = await alice.express('once only @Bob', { mentions: ['Bob'], noWait: true });
   assert.equal(retry.deduplicated, true);
   assert.equal(retry.activity.id, results[0].activity.id);
 
-  // A DIFFERENT expression still hits hardCap.
-  await assert.rejects(() => alice.express('different second say', { noWait: true }), { code: 'capped' });
+  await assert.rejects(() => alice.express('different second say', { noWait: true }), { code: 'throttled' });
 
   // Verify the delivery ledger has only one pending card for Bob, and Bob perceives only one activity.
   const ledger = await DeliveryLedger.open({ location: ledgerLocation, clock: clock.now });
@@ -337,16 +335,6 @@ test('duplicate suppression precedes hardCap and throttlePerMinute and prevents 
   const bobPerceived = await bob.perceive();
   assert.equal(bobPerceived.activities.length, 1);
   assert.equal(bobPerceived.activities[0].id, results[0].activity.id);
-
-  // Separate check for throttle precedence without hardCap.
-  const throttledSquare = Square.inMemory({ markdown: 'throttle', throttlePerMinute: 1, clock: clock.now });
-  t.after(() => throttledSquare.close());
-  const carol = (await throttledSquare.join('Carol', { owner: 'test:carol' })).participant;
-  const first = await carol.express('throttled once', { noWait: true });
-  const dup = await carol.express('throttled once', { noWait: true });
-  assert.equal(dup.deduplicated, true);
-  assert.equal(dup.activity.id, first.activity.id);
-  await assert.rejects(() => carol.express('different while throttled', { noWait: true }), { code: 'throttled' });
 });
 
 test('CLI, MCP, and Pi share narrowed unread guard and deduplicated express presentation', async (t) => {
@@ -356,7 +344,7 @@ test('CLI, MCP, and Pi share narrowed unread guard and deduplicated express pres
     const bob = (await square.join('Bob', { owner: 'test:bob-cli' })).participant;
     await alice.attention({ target: 'Bob', state: 'listen' });
     await bob.express('listen-only note from Bob');
-  }, { hardCap: 5, clock: () => now });
+  }, { clock: () => now });
 
   // CLI: > 90s after listen-only note, Alice can express without --force.
   const t1 = String(1000 + UNREAD_BLOCK_GRACE_MS + 10_000);
@@ -369,7 +357,7 @@ test('CLI, MCP, and Pi share narrowed unread guard and deduplicated express pres
   const t2 = String(Number(t1) + 5000);
   const dupCli = run(withName(file, 'Alice', ['express', 'cli message']), { env: { SQUARE_NOW_MS: t2 } });
   assert.equal(dupCli.status, 0, dupCli.stdout + dupCli.stderr);
-  assert.match(dupCli.stdout, new RegExp(`○ already landed — ${landedId} · not sent again · 1/5`));
+  assert.match(dupCli.stdout, new RegExp(`○ already landed — ${landedId} · not sent again`));
   assert.doesNotMatch(dupCli.stdout + dupCli.stderr, /draft kept/);
 
   // MCP: shares the exact same deduplicated presentation and narrowed unread guard.
@@ -384,7 +372,7 @@ test('CLI, MCP, and Pi share narrowed unread guard and deduplicated express pres
 
   const dupMcp = await client.callTool({ name: 'express', arguments: { location: file, as: 'Alice', body: 'cli message' } });
   assert.equal(dupMcp.isError, undefined);
-  assert.match(dupMcp.content[0].text, new RegExp(`○ already landed — ${landedId} · not sent again · 1/5`));
+  assert.match(dupMcp.content[0].text, new RegExp(`○ already landed — ${landedId} · not sent again`));
 
   // Verify only one say from Alice landed in history.
   const square = await Square.at({ path: file });
@@ -403,19 +391,7 @@ test('CLI, MCP, and Pi share narrowed unread guard and deduplicated express pres
   const piId = /act\/\d+/.exec(piFirst.content[0].text)[0];
   const piDup = await tools.get('square_express').execute('exp-2', { location: file, as: 'PiUser', body: 'pi message' }, undefined, undefined, piCtx);
   assert.equal(piDup.isError, undefined, piDup.content[0].text);
-  assert.match(piDup.content[0].text, new RegExp(`○ already landed — ${piId} · not sent again · 1/5`));
+  assert.match(piDup.content[0].text, new RegExp(`○ already landed — ${piId} · not sent again`));
   const piSays = (await square.history({ from: ['PiUser'], limit: 100 })).activities.filter((a) => a.kind === 'say');
   assert.equal(piSays.length, 1);
-
-  // Verify renderExpression directly for deduplicated result without hardCap.
-  const rendered = renderExpression({
-    activity: aliceSays[0],
-    deduplicated: true,
-    location: file,
-    standingCount: 3,
-    ownActivityCount: 1,
-    hardCap: null,
-    context: { activities: [], remaining: 0 },
-  });
-  assert.match(rendered, new RegExp(`○ already landed — ${landedId} · not sent again$`, 'm'));
 });

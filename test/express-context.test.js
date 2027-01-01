@@ -5,7 +5,7 @@ import { renderExpression } from '../dist/surfaces/operation-presentation.js';
 
 test('express previews only five latest unseen activities, keeps Unicode intact, and never consumes', async t => {
   const body = "test" + ":" + ('context');
-  const square = Square.inMemory({ markdown: '', hardCap: 20 });
+  const square = Square.inMemory({ markdown: '' });
   t.after(() => square.close());
   const alice = (await square.join('Alice', { owner: body })).participant;
   const bob = (await square.join('Bob', { owner: body })).participant;
@@ -31,7 +31,6 @@ test('express previews only five latest unseen activities, keeps Unicode intact,
   assert.deepEqual(hydrated, [ids[6], ids[7], ids[8], ids[9], ids[11]].map(id => [Number(id.slice(4)), true]));
   assert.equal(sent.standingCount, 2);
   assert.equal(sent.ownActivityCount, 1);
-  assert.equal(sent.hardCap, 20);
   assert.deepEqual(context.activities.map(item => item.id), [ids[6], ids[7], ids[8], ids[9], ids[11]]);
   assert.equal(context.remaining, 6);
   assert.ok(context.activities.every(item => Array.from(item.preview).length === 400 && item.truncated));

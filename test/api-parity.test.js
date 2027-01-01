@@ -69,11 +69,11 @@ test('perceive resolves caller and filters in one typed failure', async (t) => {
 test('join returns the entry scene and perception-aware activity with its receipt', async t => {
   const square = await memory(t);
   const { participant: alice } = await square.join('Alice', { owner });
-  const spoken = await alice.express('for other ears');
+  const sent = await alice.express('for other ears');
   const joined = await square.join('Bob', { owner });
   assert.equal(joined.standingCount, 2);
   assert.equal(joined.entry.joinContext, 'archive');
-  assert.deepEqual(joined.entry.recentActivities.map(({ id, perception }) => [id, perception]), [[spoken.activity.id, 'presence']]);
+  assert.deepEqual(joined.entry.recentActivities.map(({ id, perception }) => [id, perception]), [[sent.activity.id, 'presence']]);
   const again = await square.join('Bob', { owner });
   assert.equal(again.kind, 'reconnected');
   assert.equal(again.activity, null);

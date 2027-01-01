@@ -128,7 +128,6 @@ export async function buildSquare(api: OperationBinding['api'], input: SquareBui
     // These settings were validated and committed by build. No status read is needed.
     return {
       location: square.location,
-      hardCap: input.hardCap ?? null,
       throttlePerMinute: input.throttlePerMinute,
       discoverable: enclosingSquareDir(square.location) !== undefined,
       hint: BUILD_HINT,
@@ -200,10 +199,10 @@ export const OPERATIONS: readonly Operation[] = [
   }),
   // The dedicated CLI build keeps stdin and CLI-only --force.
   operation('build', 'Create a new square from Markdown without joining or replacing anything. Prefer .square/<name>.square so list discovers it.', buildShape,
-  { group: 'host', projections: [] }, async (binding, { location, markdown, hardCap, throttlePerMinute, template }, control) =>
+  { group: 'host', projections: [] }, async (binding, { location, markdown, throttlePerMinute, template }, control) =>
     binding.text.build(await buildSquare(binding.api, {
       cwd: binding.cwd, path: location, ledgerLocation: binding.ledgerLocation, clock: binding.clock,
-      markdown, hardCap, throttlePerMinute, template,
+      markdown, throttlePerMinute, template,
     }, control))),
   operation('join', 'Step into the square under your name and see what was said most recently.', joinShape,
   { as: requiredParticipant }, (binding, { as, location, ...options }, control) =>
@@ -245,7 +244,7 @@ export const OPERATIONS: readonly Operation[] = [
             binding.progress?.(binding.text.perceiveProgress(progress.replaced));
         },
       });
-      binding.exit?.(result.reason === 'already-active' || result.reason === 'capped' ? 1 : 0);
+      binding.exit?.(result.reason === 'already-active' ? 1 : 0);
       const host = await square.status({}, control).catch(() => undefined);
       return binding.text.perceive(result, options, host);
     })),

@@ -4,9 +4,9 @@ import { createArtifactPort } from '../dist/artifact/artifact.js';
 import { resourceWithArtifact } from './fixtures/resource-with-artifact.js';
 
 const bodyFor = name => ("test" + ":" + (name.toLowerCase()));
-async function fixture(t, extra = [], hardCap = null) {
+async function fixture(t, extra = []) {
   const cell = createArtifactPort(':memory:', {
-    hardCap, preamble: [], warmup: ['test'], acts: [],
+    preamble: [], warmup: ['test'], acts: [],
     runtime: { nextActIndex: 0, observations: {}, leases: {} },
   });
   t.after(() => cell.close());
@@ -36,13 +36,13 @@ test('an empty filtered perceive returns its snapshot without bodies, a writer, 
     { kind: 'join', actor: 'Cara', at: 2 },
     { kind: 'say', actor: 'Cara', at: 3, body: 'still pending', mentions: ['Bob'] },
     { kind: 'say', actor: 'Bob', at: 4, body: 'own activity' },
-  ], 1);
+  ]);
   const revision = await cell.revision();
   artifact.read = (select, signal) => cell.read(facts => select(withoutBodies(facts)), signal);
   artifact.transactAs = noParticipantWriter(cell);
   const { location: _location, ...result } = await bob.perceive({ from: ['Alice'], mention: true, limit: 1 });
-  assert.deepEqual(result, { activities: [], remaining: 0, reason: 'capped', participant: 'Bob',
-    standingCount: 3, now: 100, ownActivityCount: 1, hardCap: 1 });
+  assert.deepEqual(result, { activities: [], remaining: 0, reason: 'drained', participant: 'Bob',
+    standingCount: 3, now: 100, ownActivityCount: 1 });
   assert.equal(await cell.revision(), revision);
   assert.equal((await cell.read(facts => facts.receipt('Bob', 3))).value, undefined);
 });

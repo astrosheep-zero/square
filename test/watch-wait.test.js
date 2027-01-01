@@ -12,7 +12,7 @@ async function fixture(t) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const file = path.join(root, 'SQUARE.square');
   const owner = `codex:${encodeURIComponent(`wait-${path.basename(root)}`)}`;
-  const square = await Square.build({ path: file, markdown: 'deadline wait', hardCap: null });
+  const square = await Square.build({ path: file, markdown: 'deadline wait' });
   try {
     await square.join('Host', { owner });
     await square.join('Bob', { owner });

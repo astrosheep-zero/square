@@ -42,7 +42,6 @@ export interface ExpressResult {
   readonly location: string;
   readonly standingCount: number;
   readonly ownActivityCount: number;
-  readonly hardCap: number | null;
   readonly context: ExpressContext;
 }
 export interface ListenerChangeResult {
@@ -89,7 +88,6 @@ export interface PerceiveResult {
   readonly standingCount: number;
   readonly now: number;
   readonly ownActivityCount: number;
-  readonly hardCap: number | null;
 }
 export interface Participant {
   readonly name: string;
@@ -164,14 +162,13 @@ export class SeatedParticipant implements Participant {
             const proposed = decideAct(facts, { name, body, force: options.force ?? false, metadata: options.metadata, now, mentions: options.mentions, reply });
             const decision = rejectUnsentActivity(() => {
               if (proposed.type === 'blocked') throw new SquareError('behind', `${participantIdentity(name)} has pending activity`, { activitySummaries: proposed.activitySummaries });
-              if (proposed.type === 'capped') throw new SquareError('capped', `${participantIdentity(name)} reached the activity cap`, { spoken: facts.participant(name)!.sayCount, ...(facts.header().hardCap == null ? {} : { hardCap: facts.header().hardCap! }) });
               if (proposed.type === 'throttled') throw new SquareError('throttled', `${name} is throttled`, { retryAfterMs: proposed.delayMs });
               return proposed;
             });
             const context = expressionContext(facts, name);
             if (decision.type === 'duplicate') {
               return { stored: decision.existing, deduplicated: true as const, standingCount: inSquareCount(facts),
-                ownActivityCount: facts.participant(name)!.sayCount, hardCap: facts.header().hardCap, context };
+                ownActivityCount: facts.participant(name)!.sayCount, context };
             }
             const priorHeads = facts.participant(name)!.sayCount === 0 ? [] : facts.activityHeads(
               { actors: [name], kinds: ['say'] },
@@ -210,7 +207,7 @@ export class SeatedParticipant implements Participant {
               recentCrowdMention, recentLongBody,
             });
             return { stored, standingCount: inSquareCount(facts),
-              ownActivityCount, hardCap: facts.header().hardCap, context,
+              ownActivityCount, context,
               ...(noAudience ? { noAudience: true as const } : {}),
               ...(hint === undefined ? {} : { hint }), ...(awayRecipients.length === 0 ? {} : { awayRecipients }),
               ...(decision.unmatchedMentions === undefined ? {} : { unmatchedMentions: decision.unmatchedMentions }),

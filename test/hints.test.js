@@ -6,7 +6,7 @@ import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
-import { Square, SquareError } from '../dist/index.js';
+import { Square } from '../dist/index.js';
 import {
   BUILD_HINT, EMPTY_LIST_HINT, EXPRESS_CROWD_MENTION_HINT, EXPRESS_LONG_BODY_HINT, EXPRESS_NO_AUDIENCE_HINT,
   EXPRESS_STYLE_HINTS, HINT_COOLDOWN_MS, JOIN_HINT, LISTEN_HINT, PERCEIVE_BASE_HINTS, PERCEIVE_CROWD_MENTION_HINT,
@@ -324,16 +324,15 @@ test('perceive hints: quiet on first ordinary message, crowd mention B + cooldow
   assert.equal((await dan.perceive()).hint, PERCEIVE_CROWD_MENTION_HINT);
 });
 
-test('boundary and error states (deduplicated, behind, throttled, capped, empty perceive) never attach B/C hints', async (t) => {
+test('boundary and error states (deduplicated, behind, throttled, empty perceive) never attach B/C hints', async (t) => {
   const clock = clockAt(500_000);
-  const square = Square.inMemory({ markdown: 'boundaries', hardCap: 1, throttlePerMinute: 1, clock: clock.now });
+  const square = Square.inMemory({ markdown: 'boundaries', throttlePerMinute: 1, clock: clock.now });
   t.after(() => square.close());
   const alice = (await square.join('Alice', { owner: 'test:alice' })).participant;
   const bob = (await square.join('Bob', { owner: 'test:bob' })).participant;
   await square.join('Cara', { owner: 'test:cara' });
   await square.join('Dan', { owner: 'test:dan' });
 
-  // Land crowd mention (hits cap 1).
   const first = await alice.express('crowd once', { mentions: ['Bob', 'Cara', 'Dan'] });
   assert.equal(first.hint, EXPRESS_CROWD_MENTION_HINT);
 
@@ -343,31 +342,19 @@ test('boundary and error states (deduplicated, behind, throttled, capped, empty 
   assert.equal(dup.hint, undefined);
   assert.equal(dup.noAudience, undefined);
 
-  // Capped refusal -> no B/C hint in rendered lines.
-  let cappedErr;
-  await assert.rejects(() => alice.express('another'), (err) => { cappedErr = err; return err instanceof SquareError && err.code === 'capped'; });
-  const cappedText = renderFailureLines(cappedErr).join('\n');
-  assert.equal(cappedText.includes(EXPRESS_CROWD_MENTION_HINT), false);
-
-  // Capped participant perceiving a crowd mention -> terminalStatus === 'capped' -> no B/C hint.
-  clock.advance(70_000);
-  await bob.express('to capped crowd', { mentions: ['Alice', 'Cara', 'Dan'], force: true });
-  const cappedPerceive = await alice.perceive();
-  assert.equal(cappedPerceive.reason, 'capped');
-  assert.equal(cappedPerceive.hint, undefined);
+  const empty = await alice.perceive();
+  assert.deepEqual(empty.activities, []);
+  assert.equal(empty.hint, undefined);
 
   // Behind & throttled refusals never include B/C hints.
-  const sq2 = Square.inMemory({ markdown: 'gates', throttlePerMinute: 1, clock: clock.now });
-  t.after(() => sq2.close());
-  const a2 = (await sq2.join('Alice', { owner: 'test:a2' })).participant;
-  const b2 = (await sq2.join('Bob', { owner: 'test:b2' })).participant;
-  await b2.express('ping @Alice', { mentions: ['Alice'] });
+  clock.advance(70_000);
+  await bob.express('ping @Alice', { mentions: ['Alice'] });
   let throttledErr;
-  await assert.rejects(() => a2.express('too fast', { noWait: true, force: true }), (err) => { throttledErr = err; return err.code === 'throttled'; });
+  await assert.rejects(() => alice.express('too fast', { noWait: true, force: true }), (err) => { throttledErr = err; return err.code === 'throttled'; });
   assert.doesNotMatch(renderFailureLines(throttledErr).join('\n'), /asterisks|crowd|heavy dumps/);
 
   clock.advance(UNREAD_BLOCK_GRACE_MS + 1000);
   let behindErr;
-  await assert.rejects(() => a2.express('behind'), (err) => { behindErr = err; return err.code === 'behind'; });
+  await assert.rejects(() => alice.express('behind'), (err) => { behindErr = err; return err.code === 'behind'; });
   assert.doesNotMatch(renderFailureLines(behindErr).join('\n'), /asterisks|crowd|heavy dumps/);
 });

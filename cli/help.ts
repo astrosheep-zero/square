@@ -16,9 +16,9 @@ const COMMANDS: readonly CommandHelp[] = [
   { names: ['version'], usage: 'version', summary: 'Print the installed version.', hiddenFromIndex: true },
   { names: ['mcp-server'], usage: 'mcp-server', summary: 'Start the MCP stdio server.', hiddenFromIndex: true, details: ['Use list to find squares in .square/, or build to create one from Markdown without joining (prefer .square/<name>.square). Single-square tools require location on each call.', 'Participant tools accept as on each call; join requires an explicit name.', 'Codex and OpenCode use request _meta.threadId and _meta["ai.opencode/sessionID"] respectively, with startup identity as a fallback.', 'The Claude plugin binds each call through _meta["claudecode/toolUseId"]. The Antigravity plugin uses _meta["antigravity.google/conversation_id"] and MCP roots for relative workspace paths.'] },
   {
-    names: ['build'], usage: 'build [--hard-cap <N|unlimited>] [--template <name>] [--throttle N] [-f] [<markdown | ->]', group: 'host',
+    names: ['build'], usage: 'build [--template <name>] [--throttle N] [-f] [<markdown | ->]', group: 'host',
     summary: 'Create a square from inline or piped Markdown (prefer .square/<name>.square so list discovers it).',
-    details: ['Squares under .square/ are discovered by list and auto-create .square/.gitignore.', 'Pass - to read stdin explicitly, or -- before Markdown that looks like a flag.', '', 'Options:', '  --hard-cap, --cap <N|unlimited>  Set a per-participant activity cap (default unlimited).', '  --template <name>               Append a packaged activity guide.', '  --throttle, --throttle-per-minute <N>  Allow at most N public activities per minute.', '  -f, --force                     Replace an existing artifact.'],
+    details: ['Squares under .square/ are discovered by list and auto-create .square/.gitignore.', 'Pass - to read stdin explicitly, or -- before Markdown that looks like a flag.', '', 'Options:', '  --template <name>               Append a packaged activity guide.', '  --throttle, --throttle-per-minute <N>  Allow at most N public activities per minute.', '  -f, --force                     Replace an existing artifact.'],
   },
   {
     names: ['tui'], usage: 'tui [--cwd <dir>] [--last <N>] [--plain]', optionalLocation: true, group: 'host',

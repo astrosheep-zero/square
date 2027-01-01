@@ -41,7 +41,6 @@ export interface StatusResult extends ParticipantsResult {
   readonly context: readonly string[];
   /** Present when a viewer resolves; an empty list means they listen to nobody. */
   readonly listening?: readonly string[];
-  readonly hardCap: number | null;
   readonly now: number;
   readonly throttlePerMinute?: number;
   readonly latestActivity?: Activity;
@@ -155,7 +154,7 @@ export function selectHistory(facts: SquareRead, query: HistoryQuery, now: numbe
 export function recoveryObservation(facts: SquareRead, name: string, now: number) {
   const known = resolveKnownName(facts, name);
   return { participant: known, activitySummaries: unreadActivitySummaries(facts, known, now), standingCount: inSquareCount(facts),
-    ownActivityCount: facts.participant(known)!.sayCount, hardCap: facts.header().hardCap };
+    ownActivityCount: facts.participant(known)!.sayCount };
 }
 export function entryPresentation(facts: SquareRead, name: string): EntryPresentation {
   const header = facts.header();
@@ -209,7 +208,7 @@ export function queryStatus(facts: SquareRead, now: number, viewer = ''): Status
   });
   const canonicalViewer = facts.participant(viewer)?.name ?? viewer;
   return {
-    ...presence, now, hardCap: header.hardCap, context: header.preamble,
+    ...presence, now, context: header.preamble,
     ...(header.throttlePerMinute === undefined ? {} : { throttlePerMinute: header.throttlePerMinute }),
     ...(listener === undefined ? {} : { listening: listener.listening }),
     participants: participants.filter((p) => p.presence !== 'never-joined'),

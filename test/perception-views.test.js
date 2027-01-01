@@ -7,7 +7,6 @@ import { directedTo, perceiveActivity, toPerceivedActivity } from '../dist/core/
 
 function squareState(acts, runtime = emptyRuntimeState(acts.length)) {
   return {
-    hardCap: null,
     preamble: [],
     warmup: ['test'],
     acts: acts.map((act, index) => ({ ...act, index })),

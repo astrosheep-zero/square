@@ -1,4 +1,4 @@
-import type { ActDraft, HydratedAct, Owner, HardCap, Seat, StoredAct, WakeAddress, WatchLease, DirectedNotificationRoute, ActivityMetadata } from './model.js';
+import type { ActDraft, HydratedAct, Owner, Seat, StoredAct, WakeAddress, WatchLease, DirectedNotificationRoute, ActivityMetadata } from './model.js';
 import type { IndexPage, FactPage } from './neutral.js';
 import type { MetadataMatch } from './delivery-deferral.js';
 import type { SquarePostIdentity, SquarePostKeyFacts } from './delivery-key.js';
@@ -66,7 +66,6 @@ export interface SquareHeader {
   readonly deliveryRevision: number;
   readonly nextActIndex: number;
   readonly lastActIndex: number;
-  readonly hardCap: HardCap;
   readonly throttlePerMinute?: number;
   readonly preamble: readonly string[];
   readonly warmup: readonly string[];

@@ -194,7 +194,7 @@ test('exclusive revalidation rejects a source changed after readonly preflight, 
 
 test('storage-supported unusual imported strings and dormant leases remain eligible for13 no-op and12 migration', async t => {
   const { file, root } = setup(t), weird = 'A\u0000\ud800';
-  const state = { hardCap: null, preamble: ['topic'], warmup: [], acts: [
+  const state = { preamble: ['topic'], warmup: [], acts: [
     { kind: 'say', actor: weird, body: '\udfff\u0000', at: 0.5, index: 2 },
     { kind: 'read', actor: weird, through: 2, at: -2.5, index: 4 },
     { kind: 'done', actor: weird, at: 7, index: 6 },

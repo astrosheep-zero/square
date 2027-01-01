@@ -10,7 +10,7 @@ import { run, testEnv } from './square-cli-helpers.js';
 async function makeMembership(root, name) {
   const file = path.join(root, '.square', `${name}.square`);
   const body = 'codex:inbox-snapshot';
-  const square = await Square.build({ path: file, markdown: 'inbox context', hardCap: null });
+  const square = await Square.build({ path: file, markdown: 'inbox context' });
   try {
     const sender = (await square.join('Sender', { owner: body })).participant;
     await square.join(name, { owner: body });
@@ -41,7 +41,7 @@ test('inbox is a bounded, ordered snapshot without notification internals', asyn
 
   const overMaximum = run(['inbox', '--limit', '101', '--for-owner', 'codex:inbox-snapshot'], { env });
   assert.equal(overMaximum.status, 2);
-  assert.equal(overMaximum.stderr, '✕ limit is capped at 100\n· use inbox with a single --limit up to 100\n');
+  assert.equal(overMaximum.stderr, '✕ limit must be at most 100\n· use inbox with a single --limit up to 100\n');
 
   const duplicateLimit = run(['inbox', '--for-owner', 'codex:inbox-snapshot', '--limit', '2', '--limit', '3'], { env });
   assert.equal(duplicateLimit.status, 2);
@@ -58,13 +58,13 @@ test('inbox uses a single bounded discovery pass so memberships beyond 100 squar
 
   // Create 100 empty squares (newer) plus square #101 holding the caller's membership (oldest).
   const targetFile = path.join(dir, 'z-target.square');
-  const target = await Square.build({ path: targetFile, markdown: 'target', hardCap: null });
+  const target = await Square.build({ path: targetFile, markdown: 'target' });
   await target.join('Member', { owner });
   await target.close();
   fs.utimesSync(targetFile, 1_700_000_001, 1_700_000_001);
 
   const template = path.join(dir, 's-000.square');
-  const built = await Square.build({ path: template, markdown: 'empty', hardCap: null });
+  const built = await Square.build({ path: template, markdown: 'empty' });
   await built.close();
   fs.utimesSync(template, 1_700_000_200, 1_700_000_200);
   for (let i = 1; i < 100; i += 1) {

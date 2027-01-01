@@ -15,7 +15,6 @@ test('file and memory builds share configuration and guide preparation', async (
   const markdown = '  context\r\nsecond line  ';
   const options = { markdown, throttlePerMinute: 3, template: 'architect' };
   const expected = prepareSquareBuild(options, markdown);
-  assert.equal(expected.hardCap, null);
   assert.deepEqual(expected.preamble, ['context', 'second line']);
   assert.equal(Object.hasOwn(prepareSquareBuild({}, ''), 'throttlePerMinute'), false);
   const memory = Square.inMemory(options);
@@ -23,17 +22,15 @@ test('file and memory builds share configuration and guide preparation', async (
   let file;
   try {
     file = await Square.build({ path: filePath, ...options });
-    assert.equal((await memory.status()).hardCap, (await file.status()).hardCap);
     assert.equal((await memory.status()).throttlePerMinute, (await file.status()).throttlePerMinute);
     assert.deepEqual((await readSquareSnapshot(filePath)).state, expected);
     await assert.rejects(Square.build({ path: filePath, ...options }), {
       message: `Refusing to overwrite existing square: ${filePath}`, code: 'conflict',
     });
-    for (const invalid of [{ hardCap: 0 }, { throttlePerMinute: 0 }]) {
-      assert.throws(() => Square.inMemory({ markdown, ...invalid }), { code: 'invalid_args' });
-      await assert.rejects(Square.build({ path: path.join(dir, 'invalid.square'), markdown, ...invalid }), { code: 'invalid_args' });
-      await assert.rejects(Square.build({ path: filePath, markdown, ...invalid, force: true }), { code: 'invalid_args' });
-    }
+    const invalid = { markdown, throttlePerMinute: 0 };
+    assert.throws(() => Square.inMemory(invalid), { code: 'invalid_args' });
+    await assert.rejects(Square.build({ path: path.join(dir, 'invalid.square'), ...invalid }), { code: 'invalid_args' });
+    await assert.rejects(Square.build({ path: filePath, ...invalid, force: true }), { code: 'invalid_args' });
     assert.throws(() => prepareSquareBuild({ template: 'missing' }, ''), /Unknown square guide: missing/);
   } finally {
     await memory.close();

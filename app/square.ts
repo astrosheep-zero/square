@@ -28,7 +28,6 @@ export interface OpenOptions {
 export interface SquareAtInput extends SquareLocation, OpenOptions {}
 export interface SquareBuildInput extends SquareAtInput {
   readonly markdown: string;
-  readonly hardCap?: number | null;
   readonly throttlePerMinute?: number;
   readonly template?: string;
   readonly force?: boolean;
@@ -50,7 +49,6 @@ export interface RecoveryResult {
   readonly participant?: string;
   readonly standingCount?: number;
   readonly ownActivityCount?: number;
-  readonly hardCap?: number | null;
   readonly activitySummaries?: readonly UnreadActivitySummary[];
 }
 export interface HistoryResult {
@@ -95,7 +93,7 @@ export class Square {
     checkControl(control);
     const ledgerLocation = resolveLedgerLocation(input);
     const location = squareLocation(input);
-    await createSquare(location, { hardCap: input.hardCap, throttlePerMinute: input.throttlePerMinute,
+    await createSquare(location, { throttlePerMinute: input.throttlePerMinute,
       template: input.template, force: input.force ?? false }, input.markdown, control?.signal);
     // Publication already committed; cancellation cannot erase the completed build.
     return Square.at({ ...input, path: location, ledgerLocation }, dispatch);

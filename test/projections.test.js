@@ -11,7 +11,7 @@ import { entryPresentation, selectHistory, queryParticipants, recoveryObservatio
 const queryTime = 100_000;
 
 function fixture(acts, observations = {}) {
-  return { hardCap: null, preamble: ['context', '---'], warmup: ['scene'], acts,
+  return { preamble: ['context', '---'], warmup: ['scene'], acts,
     runtime: { nextActIndex: (acts.at(-1)?.index ?? -1) + 1, observations, leases: {} } };
 }
 async function archiveSquare(t, state) {
@@ -46,7 +46,6 @@ test('recovery observes caller gates and bounded unread previews without selecti
   ];
   for (let index = 3; index <= 10; index++) acts.push({ kind: 'say', actor: 'Alice', at: index === 3 ? 40 : index, index, body: String(index), mentions: ['Bob'] });
   const state = fixture(acts);
-  state.hardCap = 5;
   const { square, reads, cell } = measuredSquare(state);
   try {
     const before = await cell.revision();
@@ -54,7 +53,7 @@ test('recovery observes caller gates and bounded unread previews without selecti
     const recovered = (await square.artifact.read(facts => recoveryObservation(facts, 'BOB', square.clock()))).value;
     assert.deepEqual(recovered, {
       participant: 'Bob', standingCount: 2,
-      ownActivityCount: 1, hardCap: 5,
+      ownActivityCount: 1,
       activitySummaries: [{ name: 'Alice', count: 8, latestActivityId: 'act/10', latestActivityAgeMs: 99_960, preview: { body: '10', structured: false } }],
     });
     assert.deepEqual(reads.batches, [[10]], 'preview follows greatest index, age follows greatest timestamp');
@@ -227,7 +226,6 @@ test('status keeps one filtered roster and ignores read activities when selectin
     { kind: 'done', actor: 'Gone', at: 3, index: 3 },
     { kind: 'read', actor: 'Alice', at: 4, index: 4, through: 3 },
   ]);
-  state.hardCap = 7;
   state.throttlePerMinute = 3;
   const app = await archiveSquare(t, state);
   const status = await app.status({ viewer: 'alice' });

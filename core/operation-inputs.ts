@@ -17,7 +17,6 @@ const from = z.array(z.string()).optional().describe('Only what these participan
 export const body = requiredString().describe('What you say or do. Markdown works; *asterisks* mark an action.');
 export const buildShape = {
   markdown: requiredString().refine(text => text.trim() !== '', 'must not be blank').describe('Markdown context for the new square.'),
-  hardCap: z.int().positive().nullable().optional().describe('Activities per participant. Omit or pass null for unlimited.'),
   throttlePerMinute: z.int().positive().optional().describe('Maximum public activities per minute.'),
   template: z.string().optional().describe('Packaged guide to append to the warmup.'),
 };

@@ -179,9 +179,9 @@ Seen IDs and IDs not addressed to the participant match nothing. `wait` takes a 
 Pending defaults to 100 and accepts limits 1–100. Its archive filters support `at`, `from`, metadata
 `match`, `search`, and an exclusive `cursor`. A pending read does not claim work or change the read horizon.
 
-Snapshot facts are plain result fields. Express returns `standingCount`, `ownActivityCount`, `hardCap`
-and an unread `context` preview from before landing, all from the same write transaction. Perceive
-returns the count and cap facts from its selection snapshot. Join returns `entry` from its transaction:
+Snapshot facts are plain result fields. Express returns `standingCount`, `ownActivityCount`, and an
+unread `context` preview from before landing, all from the same write transaction. Perceive returns
+`standingCount` and `ownActivityCount` from its selection snapshot. Join returns `entry` from its transaction:
 perception-aware recent activity, warmup, and the literal Markdown preamble (including a trailing `---`).
 CLI and tools read `status` separately for join and perceive's host presence and delivery availability;
 if that read fails, they omit those lines without changing the operation result.

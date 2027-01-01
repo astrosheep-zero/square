@@ -7,7 +7,7 @@ import { toPerceivedActivity, type PerceivedActivity } from './observations.js';
 import { CROWD_MENTION_MIN, HINT_COOLDOWN_COUNT, HINT_COOLDOWN_MS, perceiveHint } from './hints.js';
 import type { PerceiveOptions } from './operation-inputs.js';
 
-export type PerceiveReason = 'drained' | 'idle' | 'capped' | 'quorum' | 'replaced' | 'already-active';
+export type PerceiveReason = 'drained' | 'idle' | 'quorum' | 'replaced' | 'already-active';
 
 export interface PerceiveSelection {
   readonly participant: string;
@@ -17,8 +17,7 @@ export interface PerceiveSelection {
   readonly standingCount: number;
   readonly now: number;
   readonly ownActivityCount: number;
-  readonly hardCap: number | null;
-  readonly terminalStatus: Extract<PerceiveReason, 'capped' | 'quorum'> | undefined;
+  readonly terminalStatus: 'quorum' | undefined;
   readonly hint?: string;
 }
 
@@ -29,7 +28,7 @@ export function perceiveFilter(options: PerceiveOptions): DirectedFilter {
 
 export function observePerceiveSelection(facts: SquareRead, participant: string, activities: readonly HydratedAct[], filter: DirectedFilter, at: number): PerceiveSelection {
   if (!Number.isFinite(at)) throw new SquareError('invalid_args', 'Perceive time must be a finite number.');
-  const counts = facts.participantCounts(), header = facts.header(), current = facts.participant(participant)!;
+  const counts = facts.participantCounts(), current = facts.participant(participant)!;
   let alreadyPerceivedIds: ActivityId[] | undefined;
   if (filter.indexes?.length) {
     const returned = new Set(activities.map(activity => activity.index));
@@ -40,8 +39,7 @@ export function observePerceiveSelection(facts: SquareRead, participant: string,
     participant, activities: activities.map(activity => toPerceivedActivity(facts, activity, participant)),
     ...(alreadyPerceivedIds?.length ? { alreadyPerceivedIds } : {}),
     remaining: facts.directedCount(participant, filter), standingCount: counts.joined, now: at,
-    ownActivityCount: current.sayCount, hardCap: header.hardCap,
-    terminalStatus: terminalStatusFor(current, header.hardCap, counts),
+    ownActivityCount: current.sayCount, terminalStatus: terminalStatusFor(current, counts),
   };
 }
 
@@ -90,7 +88,7 @@ export function decidePerceive(facts: SquareWrite, requestedName: string, option
     && hasRecentSeenCrowdMention(facts, participant, at);
   const newlyConsumed = facts.markSeen(participant, indexes, at);
   const observed = observePerceiveSelection(facts, participant, delivered, filter, at);
-  if (newlyConsumed === 0 || observed.terminalStatus === 'capped') return observed;
+  if (newlyConsumed === 0) return observed;
   const perceivedAfter = facts.directedCount(participant, { kinds: ['say'] }) - facts.directedCount(participant, { kinds: ['say'], unseenOnly: true });
   const hint = perceiveHint({
     perceivedBefore: perceivedAfter - newlyConsumed,

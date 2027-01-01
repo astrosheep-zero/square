@@ -10,7 +10,6 @@ import { Square } from '../dist/api/square-api.js';
 function makeState(overrides = {}) {
   const acts = (overrides.acts ?? []).map((act, index) => ({ ...act, index }));
   return {
-    hardCap: 'hardCap' in overrides ? overrides.hardCap : null,
     throttlePerMinute: overrides.throttlePerMinute,
     preamble: [],
     warmup: ['warmup'],
