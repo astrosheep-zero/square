@@ -6,7 +6,9 @@ import type { DeliveryCard, DeliveryTransport, DeliveryTransportContext, Transpo
 import { akumaDeliveryOwner, requireAkumaActor } from '../core/owner.js';
 import { formatActivityId } from '../core/square-core.js';
 import { parseSquarePostKey } from '../core/delivery-key.js';
-import { formatSquareActivityNotification, STRUCTURED_ACTIVITY_PREVIEW } from '../core/notification-text.js';
+import { formatNotificationCard, formatSquareActivityNotification } from '../core/notification-text.js';
+import { isCardPresentation } from '../plugins/paseo/shared/card-presentation.js';
+import { formatExternalNotifications } from './boundary-presentation.js';
 
 type KeiyakuSdk = typeof import('@astrosheep/keiyaku');
 export type KeiyakuWakeProblem = 'unavailable' | 'undelivered';
@@ -30,21 +32,17 @@ export async function loadKeiyaku(): Promise<KeiyakuSdk | undefined> {
 }
 
 function wakePrompt(card: DeliveryCard, location: string, recipient: string, id: string): string {
-  const { kind, author, reach, body } = card.details ?? {};
-  if (kind === 'presentation' && typeof author === 'string' && author.trim()
-    && (reach === 'mention' || reach === 'reply' || reach === 'attention' || reach === 'bell')) {
-    const text = typeof body === 'string' ? body : '';
-    const metadataOnly = !text.trim() && card.text.includes(`\n\n${STRUCTURED_ACTIVITY_PREVIEW}\n\n`);
-    return formatSquareActivityNotification({
-      square: location, recipient, id, from: author, reach, body: text, metadataOnly, clipMode: 'codepoint',
-      closingNote: full => (full
-        ? `Use perceive for ${id} to mark it read before expressing`
-        : `Use perceive for ${id} to take in the ${metadataOnly ? 'structured' : 'full'} activity`)
-        + ` (or history for ${id} if already perceived).`,
-    }).text;
-  }
-  return `Someone addressed you in Square (${location}, as ${recipient}, ${id}). `
-    + `Use perceive for ${id} if unread, or history for ${id} if already perceived.`;
+  const details = card.details;
+  const text = isCardPresentation(details) && details.author?.trim() && details.reach
+    ? formatSquareActivityNotification({
+      location, to: recipient, id, from: details.author, reach: details.reach, reply: details.reply,
+      body: details.body, metadataOnly: !details.body.trim(), wake: true,
+    }).text
+    : formatNotificationCard({ origin: location, ref: id, to: recipient,
+      attrs: { unread: 'true', hint: `Use perceive for ${id} if unread, or history for ${id} if already perceived.` },
+      body: 'Someone addressed you in Square.',
+    });
+  return formatExternalNotifications([text]);
 }
 
 /** Only Square's producer loop authorizes this route, from landed mentions and replies. */

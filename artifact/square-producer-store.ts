@@ -231,7 +231,7 @@ export function createProducerDriver(db: DatabaseSync): ProducerRead & ProducerW
       if (previous?.token != null && exportAt >= finite(previous.claim_at)
         && exportAt - finite(previous.claim_at) < EXPORT_OWNERSHIP_MS && processIsAlive(integer(previous.owner_pid, 1))) return false;
       run(`INSERT INTO square_posts(kind,item_index,recipient_key_json,token,owner_pid,full,first_export_at,claim_at) VALUES(?,?,?,?,?,?,?,?)
-        ON CONFLICT(kind,item_index,recipient_key_json) DO UPDATE SET token=excluded.token,owner_pid=excluded.owner_pid,full=excluded.full,claim_at=excluded.claim_at`,
+        ON CONFLICT(kind,item_index,recipient_key_json) DO UPDATE SET token=excluded.token,owner_pid=excluded.owner_pid,claim_at=excluded.claim_at`,
         [post.kind, post.index, key(post.recipient), token, integer(pid, 1), post.full === undefined ? null : Number(post.full), first, exportAt]);
       return previous ? 'recovered' : 'initial';
     },
@@ -245,7 +245,8 @@ export function createProducerDriver(db: DatabaseSync): ProducerRead & ProducerW
       // Only a proved-unsent initial claim may erase its export age; prior uncertainty survives.
       const count = disposition === 'never-exported'
         ? run('DELETE FROM square_posts WHERE token=?', [token])
-        : run('UPDATE square_posts SET token=NULL,owner_pid=NULL,posted=?,full=? WHERE token=?', [Number(disposition === 'posted'), Number(full), token]);
+        : run('UPDATE square_posts SET token=NULL,owner_pid=NULL,posted=?,full=COALESCE(?,full,?) WHERE token=?',
+          [Number(disposition === 'posted'), full === undefined ? null : Number(full), disposition === 'posted' ? 0 : null, token]);
       if (audience && !one(`SELECT 1 FROM participant_seats s JOIN participants p ON p.name_key_json=s.participant_key_json
         WHERE p.joined=1 AND s.participant_key_json=? AND s.owner_json=? AND s.generation_json=?`,
         [claim.recipient_key_json, audience.owner_json, audience.generation_json]))

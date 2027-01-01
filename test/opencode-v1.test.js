@@ -27,7 +27,7 @@ test('v1 persists correlation before submission but never claims native acceptan
   assert.ok(ids.every(id => /^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/.test(id)));
   assert.equal(events[0][1].token, 'handoff');
   assert.equal(events[0][1].messageId, events[2][1].body.messageID);
-  const text = renderDeliveryReminder(['hello'], { tagged: true });
+  const text = renderDeliveryReminder(['hello']);
   assert.equal(events[0][1].payloadHash, createHash('sha256').update(text).digest('hex'));
   assert.deepEqual(events[2][1].body.parts, [{ type: 'text', text }]);
 });

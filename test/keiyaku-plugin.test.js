@@ -189,10 +189,10 @@ test('direct cards preserve exact full content and the captured audience without
   assert.deepEqual(
     rows.map((row) => row.text),
     [
-      `\`aku/forms/1234abcd\` ✓ done\n${answer}\n\n---\n\n\`turn/1\` · \`kei/example\``,
-      '`aku/forms/1234abcd` × failed\nfailure detail\n\n---\n\n`turn/2`',
-      '`aku/forms/1234abcd` ○ canceled\n\n---\n\n`turn/3` · `kei/example`',
-    ].map((text) => text + ' · unsurveil to stop notifications'),
+      `<notification origin="Keiyaku" ref="turn/1" from="aku/forms/1234abcd" label="done" contract="kei/example">\n${answer}\n</notification>`,
+      '<notification origin="Keiyaku" ref="turn/2" from="aku/forms/1234abcd" label="failed">\nfailure detail\n</notification>',
+      '<notification origin="Keiyaku" ref="turn/3" from="aku/forms/1234abcd" label="canceled" contract="kei/example">\n</notification>',
+    ],
   );
   assert.deepEqual(
     rows.map((row) => row.key),
@@ -276,11 +276,8 @@ test('alias-first card snapshots keep identity keys and do not follow later alia
     assert.equal(card.details.label, presentations[index].label);
     assert.equal(card.details.body, presentations[index].body);
     assert.equal(card.details.at, Date.parse('2026-11-09T00:00:00Z'));
-    assert.ok(card.text.startsWith(`\`${label}\``));
-    assert.ok(card.text.includes(`---\n\n\`${id}\` · `));
-    assert.ok(card.text.endsWith('unsurveil to stop notifications'));
+    assert.equal(card.text, `<notification origin="Keiyaku" ref="${card.details.ref}" from="${label}" label="${card.details.label}" akuma="${id}">\n${card.details.body}\n</notification>`);
   }
-  assert.match(before[2].text, /× interrupted\nbroke-off: provider disappeared/u);
   assert.equal((await f.cards(f.bob))[0]?.text, before[1].text);
   bind('reviewer', other);
   bind('audit', other);
@@ -288,8 +285,8 @@ test('alias-first card snapshots keep identity keys and do not follow later alia
   await f.turn(other, 1);
   const after = await f.cards();
   assert.deepEqual(after.slice(0, 3), before, 'published cards keep their event-time label');
-  assert.ok(after[3]?.text.startsWith(`\`${id}\``));
-  assert.ok(after[4]?.text.startsWith('`@audit, @reviewer`'));
+  assert.equal(after[3]?.details.author, id);
+  assert.equal(after[4]?.details.author, '@audit, @reviewer');
   await f.observe(id, 1);
   assert.equal((await f.cards()).some((card) => deliveryKeyEqual(card.key, key(id, 'turn/1'))), false);
   assert.deepEqual((await f.cards(f.bob))[0]?.key, key(id, 'turn/1'), 'alias moves do not change exact Owner suppression');
@@ -310,7 +307,7 @@ test('alias corruption diagnoses only addressed notices and still posts a bare i
   assert.ok(card && isCardPresentation(card.details));
   assert.deepEqual(card.key, key(id, 'turn/2'));
   assert.equal(card.details.author, id);
-  assert.ok(card.text.startsWith(`\`${id}\``));
+  assert.equal(card.text, `<notification origin="Keiyaku" ref="turn/2" from="${id}" label="done">\nanswer ${id} 2\n</notification>`);
 });
 
 test('early and late exact suppression survive producer restart and remain Owner/event specific', async (t) => {
@@ -343,7 +340,7 @@ test('early and late exact suppression survive producer restart and remain Owner
   assert.ok(reportCard);
   assert.equal(
     reportCard.text,
-    `\`aku/early/1234abcd\` ▸ update\n${report}\n\n---\n\n\`report/1\` · unsurveil to stop notifications`,
+    `<notification origin="Keiyaku" ref="report/1" from="aku/early/1234abcd" label="update">\n${report}\n</notification>`,
   );
   const at = reportCard.details.at;
   assert.equal(at, Date.parse('2026-11-04T00:00:00Z'));

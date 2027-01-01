@@ -1,4 +1,4 @@
-import { deliveryKeyEqual, encodeDeliveryKey } from '../dist/core/delivery-key.js';
+import { deliveryKeyEqual, encodeDeliveryKey, squarePostKey } from '../dist/core/delivery-key.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -109,6 +109,38 @@ test('export ownership expires despite a live reused PID, preserves first export
   assert.equal(await acquire('outside-retention', first + 30 * DAY), false, 'recovery must not reset first possible export time');
   assert.equal((await c.artifact.read(facts => facts.ownsPost('new-token', first + 30 * DAY))).value, false);
   assert.equal(await acquire('backward-clock', first - 1), false);
+});
+
+test('recovery keeps prior clipped or unknown coverage and still exports later activities', async t => {
+  const c = await setup(t);
+  const aliceOwner = `alice:${c.root}`;
+  await c.square.join('Alice', { owner: aliceOwner });
+  const seat = (await c.artifact.read(facts => facts.seat('Alice'))).value;
+  const preview = 'x'.repeat(510) + '😀';
+  const bodies = [preview + 'a', preview + 'b', 'Later activity'];
+  await c.artifact.transactAs({ kind: 'participant', seat }, facts => {
+    for (const body of bodies) facts.land({ kind: 'say', actor: 'Alice', at: c.clock(), body, mentions: ['Bob'] });
+  });
+  const posts = (await c.artifact.read(facts => facts.pendingPosts())).value;
+  const location = await fs.realpath(c.square.location);
+  const keys = posts.map(post => squarePostKey(location, post));
+  const now = Date.now();
+  const oldText = `<square-activity truncated="1 more chars">\n${preview}…\n</square-activity>`;
+  for (const [i, full] of [false, undefined].entries()) {
+    assert.equal((await c.artifact.transactAs({ kind: 'producer' }, facts =>
+      facts.acquirePost({ ...posts[i], full }, `pre-upgrade-${i}`, process.pid, c.clock(), now - 60_001))).value, 'initial');
+    assert.equal((await c.ledger.post({ owner: c.owner, key: keys[i], text: oldText })).status, 'posted');
+  }
+
+  await c.square.join('Alice', { owner: aliceOwner });
+  const cards = await c.cards();
+  assert.deepEqual(cards.map(card => card.key), keys);
+  assert.deepEqual(cards.slice(0, 2).map(card => card.text), [oldText, oldText]);
+  assert.deepEqual((await c.artifact.read(facts => facts.pendingPosts())).value, []);
+  const claim = await c.ledger.claimPresentation(c.owner, { generation: c.session.generation, budgetChars: 10_000 });
+  assert.equal(await claim.settle('presented'), true);
+  await c.square.join('Alice', { owner: aliceOwner });
+  assert.deepEqual((await c.bob.pending()).activities.map(activity => activity.id), posts.slice(0, 2).map(post => `act/${post.index}`));
 });
 
 test('crash uncertainty cannot resurrect a collected notification, and expired receipt proof leaves activity explicitly perceiveable', { timeout: 10000 }, async t => {

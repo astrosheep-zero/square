@@ -394,10 +394,12 @@ test('suppression preserves a truthful late presentation after timeout', async t
   const f = await fixture(t);
   await f.post(["p","late-presented"]);
   const started = Promise.withResolvers(), effect = Promise.withResolvers();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const handoff = f.ledger.dispatchHandoff(owner, ["p","late-presented"], { kind: push.kind, send() {
     started.resolve(); return effect.promise;
-  } }, { generation: f.session.generation, timeoutMs: 20 });
-  await started.promise;
+  } }, { generation: f.session.generation, timeoutMs: 60_000 });
+  await Promise.race([started.promise, handoff.then(() => assert.fail('handoff settled before transport start'))]);
+  t.mock.timers.tick(60_000);
   const timedOut = await handoff;
   assert.equal(timedOut.outcome, 'unknown');
   const suppression = await f.ledger.suppress({ owner, key: ["p"], scope: 'prefix', expiresAt: Date.now() + day });
@@ -571,6 +573,17 @@ test('batches count only card text and separators, stop at overflow, and admit a
   assert.equal(large.cards[0].text, 'c'.repeat(50));
   await large.settle('presented');
   assert.deepEqual((await f.claim(8)).cards.map(c => c.key), [["p","d"]]);
+});
+
+test('custom card measurement rejects invalid lengths without claiming part of a batch', async t => {
+  const f = await fixture(t);
+  await f.post(['first']); await f.post(['second']);
+  const options = { generation: f.session.generation, budgetChars: 10 };
+  const claim = measureCard => f.ledger.claimPresentation(owner, { ...options, measureCard });
+  await assert.rejects(claim(5), TypeError);
+  for (const invalid of [-1, 0.5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1])
+    await assert.rejects(claim(card => card.key[0] === 'first' ? 0 : invalid), RangeError);
+  assert.deepEqual((await claim(() => 0)).cards.map(card => card.key), [['first'], ['second']]);
 });
 
 test('cancel cutoff survives attachment rotation, fences stale writers, and consumes nothing', async t => {

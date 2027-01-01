@@ -221,7 +221,7 @@ export function openCodeTransport(sessionId: string, lifetime: AbortSignal, make
       const signal = AbortSignal.any([lifetime, context.signal]);
       if (address.sessionId !== sessionId || signal.aborted) return 'not-capable';
       const messageId = makeId();
-      const text = renderDeliveryReminder([card.text], { tagged: true });
+      const text = renderDeliveryReminder([card]);
       if (!await context.prepare({ token: context.token, messageId, payloadHash: payloadHash(text) }) || signal.aborted
         || !await context.beforeSend() || signal.aborted || Date.now() >= context.deadline) return 'not-capable';
       return invoke({ messageId, text, signal, deadline: context.deadline });

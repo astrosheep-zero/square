@@ -202,10 +202,16 @@ export class DeliveryLedger {
     if (options.since !== undefined && !Number.isFinite(options.since)) throw new TypeError('Expected finite receipt time');
     return this.store.receipts(owner, { ...options, keys }, signal);
   }
-  async claimPresentation(owner: Owner, options: { readonly generation: string; readonly budgetChars: number; readonly signal?: AbortSignal }): Promise<PresentationClaim | undefined> {
+  async claimPresentation(owner: Owner, options: {
+    readonly generation: string; readonly budgetChars: number; readonly signal?: AbortSignal;
+    /** Synchronous presentation length, excluding any separators and batch framing. */
+    readonly measureCard?: (card: DeliveryCard) => number;
+  }): Promise<PresentationClaim | undefined> {
     validateOwner(owner); nonempty(options.generation); positive(options.budgetChars);
+    const { measureCard } = options;
+    if (measureCard !== undefined && typeof measureCard !== 'function') throw new TypeError('Expected a card measurement function');
     if (options.signal?.aborted) return undefined;
-    const claim = await this.store.claimPresentation(owner, options.generation, options.budgetChars, this.leaseMs, options.signal);
+    const claim = await this.store.claimPresentation(owner, options.generation, options.budgetChars, this.leaseMs, measureCard, options.signal);
     if (!claim) return undefined;
     const tokens = claim.attempts.map(attempt => attempt.token);
     return { ...claim,

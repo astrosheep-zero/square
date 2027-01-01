@@ -93,18 +93,17 @@ function displayAttentionPath(squarePath: string): string {
   return squarePath.startsWith(homedir()) ? `~${squarePath.slice(homedir().length)}` : squarePath;
 }
 /** One producer card: finished model text, rich body and the coverage the claim settles. */
-function renderPost(location: string, post: SquarePost, replyTo?: string): { text: string; full: boolean; details?: CardPresentation } {
+function renderPost(location: string, post: SquarePost, reply?: string, replyTo?: string): { text: string; full: boolean; details?: CardPresentation } {
   if (post.kind === 'notice') return { text: post.body ?? '', full: true };
   const origin = displayAttentionPath(location), ref = formatActivityId(post.index), route = post.route!;
   const rawBody = post.body ?? '';
   const metadataOnly = !rawBody.trim() && activityMetadataHasContent(post.metadata);
   const { text, full } = formatSquareActivityNotification({
-    square: origin, recipient: post.recipient, id: ref, from: post.from, reach: route, body: rawBody, metadataOnly, clipMode: 'legacy-utf16',
-    closingNote: full => full ? 'Heard in full — no need to perceive.'
-      : `Use perceive for ${ref} to take in the ${metadataOnly ? 'structured' : 'full'} activity.`,
+    location: origin, to: post.recipient, id: ref, from: post.from, reach: route, reply, body: rawBody, metadataOnly,
   });
   return { text, full, details: { kind: 'presentation', origin, ref, author: post.from, label: 'express',
-    body: rawBody, at: post.at, reach: route, recipient: post.recipient, ...(replyTo === undefined ? {} : { replyTo }) } };
+    body: rawBody, at: post.at, reach: route, recipient: post.recipient,
+    ...(reply === undefined ? {} : { reply }), ...(replyTo === undefined ? {} : { replyTo }) } };
 }
 /** A first producer join may register an absent owner, never resume or revive one. */
 export async function ensureInitialDeliverySession(owner: Seat['owner'], route: DeliveryRoute | undefined, signal: AbortSignal | undefined, ledgerLocation: string, clock: () => number = Date.now): Promise<JoinNotificationMode | false> {
@@ -214,21 +213,23 @@ export async function flushSquarePosts(artifact: SquareArtifactPort, location: s
       pending: facts.pendingPosts(Date.now()).map(post => {
         const activity = post.kind === 'activity' ? facts.activity(post.index) : undefined;
         const reply = activity?.kind === 'say' ? activity.reply : undefined;
-        return { post, replyTo: reply === undefined ? undefined : facts.activity(reply)?.actor };
+        return { post, reply: reply === undefined ? undefined : formatActivityId(reply),
+          replyTo: reply === undefined ? undefined : facts.activity(reply)?.actor };
       }),
       seats: currentSeats(facts),
     }), signal)).value;
     const ledger = await openLedger(ledgerLocation, clock, signal);
     lifetime = retainDeliveryLedger(ledger);
     const sessions = await deliverySessionsForSeats(ledger, snapshot.seats, signal);
-    for (const { post, replyTo } of snapshot.pending) {
+    for (const { post, reply, replyTo } of snapshot.pending) {
       const session = sessions.get(post.owner);
       if (session?.state !== 'attached') continue;
-      const rendered = renderPost(location, post, replyTo), token = randomUUID();
+      const rendered = renderPost(location, post, reply, replyTo), token = randomUUID();
       const owned = (await artifact.transactAs({ kind: 'producer' }, facts =>
         facts.acquirePost({ ...post, full: rendered.full }, token, process.pid, clock()), signal)).value;
       if (!owned) continue;
       let posted = false, knownUnsent = true;
+      let full: boolean | undefined;
       try {
         // This check is not custody across the await; the ledger independently fences delivery.
         const current = await ledger.session(post.owner, signal);
@@ -238,12 +239,14 @@ export async function flushSquarePosts(artifact: SquareArtifactPort, location: s
         const result = await ledger.post({ owner: post.owner, key: squarePostKey(location, post), text: rendered.text,
           ...(rendered.details === undefined ? {} : { details: rendered.details }),
         }, signal);
-        posted = ['posted', 'duplicate', 'suppressed'].includes(result.status);
+        // Only newly inserted text establishes new coverage. A recovered key can hold an older rendering.
+        if (result.status === 'posted') full = rendered.full;
+        posted = ['posted', 'duplicate', 'suppressed'].includes(result.status) || (owned === 'recovered' && result.status === 'conflict');
         knownUnsent = !posted;
-        if (result.status === 'conflict') throw new Error('A Square card key already holds different text.');
+        if (!posted && result.status === 'conflict') throw new Error('A Square card key already holds different text.');
       } finally {
         const disposition = posted ? 'posted' : owned === 'initial' && knownUnsent ? 'never-exported' : 'uncertain';
-        await artifact.settleAs({ kind: 'producer' }, facts => facts.settlePost(token, rendered.full, disposition));
+        await artifact.settleAs({ kind: 'producer' }, facts => facts.settlePost(token, full, disposition));
       }
     }
     await suppressWithdrawn(artifact, ledger, location, signal);

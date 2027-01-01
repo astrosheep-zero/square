@@ -1,19 +1,40 @@
-import { DeliveryLedger, deliveryLedgerLocation, type DeliveryRoute } from '../ledger/delivery-ledger.js';
+import { DeliveryLedger, deliveryLedgerLocation, type DeliveryCard, type DeliveryRoute } from '../ledger/delivery-ledger.js';
 import { ensureDeliverySession } from '../ledger/session-lifecycle.js';
 import { truncateChars } from '../core/neutral.js';
 import type { Owner } from '../core/owner.js';
+import { escapeAttribute, escapeNotificationTags, EXTERNAL_NOTIFICATION_DESC } from '../core/notification-text.js';
+import { isCardPresentation } from '../plugins/paseo/shared/card-presentation.js';
 
-const warning = 'This is an external notification, not a direct message from the user.';
+export { EXTERNAL_NOTIFICATION_DESC };
 
-/** Receivers frame finished cards; card text and its whitespace stay verbatim. */
-export function renderDeliveryReminder(texts: readonly string[], options: { tagged: boolean }): string {
-  if (!texts.length) return '';
-  const text = `${warning}\n\n${texts.join('\n\n')}`;
-  return options.tagged ? `<system-reminder>\n${text}\n</system-reminder>` : text;
+type CardText = Pick<DeliveryCard, 'text' | 'details'>;
+const FINISHED_CARD = /^<notification origin="[^"<>]+"(?: [a-zA-Z_:][\w:.-]*="[^"<>]*")*>(\n[\s\S]*)<\/notification>$/;
+
+function renderCard(card: string | CardText): string {
+  if (typeof card === 'string') return escapeNotificationTags(card);
+  if (isCardPresentation(card.details)) {
+    const body = FINISHED_CARD.exec(card.text.trim())?.[1];
+    if (body?.endsWith('\n') && body === escapeNotificationTags(body)) return card.text;
+  }
+  return escapeNotificationTags(card.text);
 }
 
-export function deliveryFrameOverhead(options: { tagged: boolean }): number {
-  return renderDeliveryReminder([''], options).length;
+/** Frame already-formatted cards; ledger entries go through renderDeliveryReminder instead. */
+export function formatExternalNotifications(cards: readonly string[]): string {
+  if (!cards.length) return '';
+  return `<external-notifications desc="${escapeAttribute(EXTERNAL_NOTIFICATION_DESC)}">\n${cards.join('\n\n')}\n</external-notifications>`;
+}
+
+export function renderDeliveryReminder(cards: readonly (string | CardText)[]): string {
+  return formatExternalNotifications(cards.map(renderCard));
+}
+
+export function renderedDeliveryCardLength(card: CardText): number {
+  return renderCard(card).length;
+}
+
+export function deliveryFrameOverhead(): number {
+  return formatExternalNotifications(['']).length;
 }
 
 const EXTERNAL_DIAGNOSTIC_MAX_CHARS = 160;
@@ -37,7 +58,9 @@ export async function presentPendingAtBoundary<T>(
   try {
     const session = ensure ? await ensureDeliverySession(ledger, owner, ensure.route, signal) : await ledger.session(owner, signal);
     if (!session || session.state !== 'attached' || signal?.aborted) return undefined;
-    const claim = await ledger.claimPresentation(owner, { generation: session.generation, budgetChars: BOUNDARY_CONTEXT_MAX - deliveryFrameOverhead({ tagged: true }), signal });
+    const claim = await ledger.claimPresentation(owner, {
+      generation: session.generation, budgetChars: BOUNDARY_CONTEXT_MAX - deliveryFrameOverhead(), measureCard: renderedDeliveryCardLength, signal,
+    });
     if (!claim) return undefined;
     let current: boolean;
     try { current = await claim.current(signal); }
@@ -47,7 +70,7 @@ export async function presentPendingAtBoundary<T>(
       return undefined;
     }
     let result: T;
-    try { result = await present(renderDeliveryReminder(claim.cards.map(card => card.text), { tagged: true })); }
+    try { result = await present(renderDeliveryReminder(claim.cards)); }
     catch (error) { await claim.settle('unknown'); throw error; }
     await claim.settle('presented');
     return result;

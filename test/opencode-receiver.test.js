@@ -38,7 +38,7 @@ test('v2 records the native input identity before confirmed native acceptance', 
   assert.equal(correlation.token, 'handoff');
   assert.equal(correlation.messageId, sent.id);
   assert.equal(correlation.payloadHash, hash(sent.text));
-  assert.equal(sent.text, renderDeliveryReminder(['hello'], { tagged: true }));
+  assert.equal(sent.text, renderDeliveryReminder(['hello']));
 });
 
 test('exact context hash confirms the current handoff, never a changed message or canceled card', async t => {

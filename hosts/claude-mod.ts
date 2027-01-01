@@ -188,7 +188,7 @@ export async function runClaudeMod(
             const transport: DeliveryTransport = {
               kind: routeKind,
               async send(deliveryCard, _address, context) {
-                const text = renderDeliveryReminder([`[square-delivery:${context.token}]\n${deliveryCard.text}\n[/square-delivery:${context.token}]`], { tagged: false });
+                const text = renderDeliveryReminder([deliveryCard]);
                 if (!await context.prepare({ token: context.token, messageId: context.token, payloadHash: createHash('sha256').update(text).digest('hex') })
                   || !await context.beforeSend() || receiver.mode !== 'busy') return 'not-capable';
                 const completion = Promise.withResolvers<TransportOutcome>();

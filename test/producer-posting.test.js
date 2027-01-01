@@ -158,9 +158,7 @@ test('a metadata-only card receipt leaves the structured activity unread until e
   const sent = await alice.express({ metadata: { payload: { outcome: 'hidden structured data' } }, mentions: ['Bob'] });
   const session = await ledger.session(`b:${root}`);
   const claim = await ledger.claimPresentation(session.owner, { generation: session.generation, budgetChars: 4000 });
-  assert.match(claim.cards[0].text, /structured activity/);
-  assert.ok(claim.cards[0].text.includes(`Use perceive for ${sent.activity.id} to take in the structured activity.`));
-  assert.doesNotMatch(claim.cards[0].text, /hidden structured data/);
+  assert.ok(claim.cards[0].text.endsWith(`hint="Use perceive for ${sent.activity.id} to take in the structured activity.">\n(structured activity)\n</notification>`));
   assert.equal(await claim.settle('presented'), true);
   await square.join('Alice', { owner: `a:${root}` });
   assert.deepEqual((await bob.pending()).activities.map(activity => activity.id), [sent.activity.id]);
@@ -184,8 +182,8 @@ test('two recipient seats of one host owner keep distinct cards and independent 
   const cards = await ledger.pending(shared, { generation: before.generation });
   assert.equal(cards.length, 2);
   assert.equal(new Set(cards.map(card => encodeDeliveryKey(card.key))).size, 2);
-  assert.match(cards[0].text, /as="Bob"/);
-  assert.match(cards[1].text, /as="Carol"/);
+  assert.match(cards[0].text, /to="Bob" via="mention"/);
+  assert.match(cards[1].text, /to="Carol" via="mention"/);
   const claim = await ledger.claimPresentation(shared, { generation: before.generation, budgetChars: 1 });
   assert.equal(claim.cards.length, 1);
   assert.equal(await claim.settle('presented'), true);

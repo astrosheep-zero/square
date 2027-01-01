@@ -6,7 +6,7 @@ import { deliveryLedgerLocation } from '../../dist/api/square-api.js';
 import { harnessOwner } from '../../dist/core/owner.js';
 import { requestPiAkumaActor, resolveParticipantIdentity } from '../../dist/hosts/participant-identity.js';
 import { DeliveryLedger } from '../../dist/ledger/delivery-ledger.js';
-import { deliveryFrameOverhead, renderDeliveryReminder } from '../../dist/hosts/boundary-presentation.js';
+import { deliveryFrameOverhead, renderedDeliveryCardLength, renderDeliveryReminder } from '../../dist/hosts/boundary-presentation.js';
 import { isCardPresentation } from '../../dist/plugins/paseo/shared/card-presentation.js';
 import { SQUARE_TOOLS, SQUARE_TOOL_INSTRUCTIONS, runSquareTool, squareToolsEnabled } from '../../dist/surfaces/square-tools.js';
 import { attachDeliverySessionRoutes, detachDeliverySession } from '../../dist/ledger/session-lifecycle.js';
@@ -194,7 +194,9 @@ export default function squarePiExtension(pi) {
         let claim;
         let invoked = false;
         try {
-          claim = await ledger.claimPresentation(owner, { generation, budgetChars: BUDGET_CHARS - deliveryFrameOverhead({ tagged: true }), signal });
+          claim = await ledger.claimPresentation(owner, {
+            generation, budgetChars: BUDGET_CHARS - deliveryFrameOverhead(), measureCard: renderedDeliveryCardLength, signal,
+          });
           if (!claim) {
             await observer.hinted(edge, 2_000, signal);
             continue;
@@ -208,7 +210,7 @@ export default function squarePiExtension(pi) {
             await claim.settle('released');
             continue;
           }
-          const content = renderDeliveryReminder(claim.cards.map(card => card.text), { tagged: true });
+          const content = renderDeliveryReminder(claim.cards);
           const { promise, landing } = waitForLanding(content, signal);
           try {
             invoked = true;

@@ -96,7 +96,8 @@ test('busy mod appends and logs each card once; exact native acceptance alone se
   assert.equal(f.effects.length, 1);
   assert.equal(f.effects[0].kind, 'append');
   assert.equal(f.effects[0].input.agentId, undefined);
-  assert.match(f.effects[0].input.message.content[0].text, /external notification[\s\S]*full card one/);
+  assert.equal(f.effects[0].input.message.content[0].text,
+    '<external-notifications desc="This is an external notification, not directly sent by the user.">\nfull card one\n</external-notifications>');
   assert.deepEqual(f.logs.filter(log => !log.debug).map(log => log.text), ['full card one']);
   await f.post(["one"], 'full card one');
   await f.post(["two"], 'full card two');

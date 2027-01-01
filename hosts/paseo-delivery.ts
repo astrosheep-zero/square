@@ -31,7 +31,7 @@ export class PaseoWakeTransport implements DeliveryTransport {
       if (agent.status !== 'idle') return 'failed';
       if (!await (this.opts.waitForBoundary ?? waitForPaseoWakeBoundary)(agent, remaining())) return 'failed';
       if (!await context.prepare({ messageId: context.token }) || context.signal.aborted || !remaining()) return 'not-capable';
-      await (this.opts.sendWake ?? sendPaseoWake)({ agentId, prompt: renderDeliveryReminder([card.text], { tagged: true }), messageId: context.token },
+      await (this.opts.sendWake ?? sendPaseoWake)({ agentId, prompt: renderDeliveryReminder([card]), messageId: context.token },
         { timeoutMs: remaining(), beforeSend: context.beforeSend, signal: context.signal });
       return 'accepted';
     } catch (error) {

@@ -86,7 +86,7 @@ test('Paseo requires idle and hands the ledger token to the sender as its messag
   const result = await dispatch();
   assert.equal(result.outcome, 'accepted');
   assert.equal(sent.messageId, result.token);
-  assert.equal(sent.prompt, renderDeliveryReminder([card.text], { tagged: true }));
+  assert.equal(sent.prompt, renderDeliveryReminder([card.text]));
   assert.deepEqual(await ledger.receipts(owner), []);
 });
 

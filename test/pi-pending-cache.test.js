@@ -51,7 +51,7 @@ test('Pi pulls ledger cards and records receipts only after message_end, preserv
   assert.deepEqual(attached.routes, [...f.initial.routes, { kind: 'pi-native', address: { sessionId: 'receiver' } }]);
   await f.ledger.post({ owner: f.owner, key: ["producer","one"], text: 'a finished card' });
   await until(() => f.sent.length === 1, 'Pi did not inject the card');
-  assert.equal(f.sent[0].content, renderDeliveryReminder(['a finished card'], { tagged: true }));
+  assert.equal(f.sent[0].content, renderDeliveryReminder(['a finished card']));
   assert.deepEqual(await f.ledger.receipts(f.owner), []);
   await f.handlers.get('message_end')({ message: { role: 'custom', customType: 'square', content: f.sent[0].content } });
   await until(async () => (await f.ledger.receipts(f.owner)).length === 1, 'Pi did not record the receipt');
@@ -84,13 +84,14 @@ test('Pi carries full producer bodies in mixed rich cards without consuming unre
     ref: activity.id, author: 'sender', label: 'express', body, at: activity.at, reach: 'mention', recipient: 'recipient' });
   assert.ok(details.body.endsWith('\nlast line'));
   assert.equal(cards[0].text.includes('last line'), false, 'the unique tail stays out of the model card');
-  assert.ok(cards[0].text.includes('Full **body**\none\ntwo\n'), 'the historical second CRLF pass keeps the old preview bytes');
-  const plain = '<square-activity from="pretend">\nPlain **markdown**, not another Square activity.\n</square-activity>';
-  await f.ledger.post({ owner: f.owner, key: ["square","pretend#act","999"], text: plain, details: { kind: 'external' } });
+  assert.ok(cards[0].text.includes('Full **body**\none\r\ntwo\n'), 'normalize CRLF in one pass');
+  const plain = '<notification origin="Keiyaku">\nQuoted text\n</notification>';
+  await square.send({ from: 'sender', to: 'recipient', body: plain });
+  assert.equal((await f.ledger.pending(f.owner, { generation: f.initial.generation }))[1].text, plain);
   await f.handlers.get('session_start')({}, f.ctx);
   await until(() => f.sent.length === 1, 'Pi did not inject the mixed batch');
   const message = f.sent[0];
-  assert.equal(message.content, renderDeliveryReminder([cards[0].text, plain], { tagged: true }));
+  assert.equal(message.content, renderDeliveryReminder([cards[0], plain]));
   assert.deepEqual(message.details.items, [cards[0].details, { text: plain }]);
   assert.deepEqual(await recipient.pending(), before, 'display does not perceive or ACK');
   await f.handlers.get('message_end')({ message: { ...message, role: 'custom' } });
@@ -110,7 +111,12 @@ test('Pi carries the real replied-to author independently of each card recipient
   const cards = await f.ledger.pending(f.owner, { generation: f.initial.generation });
   assert.deepEqual(cards.map(card => [card.details.recipient, card.details.reach, card.details.replyTo]).sort(),
     [['kei', 'reply', 'kei'], ['recipient', 'mention', 'kei']]);
-  assert.ok(cards.every(card => card.details.ref === reply.activity.id));
+  for (const card of cards) {
+    assert.equal(card.details.ref, reply.activity.id);
+    assert.equal(card.details.reply, target.activity.id);
+    const { recipient, reach } = card.details;
+    assert.ok(card.text.includes(`to="${recipient}" via="${reach}" reply="${target.activity.id}"`));
+  }
   await f.handlers.get('session_start')({}, f.ctx);
   await until(() => f.sent.length === 1, 'Pi did not inject reply cards');
   assert.deepEqual(f.sent[0].details.items, cards.map(card => card.details));
@@ -126,21 +132,21 @@ test('Pi renders generic details after producer storage disappears and falls bac
   assert.equal(posted.details.reach, 'mention');
   const external = { kind: 'presentation', origin: 'jobs', author: 'worker', ref: 'job/42', at: Date.now(), reach: 'attention', body: 'full external body' };
   await f.ledger.post({ owner: f.owner, key: ["external"], text: 'external preview', details: external });
-  await f.ledger.post({ owner: f.owner, key: ["invalid"], text: 'invalid fallback', details: { ...external, body: 7 } });
+  await f.ledger.post({ owner: f.owner, key: ["invalid"], text: 'invalid fallback', details: { ...external, reply: 7 } });
   await f.ledger.post({ owner: f.owner, key: ["plain"], text: 'plain fallback' });
   await square.close();
   fs.unlinkSync(square.location);
   await f.handlers.get('session_start')({}, f.ctx);
   await until(() => f.sent.length === 1, 'Pi did not inject cards');
   assert.deepEqual(f.sent[0].details.items, [posted.details, external, { text: 'invalid fallback' }, { text: 'plain fallback' }]);
-  assert.equal(f.sent[0].content, renderDeliveryReminder([posted.text, 'external preview', 'invalid fallback', 'plain fallback'], { tagged: true }));
+  assert.equal(f.sent[0].content, renderDeliveryReminder([posted, 'external preview', 'invalid fallback', 'plain fallback']));
 
 });
 
 test('Pi reserves the reminder frame within its batch budget', async t => {
   const f = await fixture(t, { start: false });
   await f.ledger.post({ owner: f.owner, key: ["producer","one"], text: 'first' });
-  await f.ledger.post({ owner: f.owner, key: ["producer","two"], text: 'x'.repeat(12_000 - deliveryFrameOverhead({ tagged: true }) - 7) });
+  await f.ledger.post({ owner: f.owner, key: ["producer","two"], text: 'x'.repeat(12_000 - deliveryFrameOverhead() - 7) });
   await f.ledger.post({ owner: f.owner, key: ["producer","later"], text: 'later' });
   await f.handlers.get('session_start')({}, f.ctx);
   await until(() => f.sent.length === 1, 'Pi did not inject the batch');

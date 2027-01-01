@@ -56,7 +56,7 @@ export interface ProducerWrite {
   insertNotice(input: SendInput, at: number): SendResult;
   ackMatching(seat: SeatRef, input: FutureAck, at: number): number;
   acquirePost(post: SquarePost, token: string, pid: number, now: number, exportAt?: number): false | 'initial' | 'recovered';
-  settlePost(token: string, full: boolean, disposition: 'posted' | 'uncertain' | 'never-exported'): boolean;
+  settlePost(token: string, full: boolean | undefined, disposition: 'posted' | 'uncertain' | 'never-exported'): boolean;
   foldReceipt(post: SquarePost, at: number): boolean;
 }
 

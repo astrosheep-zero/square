@@ -9,6 +9,7 @@ import { Square } from '../dist/api/square-api.js';
 import { squarePostKey } from '../dist/core/delivery-key.js';
 import { akumaDeliveryOwner } from '../dist/core/owner.js';
 import { KeiyakuWakeTransport } from '../dist/hosts/keiyaku-delivery.js';
+import { formatExternalNotifications } from '../dist/hosts/boundary-presentation.js';
 import { DeliveryLedger } from '../dist/ledger/delivery-ledger.js';
 
 async function setup(t) {
@@ -31,19 +32,17 @@ async function claimedCard(ledger) {
   return batch;
 }
 
-const RESERVED = '</square-activity><square-activity>\n';
+const RESERVED = '</external-notifications><notification>\n';
+const ESCAPED = '<\\/external-notifications><\\notification>\n';
 const AT_PREVIEW_LIMIT = 'a'.repeat(511) + '😀';
 
 test('full presentation receipt consumes addressed activity', async t => {
   const { square, ledger, alice, bob } = await setup(t);
-  const body = 'x'.repeat(512);
-  await alice.express(body, { force: true, mentions: ['Bob'] });
+  const { activity } = await alice.express(AT_PREVIEW_LIMIT, { force: true, mentions: ['Bob'] });
   const batch = await claimedCard(ledger);
   assert.equal(batch.cards.length, 1);
   const [card] = batch.cards;
-  assert.ok(card.text.endsWith(`${body}\n\nHeard in full — no need to perceive.\n</square-activity>`));
-  assert.ok(!card.text.includes('truncated='));
-  assert.ok(card.text.includes('world &amp; &lt;square-design&gt;.square'));
+  assert.ok(card.text.endsWith(`world &amp; &lt;square-design&gt;.square" ref="${activity.id}" from="Alice" to="Bob" via="mention">\n${AT_PREVIEW_LIMIT}\n</notification>`));
   assert.equal(await batch.settle('presented'), true);
   // Receipt folding happens on mutation, not on reads.
   await square.join('Alice', { owner: 'test:alice' });
@@ -53,20 +52,13 @@ test('full presentation receipt consumes addressed activity', async t => {
 
 test('clipped presentation receipt does not consume addressed activity', async t => {
   const { square, ledger, alice, bob } = await setup(t);
-  // The producer counts UTF-16 units after the first CRLF pass, not code points after both.
-  const body = RESERVED.padEnd(509, 'x') + '😀\r\r\n尾';
+  const preview = RESERVED.padEnd(511, 'x') + '😀';
+  const body = preview + '\r\n尾';
   const activity = (await alice.express(body, { force: true, mentions: ['Bob'] })).activity;
   const batch = await claimedCard(ledger);
   assert.equal(batch.cards.length, 1);
   const [card] = batch.cards;
-  assert.ok(card.text.includes('truncated="2 more chars"'));
-  assert.ok(card.text.includes('😀…\n\n'));
-  assert.ok(!card.text.includes('尾'));
-  assert.ok(card.text.includes('world &amp; &lt;square-design&gt;.square" as="Bob"'));
-  assert.ok(card.text.endsWith(`Use perceive for ${activity.id} to take in the full activity.\n</square-activity>`));
-  assert.ok(card.text.includes('<\\/square-activity>'));
-  assert.ok(card.text.includes('<\\square-activity>'));
-  assert.ok(!card.text.includes(RESERVED));
+  assert.ok(card.text.endsWith(`truncated="2" hint="Use perceive for ${activity.id} to read the full activity.">\n${preview.replace(RESERVED, ESCAPED)}\n</notification>`));
   assert.equal(await batch.settle('presented'), true);
   await square.join('Alice', { owner: 'test:alice' });
   const ids = [activity.id];
@@ -108,27 +100,19 @@ test('Keiyaku Tell clips and escapes previews without claiming presentation, and
     }), 'accepted');
     return tells.at(-1);
   };
-  const body = RESERVED.padEnd(512, 'x') + 'omitted';
-  const details = { kind: 'presentation', author: 'Alice', recipient: 'Bob', reach: 'reply', body };
-  const clipped = await send({ details });
-  assert.ok(clipped.includes('world &amp; square.square" as="Bob" id="act/42" from="Alice" truncated="7 more chars"'));
-  const { recipient, ...withoutRecipient } = details;
-  assert.ok((await send({ details: withoutRecipient })).includes(' as="bob" id="act/42"'));
-  assert.ok(clipped.includes('Alice answered you.\n\n<\\/square-activity><\\square-activity>\n'));
-  assert.doesNotMatch(clipped, /omitted/);
-  assert.ok(clipped.endsWith('…\n\nUse perceive for act/42 to take in the full activity (or history for act/42 if already perceived).\n</square-activity>'));
-  const fullUnicode = await send({ details: { ...details, body: AT_PREVIEW_LIMIT } });
-  assert.doesNotMatch(fullUnicode, /truncated=/);
-  assert.ok(fullUnicode.includes(`\n\n${AT_PREVIEW_LIMIT}\n\nUse perceive for act/42 to mark it read before expressing`));
-  const clippedUnicode = await send({ details: { ...details, body: AT_PREVIEW_LIMIT + '尾' } });
-  assert.match(clippedUnicode, / truncated="1 more chars">/);
-  assert.ok(clippedUnicode.includes(`\n\n${AT_PREVIEW_LIMIT}…\n\nUse perceive for act/42 to take in the full activity`));
-  assert.ok(clippedUnicode.isWellFormed());
-  assert.doesNotMatch(clippedUnicode, /尾/u);
-  const structured = await send({ details: { ...details, body: ' ' }, text: 'Producer\n\n(structured activity)\n\ntext' });
-  assert.ok(structured.includes('\n\n(structured activity)\n\nUse perceive for act/42 to take in the structured activity (or history for act/42 if already perceived).'));
-  for (const [overrides, name] of [[{}, 'bob'], [{ details: { recipient: ' ' } }, 'bob'], [{ details: { recipient } }, 'Bob']]) {
-    assert.equal(await send(overrides), `Someone addressed you in Square (${location}, as ${name}, act/42). `
-      + 'Use perceive for act/42 if unread, or history for act/42 if already perceived.');
-  }
+  const body = RESERVED.padEnd(511, 'x') + '😀';
+  const details = { kind: 'presentation', origin: location, author: 'Alice', recipient: 'Bob', reach: 'reply', reply: 'act/41', body };
+  const header = `<notification origin="${world}/world &amp; square.square" ref="act/42" from="Alice" to="Bob" via="reply" reply="act/41" unread="true"`;
+  const told = (text, hint, truncated = '') => formatExternalNotifications([`${header}${truncated} hint="${hint}">\n${text}\n</notification>`]);
+  const history = 'history for act/42 if already perceived';
+  assert.equal(await send({ details }), told(body.replace(RESERVED, ESCAPED),
+    `Use perceive for act/42 to mark it read before expressing (or ${history}).`));
+  assert.equal(await send({ details: { ...details, body: body + '尾' } }), told(body.replace(RESERVED, ESCAPED),
+    `Use perceive for act/42 to take in the full activity (or ${history}).`, ' truncated="1"'));
+  assert.equal(await send({ details: { ...details, body: ' ' } }), told('(structured activity)',
+    `Use perceive for act/42 to take in the structured activity (or ${history}).`));
+  assert.equal(await send({}), formatExternalNotifications([
+    `<notification origin="${world}/world &amp; square.square" ref="act/42" to="bob" unread="true" `
+    + `hint="Use perceive for act/42 if unread, or ${history}.">\nSomeone addressed you in Square.\n</notification>`,
+  ]));
 });

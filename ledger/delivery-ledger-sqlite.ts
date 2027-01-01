@@ -484,7 +484,9 @@ export class LedgerStore {
     this.db.prepare("INSERT INTO attempts VALUES(?,?,?,?,?,'dispatching','{}',?,?,NULL)").run(token, seq, generation, track, routeKind, now, now + leaseMs);
     return this.getAttempt(token)!;
   }
-  claimPresentation(owner: string, generation: string, budgetChars: number, leaseMs: number, signal?: AbortSignal): Promise<{ cards: DeliveryCard[]; attempts: DeliveryAttempt[] } | undefined> {
+  claimPresentation(owner: string, generation: string, budgetChars: number, leaseMs: number,
+    measureCard = (card: DeliveryCard) => card.text.length, signal?: AbortSignal,
+  ): Promise<{ cards: DeliveryCard[]; attempts: DeliveryAttempt[] } | undefined> {
     return this.transaction(true, now => {
       if (!this.attached(owner, generation)) return undefined;
       this.normalize(now);
@@ -493,7 +495,9 @@ export class LedgerStore {
       for (const row of this.db.prepare(`SELECT c.* FROM cards c WHERE c.owner=? AND ${UNHELD_SQL} ORDER BY c.seq`).all(owner) as Row[]) {
         if (!this.eligible(row, now)) continue;
         const next = card(row);
-        const nextSize = size + next.text.length + (cards.length ? 2 : 0);
+        const length = measureCard(next);
+        if (!Number.isSafeInteger(length) || length < 0) throw new RangeError('Expected a nonnegative safe card length');
+        const nextSize = size + length + (cards.length ? 2 : 0);
         if (nextSize > budgetChars && cards.length > 0) break;
         size = nextSize;
         cards.push(next);

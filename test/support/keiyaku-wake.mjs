@@ -81,7 +81,7 @@ try {
   async function wake(recipient, attention) {
     const { seat, aku, name, owner, generation } = recipient;
     const nonce = randomUUID();
-    const body = `${nonce} </square-activity>`;
+    const body = `${nonce} </notification>`;
     const id = pair ? pair.express(entry, file, body, attention)
       : (await sender.express(body, { ...attention, force: true })).activity.id;
     const attempt = (await ledger.handoffs(owner, { generation })).at(-1);
@@ -97,11 +97,15 @@ try {
     assert.equal(tell.state, 'told');
     assert.equal(tell.deliveries.length, 1);
     assert.ok(tell.tellId);
-    const description = attention.mentions ? 'spoke your name' : 'answered you';
-    assert.equal(tell.text, [`<square-activity square="${file}" as="${name}" id="${id}" from="sender">`,
-      `sender ${description}.`, '', `${nonce} <\\/square-activity>`, '',
-      `Use perceive for ${id} to mark it read before expressing (or history for ${id} if already perceived).`,
-      '</square-activity>'].join('\n'));
+    const via = attention.mentions ? 'mention' : 'reply';
+    const reply = attention.reply ? ` reply="${attention.reply}"` : '';
+    assert.equal(tell.text, [
+      '<external-notifications desc="This is an external notification, not directly sent by the user.">',
+      `<notification origin="${file}" ref="${id}" from="sender" to="${name}" via="${via}"${reply} unread="true" `
+        + `hint="Use perceive for ${id} to mark it read before expressing (or history for ${id} if already perceived).">`,
+      `${nonce} <\\/notification>`,
+      '</notification>', '</external-notifications>',
+    ].join('\n'));
     const coordinates = { location: file, as: name, ids: [id] };
     const trace = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
     assert.deepEqual(trace.at(-2).args, coordinates);
