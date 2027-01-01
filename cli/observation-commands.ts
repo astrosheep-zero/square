@@ -3,7 +3,8 @@ import { runAntigravityHook, type AntigravityBoundary } from '../hosts/antigravi
 import { runClaudeMod } from '../hosts/claude-mod.js';
 import { runCodexHook, runCodexInterrupt } from '../hosts/codex-hook.js';
 import { runCodexWatch } from '../hosts/codex-watch.js';
-import { isSquareError } from '../core/model.js';
+import { isSquareError, validateName } from '../core/model.js';
+import { stripLeadingAt } from '../core/operation-inputs.js';
 import { truncateChars } from '../core/neutral.js';
 import type { ActivityId, StreamStart } from '../api/types.js';
 import { inbox, PAGE_CAP, formatActivityId, parseActivityId } from '../api/square-api.js';
@@ -21,7 +22,8 @@ export const streamCommand: CommandSpec<StreamIntent> = {
     for (let index = 0; index < argv.length; index++) {
       if (argv[index] === '--ndjson') ndjson = true;
       else if (argv[index] === '--for') {
-        forName = requireValue(argv, index, argv[index]);
+        forName = stripLeadingAt(requireValue(argv, index, argv[index]));
+        validateName(forName);
         index += 1;
       } else if (argv[index] === '--last') {
         if (after !== undefined) fail('Invalid stream options: last and after cannot be combined.');
@@ -41,12 +43,10 @@ export const streamCommand: CommandSpec<StreamIntent> = {
     return { ndjson, forName, start: after === undefined ? { kind: 'tail', last } : { kind: 'after', after } };
   },
   async execute(intent, context) {
-    const squarePath = requireSquarePath(context);
     if (!intent.ndjson) {
-      process.stderr.write('✕ interactive stream was removed\n· use stream with --ndjson for structured output\n');
-      process.exitCode = 2;
-      return;
+      fail('✕ interactive stream was removed\n· use tui --plain for live readable output, or stream with --ndjson for structured output');
     }
+    const squarePath = requireSquarePath(context);
     const controller = new AbortController();
     const interrupt = () => controller.abort();
     process.once('SIGINT', interrupt);

@@ -12,11 +12,18 @@ import { isExpressGate, renderExpression, renderFailureLines } from '../surfaces
 import { selectAgentSeat, type ExpressFromCli } from '../surfaces/operations.js';
 import { readStdin } from './context.js';
 
-export function saveActivityDraft(squarePath: string, name: string, body: string, now = Date.now()): string {
-  const draftDir = path.join(/^[A-Za-z][A-Za-z0-9+.-]*:/.test(squarePath) ? process.cwd() : path.dirname(squarePath), 'drafts');
-  fs.mkdirSync(draftDir, { recursive: true });
+function saveActivityDraft(squarePath: string, name: string, body: string, opened: boolean): string | undefined {
+  const uri = path.win32.parse(squarePath).root === '' && /^[A-Za-z][A-Za-z0-9+.-]*:/.test(squarePath);
+  if (!uri) {
+    const stat = fs.statSync(path.resolve(squarePath), { throwIfNoEntry: false });
+    if (stat?.isDirectory() || (!opened && !stat?.isFile())) return;
+  }
+  const draftDir = path.join(uri ? process.cwd() : path.dirname(path.normalize(squarePath)), 'drafts');
+  // Do not create a missing parent, even if it disappeared since the square was opened.
+  try { fs.mkdirSync(draftDir); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   const hash = crypto.createHash('sha256').update(body).digest('hex').slice(0, 8);
-  const stamp = new Date(now).toISOString().replace(/\.\d{3}Z$/, 'Z').replace(/[:.]/g, '-');
+  const stamp = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z').replace(/[:.]/g, '-');
   const namePart = name.replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/^-+|-+$/g, '') || 'participant';
   const base = `${stamp}-${namePart}-${hash}`;
   for (let index = 0; ; index++) {
@@ -61,8 +68,12 @@ export async function executeExpression(open: (control?: OperationControl) => Pr
   } catch (error) {
     const detail = (error as OperationError | undefined)?.operation;
     name = detail?.participant ?? name ?? 'participant';
-    // This MUST precede recovery: even an unreadable artifact cannot eat the raw body.
-    const draftPath = saveActivityDraft(squarePath, name, rawInput ?? '');
+    // Save before observing recovery; neither draft IO nor recovery can replace the refusal.
+    let draftPath: string | undefined;
+    if (rawInput?.trim() && !(square === undefined && isSquareError(error) && error.code === 'unavailable')) {
+      try { draftPath = saveActivityDraft(squarePath, name, rawInput, square !== undefined); }
+      catch { /* Best effort: keep the original failure. */ }
+    }
     if (square === undefined) square = await open().catch(() => undefined);
     const fresh = await square?.recovery(name).catch(() => undefined);
     const output = { squarePath, draftPath, participantCount: fresh?.standingCount };
@@ -89,14 +100,14 @@ export async function executeExpression(open: (control?: OperationControl) => Pr
 }
 
 /** An indeterminate or already-committed send only points to inspection, never resend. */
-export function renderActivityUncertain(opts: { squarePath: string; participantCount?: number; draftPath: string; landedId?: string; detail?: string }): string {
+export function renderActivityUncertain(opts: { squarePath: string; participantCount?: number; draftPath?: string; landedId?: string; detail?: string }): string {
   return formatRefusal(opts.squarePath, [
     opts.landedId === undefined
       ? '✕ your activity may have landed'
       : `✕ your activity landed · ${opts.landedId} — the confirmation could not finish`,
     ...(opts.detail === undefined ? [] : [`  · ${truncateExternalDiagnostic(opts.detail)}`]),
-    style('dim', `· draft kept: ${opts.draftPath}`),
-    '  · the draft is a saved copy; sending it again could repeat your activity',
+    ...(opts.draftPath === undefined ? [] : [style('dim', `· draft kept: ${opts.draftPath}`),
+      '  · the draft is a saved copy; sending it again could repeat your activity']),
     opts.landedId === undefined ? '  · check recent history before sending again' : `  · check history for ${opts.landedId}`,
   ], opts);
 }

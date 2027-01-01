@@ -12,7 +12,7 @@ import { SquareError } from '../dist/core/model.js';
 import { createArtifactPort } from '../dist/artifact/artifact.js';
 import { resourceWithArtifact } from './fixtures/resource-with-artifact.js';
 import { Square } from '../dist/api/square-api.js';
-import { CLI, ROOT, run, withName, persistSquare, draftPathFrom, testEnv } from './square-cli-helpers.js';
+import { CLI, ROOT, run, withName, persistSquare, draftPathFrom, tempSquare, testEnv } from './square-cli-helpers.js';
 
 function recovery(result, body) {
   assert.notEqual(result.status, 0);
@@ -64,6 +64,50 @@ test('missing and malformed replies keep the raw draft and explain the choice wi
     assert.match(output, /· check history to find a valid activity ID, or resend without a reply\n$/);
     assert.deepEqual(await says(file), []);
   }
+});
+
+test('express leaves no drafts for missing or directory targets, or blank stdin', async () => {
+  const file = await persistSquare(async ({ square, body }) => { await square.join('Alice', { owner: body }); });
+  const root = path.dirname(file);
+  const directory = path.join(root, 'directory.square');
+  const missing = path.join(root, 'missing.square');
+  const missingParent = path.join(root, 'absent');
+  fs.mkdirSync(directory);
+  for (const [target, input, args, reason] of [
+    [missing, 'message', [], /Square is unavailable/],
+    [missing, 'message', ['--reply', 'bad-id'], /Invalid reply/],
+    [path.join(missingParent, 'nested.square'), 'message', [], /Square is unavailable/],
+    [directory, 'message', [], /not a directory/],
+    [file, ' \n', [], /body|empty/i],
+  ]) {
+    const result = run(withName(target, 'Alice', ['express', ...args, '-']), { input });
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, reason);
+    assert.equal(fs.existsSync(path.join(root, 'drafts')), false);
+  }
+  assert.equal(fs.existsSync(missingParent), false);
+});
+
+test('a pre-open URI refusal keeps the raw draft in the working directory', () => {
+  const cwd = path.dirname(tempSquare());
+  const body = '  raw URI draft\r\n';
+  const result = run(withName('memory://draft-test', 'Alice', ['express', '--reply', 'bad-id', '-']), { cwd, input: body });
+  assert.equal(result.status, 2, result.stderr);
+  const output = recovery(result, body);
+  assert.match(output, /Invalid reply/);
+  assert.equal(fs.realpathSync(path.dirname(draftPathFrom(output))), fs.realpathSync(path.join(cwd, 'drafts')));
+});
+
+test('a read-only draft directory does not replace the Square refusal', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async (t) => {
+  const file = await persistSquare(async ({ square, body }) => { await square.join('Alice', { owner: body }); });
+  const drafts = path.join(path.dirname(file), 'drafts');
+  fs.mkdirSync(drafts, { mode: 0o555 });
+  t.after(() => fs.chmodSync(drafts, 0o755));
+  const result = run(withName(file, 'Alice', ['express', '--reply', 'act/999', 'keep these words']));
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(result.stderr, /Invalid reply: act\/999 is not in this square's history/);
+  assert.doesNotMatch(result.stderr, /draft kept/);
+  assert.deepEqual(fs.readdirSync(drafts), []);
 });
 
 test('a throttle names the wait and keeps the unsent draft when --no-wait is set', async () => {

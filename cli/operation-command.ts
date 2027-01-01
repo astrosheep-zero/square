@@ -1,7 +1,7 @@
 import * as api from '../api/square-api.js';
 import { inputFailure, type CLI_OPERATIONS, type Input, type OperationBinding } from '../surfaces/operations.js';
 import { operationText } from '../surfaces/operation-presentation.js';
-import { type CommandSpec, commandClock, commandIdentity, fail, missingLocation, readStdin, usage } from './context.js';
+import { type CommandSpec, commandClock, commandIdentity, fail, isFlagShaped, missingLocation, readStdin, usage } from './context.js';
 import { expressFromCli } from './express-presentation.js';
 
 type CliOperation = typeof CLI_OPERATIONS[number];
@@ -22,15 +22,18 @@ export function operationCommand({ operation, fields, fixed }: CliOperation): Co
         const flag = equals < 0 ? word : word.slice(0, equals);
         const field = literal ? undefined : options.find(field => field.flag === flag || field.short === flag);
         if (field === undefined) {
-          if ((!literal && word.startsWith('-') && word !== '-') || positional === undefined || Object.hasOwn(input, positional.key))
-            usage(context.command, `${context.command} does not know ${word}`);
+          const unknownFlag = !literal && isFlagShaped(word);
+          if (unknownFlag || positional === undefined || Object.hasOwn(input, positional.key)) {
+            const hint = unknownFlag && positional?.key === 'body' ? '\n· pass -- before text starting with -' : '';
+            usage(context.command, `${context.command} does not know ${word}${hint}`);
+          }
           input[positional.key] = word;
           continue;
         }
         if (field.once && Object.hasOwn(input, field.key)) usage(context.command, `${context.command} accepts one ${field.key}`);
         if (field.kind === 'boolean' && equals < 0) { input[field.key] = true; continue; }
         const value = equals < 0 ? argv[++index] : word.slice(equals + 1);
-        if (value === undefined || (equals < 0 && (value.startsWith('--') || options.some(field => field.short === value))))
+        if (value === undefined || (equals < 0 && field.key !== 'search' && (value.startsWith('--') || options.some(field => field.short === value.split('=', 1)[0]))))
           usage(context.command, `missing value for ${field.key}`);
         if (field.kind === 'array') {
           const values = field.split?.(value) ?? value.split(',');
@@ -49,9 +52,9 @@ export function operationCommand({ operation, fields, fixed }: CliOperation): Co
         exit: code => { process.exitCode = code; }, progress: text => { process.stderr.write(`${text}\n`); } };
       const parsed = operation.cliSchema.safeParse(input);
       if (!parsed.success) {
+        if (context.squarePath === undefined && parsed.error.issues.some(issue => issue.path[0] === 'location'))
+          fail(missingLocation(context.command));
         const error = inputFailure(parsed.error);
-        if (parsed.error.issues.some(issue => issue.path[0] === 'location'))
-          fail(`${error.message}\n${missingLocation(context.command)}`);
         const recovery = operation.invalid?.(input, error, binding);
         if (recovery !== undefined) return recovery;
         fail(error.message);

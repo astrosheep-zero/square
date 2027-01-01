@@ -36,6 +36,8 @@ import {
   verifyOpenCodeRuntime,
 } from '../dist/hosts/harness-opencode.js';
 
+import { run } from './square-cli-helpers.js';
+
 function enabledPlugins(pluginId) { return JSON.stringify({ installed: [{ pluginId, installed: true, enabled: true }] }); }
 function enabledClaudePlugins(pluginId) { return JSON.stringify([{ id: pluginId, version: SQUARE_IDENTITY.packageVersion, enabled: true, installPath: '/tmp/plugin' }]); }
 function clippedDiagnostic(value) { return `${[...value].slice(0, 159).join('')}…`; }
@@ -97,6 +99,23 @@ test('multi-target installation continues after an independent target fails', as
   assert.deepEqual(attempted, ['claude', 'codex']);
   assert.deepEqual(result.lines, ['codex installed']);
   assert.deepEqual(result.failures, ['✕ claude install failed: unavailable']);
+});
+
+test('harness lifecycle commands reject usage and target mistakes with exit 2', () => {
+  for (const [args, reason] of [
+    [['install'], /requires one or more targets/],
+    [['install', '--all', 'pi'], /Cannot combine install --all with named targets/],
+    [['install', 'delivery'], /Unknown install target: delivery/],
+    [['uninstall', '--force', 'pi'], /Unknown uninstall option: --force/],
+    [['harness', 'invalid'], /harness only supports doctor/],
+    [['harness', 'doctor', 'invalid'], /Unknown harness doctor target: invalid/],
+  ]) {
+    const result = run(args);
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /^✕ /);
+    assert.match(result.stderr, reason);
+    assert.ok(result.stderr.endsWith(`· check help for ${args[0]}\n`));
+  }
 });
 
 test('Square identity keeps package, plugin, and marketplace coordinates aligned', () => {

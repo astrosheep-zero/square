@@ -2,23 +2,24 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
 import { Square, harnessOwner, localUserOwner } from '../dist/api/square-api.js';
 import { createArtifactPort } from '../dist/artifact/artifact.js';
-import { commandIdentity } from '../dist/cli/context.js';
+import { commandIdentity, isFlagShaped } from '../dist/cli/context.js';
 import { streamCommand } from '../dist/cli/observation-commands.js';
 import { helpRequest, renderSubcommandHelp } from '../dist/cli/help.js';
-import { ROOT, persistSquare, run, tempSquare, testEnv, withName, withPath } from './square-cli-helpers.js';
+import { CLI, ROOT, persistSquare, run, tempSquare, testEnv, withName, withPath } from './square-cli-helpers.js';
 
 test('CLI uses a harness identity only when the environment carries one', () => {
   assert.deepEqual(commandIdentity({ USER: 'terminal' }), { owner: localUserOwner('terminal') });
   assert.deepEqual(commandIdentity({ CODEX_THREAD_ID: ' body ' }).owner, harnessOwner({ channel: 'codex', session: 'body' }));
 });
 
-test('CLI build reads stdin, keeps capacity flags, and requires explicit force to replace', async () => {
+test('CLI build accepts stdin or inline Markdown and requires explicit force to replace', () => {
   const file = tempSquare();
-  const build = (args, input) => run(withPath(file, ['build', ...args]), { input });
+  const build = (args, input) => run(['build', '--location', file, ...args], { input });
   const blank = build([], ' \n');
   assert.equal(blank.status, 2, blank.stderr);
   assert.match(blank.stderr, /Missing Markdown body snippet on stdin/);
@@ -28,20 +29,32 @@ test('CLI build reads stdin, keeps capacity flags, and requires explicit force t
   assert.equal(invalid.status, 2);
   assert.equal(invalid.stderr, '✕ invalid build option: --cap must be a positive integer or unlimited\n');
 
-  const built = build(['--cap', '5', '--throttle', '7', '--template', 'brainstorm'], 'CLI build context');
+  const built = build(['--cap', '5', '--throttle', '7', '--template', 'brainstorm', '-'], 'CLI build context');
   assert.equal(built.status, 0, built.stderr);
   assert.match(built.stdout, /cap 5\s+· throttle 7\/min/);
   const refused = build([], 'Replacement context');
   assert.equal(refused.status, 2, refused.stderr);
   assert.match(refused.stderr, /Refusing to overwrite existing square/);
   assert.match(refused.stderr, /· use build with force to overwrite\n$/);
-  const replaced = build(['--force', '--cap', 'unlimited', '--throttle-per-minute', '2'], 'Replacement context');
+  const replaced = build(['--force', '--hard-cap', '8', '--throttle-per-minute', '2', '- Replacement context']);
   assert.equal(replaced.status, 0, replaced.stderr);
-  assert.match(replaced.stdout, /cap unlimited\s+· throttle 2\/min/);
+  assert.match(replaced.stdout, /cap 8\s+· throttle 2\/min/);
   const joined = run(withName(file, 'rei', ['join']));
   assert.equal(joined.status, 0, joined.stderr);
   assert.match(joined.stdout, /Replacement context/);
   assert.doesNotMatch(joined.stdout, /CLI build context/);
+});
+
+test('CLI build without context refuses immediately at a terminal', () => {
+  const file = tempSquare();
+  const tty = 'data:text/javascript,Object.defineProperty(process.stdin,"isTTY",{value:true})';
+  const result = spawnSync(process.execPath, ['--import', tty, CLI, 'build', '--location', file], {
+    env: testEnv(), encoding: 'utf8', timeout: 5000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 2);
+  assert.equal(result.stderr, '✕ Missing Markdown context — pass text as an argument or pipe stdin\n');
+  assert.equal(fs.existsSync(file), false);
 });
 
 test('CLI joins, refuses a foreign body, and takes over the same name', async (t) => {
@@ -105,9 +118,10 @@ test('missing locations stay quiet and point at discovery', () => {
   try {
     const missing = run(['express', 'hello'], { cwd });
     assert.equal(missing.status, 2);
-    assert.match(missing.stderr, /✕ express needs a square location/);
-    assert.match(missing.stderr, /· use list to find available squares\n$/);
-    assert.match(run(['stream'], { cwd }).stderr, /· use list to find available squares\n$/);
+    assert.equal(missing.stderr, '✕ express needs a square location\n· use list to find available squares\n');
+    const stream = run(['stream', '--ndjson'], { cwd });
+    assert.equal(stream.status, 2);
+    assert.equal(stream.stderr, '✕ stream needs a square location\n· use list to find available squares\n');
     const listed = run(['ls'], { cwd });
     assert.equal(listed.status, 0, listed.stderr);
     assert.match(listed.stdout, /no squares found/);
@@ -137,6 +151,43 @@ test('directory locations explain what to pass to both readers and builders', (t
     assert.equal(result.status, 2, result.stdout + result.stderr);
     assert.match(result.stderr, /Expected a \.square file, not a directory: .*\.square/);
   }
+});
+
+test('flag shape checks the name, not whitespace in the value', () => {
+  for (const word of ['- item 1\n- item 2', '---', '-foo bar']) assert.equal(isFlagShaped(word), false, word);
+  for (const word of ['--location=/tmp/a b.square', '--wat', '-x']) assert.equal(isFlagShaped(word), true, word);
+});
+
+test('flag-shaped search values are literal; dash-led Markdown is a positional body', async () => {
+  let owner;
+  const file = await persistSquare(async ({ square, body }) => {
+    owner = body;
+    const { participant } = await square.join('Alice', { owner });
+    await participant.express('unrelated activity');
+    await participant.express('search terms: --location -C --help');
+  }, { hardCap: null });
+  for (const term of ['--location', '-C', '--help']) {
+    const found = run(['history', '--search', term, '--location', file]);
+    assert.equal(found.status, 0, found.stderr);
+    assert.match(found.stdout, /search terms: --location -C --help/);
+    assert.doesNotMatch(found.stdout, /unrelated activity/);
+  }
+
+  const express = (...args) => run(['express', '--location', file, '--as', '@Alice', '--owner', owner, ...args]);
+  const markdown = '- item 1\n- item 2';
+  const sent = express(markdown);
+  assert.equal(sent.status, 0, sent.stderr);
+  const literal = express('--', '--help');
+  assert.equal(literal.status, 0, literal.stderr);
+  for (const option of ['--location=/tmp/another square.square', '--as=value', '--owner=value']) {
+    const refused = express(option);
+    assert.equal(refused.status, 2, refused.stdout);
+    assert.ok(refused.stderr.includes(`✕ express does not know ${option}\n`));
+    assert.match(refused.stderr, /· pass -- before text starting with -/);
+  }
+  const square = await Square.at({ path: file });
+  try { assert.deepEqual((await square.history()).activities.slice(-2).map(activity => activity.body), [markdown, '--help']); }
+  finally { await square.close(); }
 });
 
 test('an unknown history option points at its help', async () => {
@@ -181,6 +232,12 @@ test('scoped help resolves aliases and refuses unknown commands', () => {
   assert.doesNotMatch(renderSubcommandHelp('done'), /<body/);
   assert.match(renderSubcommandHelp('express'), /<body \| ->\s+What you say or do/);
   assert.match(renderSubcommandHelp('history'), /--ids .*like act\/12/);
+  assert.match(renderSubcommandHelp('build'), /--hard-cap.*\[<markdown \| ->\]/);
+  assert.match(renderSubcommandHelp('express'), /Pass -- before text starting with -/);
+  assert.match(renderSubcommandHelp('stream'), /stream --ndjson.*\n\n.*tui --plain/);
+  assert.match(renderSubcommandHelp('harness'), /delivery\s+Check host delivery ledger health/);
+  assert.match(renderSubcommandHelp('mcp-server'), /claudecode\/toolUseId.*antigravity\.google\/conversation_id.*MCP roots/);
+  assert.match(renderSubcommandHelp('install'), /Antigravity uses its own installer.*[\s\S]*--force Accepted for compatibility/);
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'square-help-'));
   try {
     const missing = path.join(cwd, 'missing.square');
@@ -198,15 +255,18 @@ test('scoped help resolves aliases and refuses unknown commands', () => {
   } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
 });
 
-test('stream parses a canonical cursor and refuses without ndjson', async () => {
-  const context = { command: 'stream', squarePath: tempSquare(), cwd: ROOT, homeDir: os.homedir(), env: testEnv() };
-  assert.deepEqual(streamCommand.parse(['--ndjson', '--after', 'act/12'], context), {
-    ndjson: true, forName: undefined, start: { kind: 'after', after: 'act/12' },
+test('stream normalizes recipient names, checks the cursor, and requires ndjson', () => {
+  const file = tempSquare();
+  const context = { command: 'stream', squarePath: file, cwd: ROOT, homeDir: os.homedir(), env: testEnv() };
+  assert.deepEqual(streamCommand.parse(['--ndjson', '--for', '@alice', '--after', 'act/12'], context), {
+    ndjson: true, forName: 'alice', start: { kind: 'after', after: 'act/12' },
   });
-  const file = await persistSquare(async () => {});
-  const refused = run(withPath(file, ['stream']));
-  assert.equal(refused.status, 2);
-  assert.match(refused.stderr, /· use stream with --ndjson for structured output\n$/);
+  assert.throws(() => streamCommand.parse(['--ndjson', '--for', '@bad/name/'], context), { code: 'invalid_name' });
+  for (const args of [['stream'], withPath(file, ['stream'])]) {
+    const refused = run(args);
+    assert.equal(refused.status, 2);
+    assert.equal(refused.stderr, '✕ interactive stream was removed\n· use tui --plain for live readable output, or stream with --ndjson for structured output\n');
+  }
 });
 
 test('human is reserved on CLI join/writes and non-local-user SDK handles while local SDK and read queries work', async (t) => {

@@ -5,7 +5,7 @@ import {
   type HarnessTargetResult,
 } from '../hosts/harness.js';
 
-import { type CommandSpec } from './context.js';
+import { type CommandSpec, usage } from './context.js';
 
 export type HarnessCommandAction = HarnessAction;
 export interface ParsedHarnessCommand {
@@ -29,10 +29,10 @@ type HarnessTargetExecutor = typeof executeHarnessTarget;
 function installTargets(intent: ParsedInstallCommand, action: 'install' | 'uninstall'): string[] {
   const available = harnessTargets().filter((target) => target.capabilities.includes(action));
   const names = intent.all ? available.map((target) => target.name) : [...new Set(intent.targets)];
-  if (names.length === 0) throw new Error(`${action} requires one or more targets, or --all`);
+  if (names.length === 0) usage(action, `${action} requires one or more targets, or --all`);
   for (const name of names) {
     if (!available.some((target) => target.name === name)) {
-      throw new Error(`Unknown ${action} target: ${name}`);
+      usage(action, `Unknown ${action} target: ${name}`);
     }
   }
   return names;
@@ -43,10 +43,9 @@ function parseInstall(argv: string[], action: 'install' | 'uninstall'): ParsedIn
   const force = argv.includes('-f') || argv.includes('--force');
   const allowedOptions = action === 'install' ? ['--all', '-f', '--force'] : ['--all'];
   const option = argv.find((argument) => argument.startsWith('-') && !allowedOptions.includes(argument));
-  if (option !== undefined) throw new Error(`Unknown ${action} option: ${option}`);
-  if (action === 'uninstall' && force) throw new Error(`Unknown uninstall option: ${argv.find((item) => item === '-f' || item === '--force')}`);
+  if (option !== undefined) usage(action, `Unknown ${action} option: ${option}`);
   const targets = argv.filter((argument) => !argument.startsWith('-'));
-  if (all && targets.length > 0) throw new Error(`Cannot combine ${action} --all with named targets`);
+  if (all && targets.length > 0) usage(action, `Cannot combine ${action} --all with named targets`);
   return { targets, all, force };
 }
 
@@ -93,20 +92,20 @@ export const installCommand = targetCommand('install');
 export const uninstallCommand = targetCommand('uninstall');
 
 export const harnessCommand: CommandSpec<ParsedHarnessCommand, HarnessCommandResult> = {
-  parse(argv) {
-    if (argv[0] !== 'doctor') throw new Error('harness only supports doctor');
-    const rest = argv.slice(1);
-    const option = rest.find((argument) => argument.startsWith('-'));
-    if (option !== undefined) throw new Error(`Unknown harness option: ${option}`);
-    if (rest.length > 1) throw new Error('harness doctor accepts at most one target');
-    return {
-      target: rest[0],
-    };
+  parse(argv, { command }) {
+    const [action, ...targets] = argv;
+    if (action !== 'doctor') usage(command, 'harness only supports doctor');
+    const option = targets.find(argument => argument.startsWith('-'));
+    if (option !== undefined) usage(command, `Unknown harness option: ${option}`);
+    if (targets.length > 1) usage(command, 'harness doctor accepts at most one target');
+    return { target: targets[0] };
   },
   async execute(intent, context) {
-    const targetNames = intent.target === undefined
-      ? harnessTargets().map((target) => target.name)
-      : [intent.target];
+    const available = harnessTargets().filter(target => target.capabilities.includes('doctor'));
+    if (intent.target !== undefined && !available.some(target => target.name === intent.target)) {
+      usage(context.command, `Unknown harness doctor target: ${intent.target}`);
+    }
+    const targetNames = intent.target === undefined ? available.map(target => target.name) : [intent.target];
     const results: HarnessTargetResult[] = [];
     for (const target of targetNames) {
       results.push(await executeHarnessTarget(target, 'doctor', {

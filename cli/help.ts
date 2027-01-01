@@ -1,5 +1,5 @@
 import { CLI_OPERATIONS } from '../surfaces/operations.js';
-import { LOCATION_REQUIRED_COMMANDS } from './context.js';
+import { GLOBAL_OPTIONS, LOCATION_REQUIRED_COMMANDS, SUBCOMMAND_VALUE_OPTIONS } from './context.js';
 
 interface CommandHelp {
   names: readonly string[];
@@ -14,11 +14,11 @@ interface CommandHelp {
 const COMMANDS: readonly CommandHelp[] = [
   { names: ['help'], usage: 'help [command]', summary: 'Show the command index or help for one command.' },
   { names: ['version'], usage: 'version', summary: 'Print the installed version.', hiddenFromIndex: true },
-  { names: ['mcp-server'], usage: 'mcp-server', summary: 'Start the MCP stdio server.', hiddenFromIndex: true, details: ['Use list to find squares in .square/, or build to create one from Markdown without joining (prefer .square/<name>.square). Single-square tools require location on each call.', 'Participant tools accept as on each call; join requires an explicit name.', 'Session identity comes from request _meta.threadId (Codex) or _meta["ai.opencode/sessionID"] (OpenCode), falling back to the startup environment.'] },
+  { names: ['mcp-server'], usage: 'mcp-server', summary: 'Start the MCP stdio server.', hiddenFromIndex: true, details: ['Use list to find squares in .square/, or build to create one from Markdown without joining (prefer .square/<name>.square). Single-square tools require location on each call.', 'Participant tools accept as on each call; join requires an explicit name.', 'Codex and OpenCode use request _meta.threadId and _meta["ai.opencode/sessionID"] respectively, with startup identity as a fallback.', 'The Claude plugin binds each call through _meta["claudecode/toolUseId"]. The Antigravity plugin uses _meta["antigravity.google/conversation_id"] and MCP roots for relative workspace paths.'] },
   {
-    names: ['build'], usage: 'build [--cap <N|unlimited>] [--template <name>] [--throttle N] [-f] < body.md', group: 'host',
-    summary: 'Create a square from Markdown on stdin (prefer .square/<name>.square so list discovers it).',
-    details: ['Squares under .square/ are discovered by list and auto-create .square/.gitignore.', '', 'Options:', '  --cap <N|unlimited>  Set a per-participant activity cap (default unlimited).', '  --template <name>    Append a packaged activity guide.', '  --throttle <N>       Allow at most N public activities per minute.', '  -f, --force          Replace an existing artifact.'],
+    names: ['build'], usage: 'build [--hard-cap <N|unlimited>] [--template <name>] [--throttle N] [-f] [<markdown | ->]', group: 'host',
+    summary: 'Create a square from inline or piped Markdown (prefer .square/<name>.square so list discovers it).',
+    details: ['Squares under .square/ are discovered by list and auto-create .square/.gitignore.', 'Pass - to read stdin explicitly, or -- before Markdown that looks like a flag.', '', 'Options:', '  --hard-cap, --cap <N|unlimited>  Set a per-participant activity cap (default unlimited).', '  --template <name>               Append a packaged activity guide.', '  --throttle, --throttle-per-minute <N>  Allow at most N public activities per minute.', '  -f, --force                     Replace an existing artifact.'],
   },
   {
     names: ['tui'], usage: 'tui [--cwd <dir>] [--last <N>] [--plain]', optionalLocation: true, group: 'host',
@@ -26,9 +26,9 @@ const COMMANDS: readonly CommandHelp[] = [
     details: ['Without --location, start with the most recently active square in .square/.', 'Scroll with ↑/↓, switch with Tab, refresh with r and quit with q.', '', 'Options:', '  --cwd <dir> Resolve discovery and relative locations from this directory.', '  --last <N>  Show the last N activities first (default 30, maximum 100; 0 for live only).', '  --plain     Print a live stream until Ctrl+C (automatic when piped).'],
   },
   {
-    names: ['stream'], usage: 'stream [--ndjson [--for <name>] [--last <N> | --after <id>]]', hiddenFromIndex: true,
-    summary: 'Follow activity without marking it perceived.',
-    details: ['Options:', '  --ndjson       Emit one JSON event per line.', '  --for <name>   With --ndjson, emit notifications for one participant.', '  --last <N>     Emit the last N eligible activities first (default 10, maximum 100).', '  --after <id>   Resume after a canonical activity id (act/12).'],
+    names: ['stream'], usage: 'stream --ndjson [--for <name>] [--last <N> | --after <id>]', hiddenFromIndex: true,
+    summary: 'Follow activity without marking it perceived. Use tui --plain for readable live output.',
+    details: ['Options:', '  --ndjson       Emit one JSON event per line (required).', '  --for <name>   Emit notifications for one participant; a leading @ is optional.', '  --last <N>     Emit the last N eligible activities first (default 10, maximum 100).', '  --after <id>   Resume after a canonical activity id (act/12).'],
   },
   {
     names: ['inbox'], usage: 'inbox --for-owner <owner> [--limit <N>]', hiddenFromIndex: true,
@@ -43,7 +43,7 @@ const COMMANDS: readonly CommandHelp[] = [
   {
     names: ['install'], usage: 'install (--all | <target>...) [-f]', group: 'maintenance',
     summary: 'Install Square support for one or more agent hosts.',
-    details: ['Targets:', '  claude, codex, opencode, pi', '', 'Options:', '  --all       Install every supported target.', '  -f, --force Replace existing managed links.'],
+    details: ['Targets:', '  claude, codex, opencode, pi', '  Antigravity uses its own installer and the plugins/antigravity bundle.', '', 'Options:', '  --all       Install every supported target.', '  -f, --force Accepted for compatibility; managed entries already update on install.'],
   },
   {
     names: ['uninstall'], usage: 'uninstall (--all | <target>...)', group: 'maintenance',
@@ -53,7 +53,7 @@ const COMMANDS: readonly CommandHelp[] = [
   {
     names: ['harness'], usage: 'harness doctor [claude|codex|opencode|pi|delivery]', optionalLocation: true, group: 'maintenance', hiddenFromIndex: true,
     summary: 'Diagnose installed agent-host support.',
-    details: ['Targets:', '  claude, codex, opencode, pi  Diagnose one installed adapter.', '  delivery                      Diagnose pending delivery and recent wake-release reasons for the selected square.'],
+    details: ['Targets:', '  claude, codex, opencode, pi  Diagnose one installed adapter.', '  delivery                      Check host delivery ledger health (unknown attempts, repeated failures, and sessions without a route).'],
   },
   {
     names: ['migrate'], usage: 'migrate', group: 'maintenance',
@@ -71,7 +71,8 @@ const COMMANDS: readonly CommandHelp[] = [
     };
     const slot = (field: typeof fields[number]) => field.required ? usage(field, '|') : `[${usage(field, '|')}]`;
     return { names, summary, group: operation.group, usage: [...coordinates.map(slot), '{command}', ...options.map(slot)].join(' '),
-      details: ['Options:', ...[...coordinates, ...options].map(field => `  ${usage(field, ', ')}  ${field.schema.description ?? ''}`)] };
+      details: ['Options:', ...[...coordinates, ...options].map(field => `  ${usage(field, ', ')}  ${field.schema.description ?? ''}`),
+        ...(operation.name === 'express' ? ['Pass -- before text starting with - if it looks like a flag.'] : [])] };
   }),
 ];
 
@@ -113,10 +114,13 @@ export function helpRequest(rawArgs: string[]): { command?: string } | undefined
   for (let index = 0; index < rawArgs.length; index++) {
     const arg = rawArgs[index];
     if (arg === '--') break;
-    if (arg === '--location' || arg === '--as' || arg === '--owner') {
+    if (GLOBAL_OPTIONS.has(arg)) {
       const value = rawArgs[++index];
       if (value === undefined || value.startsWith('--')) return undefined;
-    } else args.push(arg);
+    } else {
+      args.push(arg);
+      if (args.length > 1 && SUBCOMMAND_VALUE_OPTIONS.has(arg)) index++;
+    }
   }
   if (isHelpFlag(args[0])) return {};
   if (args[0] === 'help') {

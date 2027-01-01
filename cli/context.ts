@@ -7,6 +7,7 @@ import { SquareError, type HardCap, type WakeAddress, validateName } from '../co
 import { Square } from '../api/square-api.js';
 import { stripLeadingAt } from '../core/operation-inputs.js';
 import type { OperationControl } from '../api/types.js';
+import { CLI_OPERATIONS } from '../surfaces/operations.js';
 
 function squareClock(env: NodeJS.ProcessEnv, clock?: () => number): () => number {
   if (clock !== undefined) return clock;
@@ -88,14 +89,25 @@ export function parseNonNegativeInteger(value: string, flag: string): number {
   return parsed;
 }
 
-export function parseHardCap(value: string): HardCap {
+export function parseHardCap(value: string, flag: string): HardCap {
   if (value === 'unlimited') return null;
   const parsed = Number(value);
-  if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(parsed)) fail('✕ invalid build option: --cap must be a positive integer or unlimited');
+  if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(parsed)) fail(`✕ invalid build option: ${flag} must be a positive integer or unlimited`);
   return parsed;
 }
 
 export const LOCATION_REQUIRED_COMMANDS = new Set(['build', 'stream', 'doctor', 'migrate']);
+export const GLOBAL_OPTIONS = new Set(['--location', '--as', '--owner']);
+export const SUBCOMMAND_VALUE_OPTIONS = new Set([
+  ...CLI_OPERATIONS.flatMap(({ fields }) => fields.flatMap(({ kind, positional, flag, short }) =>
+    kind === 'boolean' || positional || GLOBAL_OPTIONS.has(flag) ? [] : short === undefined ? [flag] : [flag, short])),
+  '--cap', '--hard-cap', '--template', '--throttle', '--throttle-per-minute',
+  '--cwd', '--last', '--for', '--after', '--for-owner', '--limit',
+]);
+
+export function isFlagShaped(word: string): boolean {
+  return /^--?[A-Za-z][A-Za-z0-9-]*(?:=|$)/.test(word);
+}
 
 export interface ParsedGlobalArgs {
   squarePath?: string;
@@ -105,29 +117,28 @@ export interface ParsedGlobalArgs {
 }
 
 export async function parseGlobalArgs(rawArgs: string[]): Promise<ParsedGlobalArgs> {
-  const args = [...rawArgs];
+  const args: string[] = [];
   let requestedPath: string | undefined;
   let name: string | undefined;
   let owner: Owner | undefined;
-  for (let index = 0; index < args.length; index++) {
-    if (args[index] === '--') break;
-    if (args[index] === '--location') {
-      requestedPath = requireValue(args, index, args[index]);
-      args.splice(index, 2);
-      index -= 1;
-    } else if (args[index] === '--owner') {
-      owner = requireValue(args, index, args[index]);
-      args.splice(index, 2);
-      index -= 1;
-    } else if (args[index] === '--as') {
-      name = stripLeadingAt(requireValue(args, index, args[index]));
-      args.splice(index, 2);
-      index -= 1;
+  for (let index = 0; index < rawArgs.length; index++) {
+    const arg = rawArgs[index];
+    if (arg === '--') { args.push(...rawArgs.slice(index)); break; }
+    if (GLOBAL_OPTIONS.has(arg)) {
+      const value = requireValue(rawArgs, index, arg);
+      index++;
+      if (arg === '--location') requestedPath = value;
+      else if (arg === '--as') name = stripLeadingAt(value);
+      else owner = value;
+    } else {
+      args.push(arg);
+      if (args.length > 1 && SUBCOMMAND_VALUE_OPTIONS.has(arg) && index + 1 < rawArgs.length) args.push(rawArgs[++index]);
     }
   }
   const command = args[0];
   if (name !== undefined) validateName(name);
-  if (LOCATION_REQUIRED_COMMANDS.has(command) && requestedPath === undefined) fail(missingLocation(command));
+  // Stream requires a location only after selecting NDJSON mode.
+  if (command !== 'stream' && LOCATION_REQUIRED_COMMANDS.has(command) && requestedPath === undefined) fail(missingLocation(command));
   return { squarePath: requestedPath, name, owner, args };
 }
 
