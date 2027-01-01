@@ -1,4 +1,4 @@
-import { DeliveryLedger, type DeliveryRoute } from '../ledger/delivery-ledger.js';
+import { DeliveryLedger, deliveryLedgerLocation, type DeliveryRoute } from '../ledger/delivery-ledger.js';
 import { ensureDeliverySession } from '../ledger/session-lifecycle.js';
 import { truncateChars } from '../core/neutral.js';
 import type { Owner } from '../core/owner.js';
@@ -23,7 +23,7 @@ export function truncateExternalDiagnostic(diagnostic: string): string {
   return `${truncateChars(diagnostic, EXTERNAL_DIAGNOSTIC_MAX_CHARS - 1).text}…`;
 }
 
-const CONTEXT_MAX = 1200;
+export const BOUNDARY_CONTEXT_MAX = 4096;
 
 /** The sink must resolve only after the host has actually accepted the output. */
 export async function presentPendingAtBoundary<T>(
@@ -33,11 +33,11 @@ export async function presentPendingAtBoundary<T>(
   signal?: AbortSignal,
   ensure?: { route: DeliveryRoute | undefined },
 ): Promise<T | undefined> {
-  const ledger = await DeliveryLedger.open({ location: env.SQUARE_DELIVERY, signal });
+  const ledger = await DeliveryLedger.open({ location: deliveryLedgerLocation(env), signal });
   try {
     const session = ensure ? await ensureDeliverySession(ledger, owner, ensure.route, signal) : await ledger.session(owner, signal);
     if (!session || session.state !== 'attached' || signal?.aborted) return undefined;
-    const claim = await ledger.claimPresentation(owner, { generation: session.generation, budgetChars: CONTEXT_MAX - deliveryFrameOverhead({ tagged: true }), signal });
+    const claim = await ledger.claimPresentation(owner, { generation: session.generation, budgetChars: BOUNDARY_CONTEXT_MAX - deliveryFrameOverhead({ tagged: true }), signal });
     if (!claim) return undefined;
     let current: boolean;
     try { current = await claim.current(signal); }

@@ -109,9 +109,11 @@ test('Keiyaku Tell clips and escapes previews without claiming presentation, and
     return tells.at(-1);
   };
   const body = RESERVED.padEnd(512, 'x') + 'omitted';
-  const details = { kind: 'presentation', author: 'Alice', reach: 'reply', body };
+  const details = { kind: 'presentation', author: 'Alice', recipient: 'Bob', reach: 'reply', body };
   const clipped = await send({ details });
-  assert.ok(clipped.includes('world &amp; square.square" as="bob" id="act/42" from="Alice" truncated="7 more chars"'));
+  assert.ok(clipped.includes('world &amp; square.square" as="Bob" id="act/42" from="Alice" truncated="7 more chars"'));
+  const { recipient, ...withoutRecipient } = details;
+  assert.ok((await send({ details: withoutRecipient })).includes(' as="bob" id="act/42"'));
   assert.ok(clipped.includes('Alice answered you.\n\n<\\/square-activity><\\square-activity>\n'));
   assert.doesNotMatch(clipped, /omitted/);
   assert.ok(clipped.endsWith('…\n\nUse perceive for act/42 to take in the full activity (or history for act/42 if already perceived).\n</square-activity>'));
@@ -125,6 +127,8 @@ test('Keiyaku Tell clips and escapes previews without claiming presentation, and
   assert.doesNotMatch(clippedUnicode, /尾/u);
   const structured = await send({ details: { ...details, body: ' ' }, text: 'Producer\n\n(structured activity)\n\ntext' });
   assert.ok(structured.includes('\n\n(structured activity)\n\nUse perceive for act/42 to take in the structured activity (or history for act/42 if already perceived).'));
-  assert.equal(await send({}), `Someone addressed you in Square (${location}, as bob, act/42). `
-    + 'Use perceive for act/42 if unread, or history for act/42 if already perceived.');
+  for (const [overrides, name] of [[{}, 'bob'], [{ details: { recipient: ' ' } }, 'bob'], [{ details: { recipient } }, 'Bob']]) {
+    assert.equal(await send(overrides), `Someone addressed you in Square (${location}, as ${name}, act/42). `
+      + 'Use perceive for act/42 if unread, or history for act/42 if already perceived.');
+  }
 });

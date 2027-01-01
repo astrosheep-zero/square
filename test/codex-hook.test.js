@@ -5,18 +5,23 @@ import path from 'node:path';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { DeliveryLedger } from '../dist/ledger/delivery-ledger.js';
-import { deliveryFrameOverhead, renderDeliveryReminder } from '../dist/hosts/boundary-presentation.js';
+import { DeliveryLedger, deliveryLedgerLocation } from '../dist/ledger/delivery-ledger.js';
+import { BOUNDARY_CONTEXT_MAX, renderDeliveryReminder } from '../dist/hosts/boundary-presentation.js';
+import { ATTENTION_BODY_MAX, formatSquareActivityNotification } from '../dist/core/notification-text.js';
 import { runCodexHook, runCodexInterrupt } from '../dist/hosts/codex-hook.js';
 import { runCodexWatch } from '../dist/hosts/codex-watch.js';
 import { harnessOwner } from '../dist/core/owner.js';
 
-async function fixture(t) {
+async function fixture(t, { defaultLedger = false } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'square-codex-hook-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const env = { ...process.env, SQUARE_DELIVERY: path.join(root, 'delivery.sqlite'), SQUARE_CODEX_BOUNDARIES: path.join(root, 'boundaries.json') };
+  if (defaultLedger) {
+    t.mock.method(os, 'homedir', () => root);
+    delete env.SQUARE_DELIVERY;
+  }
   const owner = harnessOwner({ channel: 'codex', session: 'thread' });
-  const ledger = await DeliveryLedger.open({ location: env.SQUARE_DELIVERY });
+  const ledger = await DeliveryLedger.open({ location: deliveryLedgerLocation(env) });
   t.after(() => ledger.close());
   await ledger.attach({ owner, expectedGeneration: null, routes: [] });
   await ledger.post({ owner, key: ["fixture","1"], text: 'hello from a producer' });
@@ -36,15 +41,37 @@ test('Codex confirms only after the output sink accepts the response', async t =
   await runCodexHook(JSON.stringify(input), env, () => assert.fail('already presented'));
 });
 
-test('Codex reserves the reminder frame within its context budget', async t => {
+test('Codex fits two full activity cards in one reminder and reserves space for the frame', async t => {
   const { env, ledger, owner, input } = await fixture(t);
-  const remaining = 1200 - deliveryFrameOverhead({ tagged: true }) - 'hello from a producer'.length - 2;
-  await ledger.post({ owner, key: ["fixture","2"], text: 'x'.repeat(remaining) });
-  await ledger.post({ owner, key: ["fixture","3"], text: 'later' });
+  const cards = ['hello from a producer'];
+  const post = (index, text) => ledger.post({ owner, key: ['fixture', String(index)], text });
+  for (const [index, from] of [[2, 'Alice'], [3, 'Sam']]) {
+    const { text } = formatSquareActivityNotification({
+      square: '/work/squares/conversation.square', recipient: 'Bob', id: `act/${index}`, from, reach: 'mention',
+      body: 'x'.repeat(ATTENTION_BODY_MAX), clipMode: 'codepoint', closingNote: () => 'Heard in full — no need to perceive.',
+    });
+    await post(index, text);
+    cards.push(text);
+  }
+  const frame = { tagged: true };
+  const padding = 'x'.repeat(BOUNDARY_CONTEXT_MAX - renderDeliveryReminder([...cards, ''], frame).length);
+  await post(4, padding);
+  await post(5, 'later');
   let output;
   await runCodexHook(JSON.stringify(input), env, text => { output = JSON.parse(text); });
-  assert.equal(output.hookSpecificOutput.additionalContext.length, 1200);
-  assert.deepEqual((await ledger.receipts(owner)).map(receipt => receipt.key).sort(), [["fixture","1"], ["fixture","2"]]);
+  const context = output.hookSpecificOutput.additionalContext;
+  assert.equal(context.length, BOUNDARY_CONTEXT_MAX);
+  assert.equal(context, renderDeliveryReminder([...cards, padding], frame));
+  assert.deepEqual((await ledger.receipts(owner)).map(receipt => receipt.key).sort(),
+    [1, 2, 3, 4].map(index => ['fixture', String(index)]));
+});
+
+test('Codex uses the default ledger when its supplied environment omits the override', async t => {
+  const { env, ledger, owner, input } = await fixture(t, { defaultLedger: true });
+  await runCodexHook(JSON.stringify(input), env, text => {
+    assert.match(JSON.parse(text).hookSpecificOutput.additionalContext, /hello from a producer/);
+  });
+  assert.equal((await ledger.receipts(owner)).length, 1);
 });
 
 test('the actual CLI writes one hook response before recording its receipt', async t => {

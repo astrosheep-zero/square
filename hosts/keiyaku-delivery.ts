@@ -57,7 +57,9 @@ export class KeiyakuWakeTransport implements DeliveryTransport {
     const location = card.key[1];
     const post = location && path.isAbsolute(location) ? parseSquarePostKey(location, card.key) : undefined;
     if (post?.kind !== 'activity') return 'not-capable';
-    const prompt = wakePrompt(card, location, post.recipientKey, formatActivityId(post.index));
+    const namedRecipient = card.details?.recipient;
+    const recipient = typeof namedRecipient === 'string' && namedRecipient.trim() ? namedRecipient : post.recipientKey;
+    const prompt = wakePrompt(card, location, recipient, formatActivityId(post.index));
     const current = () => !context.signal.aborted && Date.now() < context.deadline;
     let sdk: KeiyakuSdk, target: Akuma;
     try {
