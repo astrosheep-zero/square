@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@astrosheep/paseo-ui": "^0.3.0",
-    "@astrosheep/square": "^0.7.7",
+    "@astrosheep/square": "^0.7.9",
     "marked": "^17.0.6"
   },
   "devDependencies": {
