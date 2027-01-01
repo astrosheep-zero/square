@@ -2,6 +2,7 @@ import path from 'node:path';
 
 /** Shared identity, error and paging types used below both Channel and Agora. */
 export type Owner = string;
+export type ActivityId = `act/${number}`;
 
 export type SquareErrorCode =
   | 'invalid_name'
@@ -26,6 +27,7 @@ export type InternalSquareErrorCode = SquareErrorCode
 export interface UnreadActivitySummary {
   readonly name: string;
   readonly count: number;
+  readonly latestActivityId?: ActivityId;
   readonly latestActivityAgeMs: number;
   readonly preview: { readonly body?: string; readonly structured: boolean };
 }

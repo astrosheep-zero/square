@@ -48,8 +48,11 @@ export function formatRefusal(
 
 function formatAge(ms: number | undefined): string {
   if (ms === undefined) return '(none)';
-  if (ms < 1000) return `${Math.max(0, ms)}ms`;
-  return `${Math.floor(ms / 1000)}s`;
+  if (ms < 10_000) return 'just now';
+  if (ms < 60_000) return `${Math.floor(ms / 1000)}s ago`;
+  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m ago`;
+  if (ms < 86_400_000) return `${Math.floor(ms / 3_600_000)}h ago`;
+  return `${Math.floor(ms / 86_400_000)}d ago`;
 }
 
 export function renderPresenceLines(recent: readonly ParticipantSummary[], now: number, limit = 5): string[] {
@@ -84,7 +87,7 @@ export function previewBodyFacts(body: string, maxLen = BODY_PREVIEW_LENGTH): { 
   };
 }
 
-const UNREAD_PREVIEW_CHARS = 120;
+const UNREAD_PREVIEW_CHARS = 400;
 
 function renderedBody(body: string | undefined, maxChars: number | undefined): { text: string; clipped: boolean } {
   if (!body) return { text: '', clipped: false };
@@ -200,7 +203,9 @@ export function renderUnreadSummary(activitySummaries: readonly UnreadActivitySu
         ? { text: item.preview.structured ? '(structured activity)' : '(empty)', remaining: 0 }
         : truncateChars(compact, UNREAD_PREVIEW_CHARS);
       const bodyText = bodyPreview.remaining === 0 ? bodyPreview.text : `${bodyPreview.text}${style('dim', `… (+${bodyPreview.remaining} chars)`)}`;
-      return style('dim', `  · ${participantIdentity(item.name)} spoke — ${formatAge(item.latestActivityAgeMs)} ago · "${bodyText}"`);
+      const { count, latestActivityId: id } = item;
+      const detail = count > 1 ? `${count} messages${id === undefined ? '' : `, latest ${id}`}` : id;
+      return style('dim', `  · ${participantIdentity(item.name)} spoke${detail === undefined ? '' : ` (${detail})`} — ${formatAge(item.latestActivityAgeMs)} · "${bodyText}"`);
     }),
     ...(remainingSummaries === 0 ? [] : [style('dim', `  · ${remainingSummaries} more participants have unread activity`)]),
   ];

@@ -7,15 +7,16 @@ import { SquareError, type ActivityMetadata, type Owner, type WakeAddress } from
 
 export function stripLeadingAt(value: string): string { return value.startsWith('@') ? value.slice(1) : value; }
 
-export const location = z.string().describe('Path to the .square file.');
-export const requiredParticipant = z.string().describe('Your name in the square.');
+const requiredString = () => z.string({ error: issue => issue.input === undefined ? 'is required' : undefined });
+export const location = requiredString().describe('Path to the .square file.');
+export const requiredParticipant = requiredString().describe('Your name in the square.');
 export const participant = requiredParticipant.optional().describe(requiredParticipant.description!);
 const activityId = z.string().regex(ACTIVITY_ID_PATTERN, { error: 'must be an activity id like act/12', abort: true })
   .refine(id => parseActivityId(id) !== undefined, 'must be a representable activity id') as z.ZodType<ActivityId>;
 const from = z.array(z.string()).optional().describe('Only what these participants said.');
-export const body = z.string().describe('What you say or do. Markdown works; *asterisks* mark an action.');
+export const body = requiredString().describe('What you say or do. Markdown works; *asterisks* mark an action.');
 export const buildShape = {
-  markdown: z.string().refine(text => text.trim() !== '', 'must not be blank').describe('Markdown context for the new square.'),
+  markdown: requiredString().refine(text => text.trim() !== '', 'must not be blank').describe('Markdown context for the new square.'),
   hardCap: z.int().positive().nullable().optional().describe('Activities per participant. Omit or pass null for unlimited.'),
   throttlePerMinute: z.int().positive().optional().describe('Maximum public activities per minute.'),
   template: z.string().optional().describe('Packaged guide to append to the warmup.'),
@@ -66,11 +67,11 @@ export const historyShape = {
   maxChars: z.number().int().min(0).optional().describe('Characters per body (default 8192).'),
 };
 export const attentionShape = {
-  target: z.string().describe('The participant to turn toward or away from.'),
+  target: requiredString().describe('The participant to turn toward or away from.'),
   state: z.enum(['listen', 'ignore', 'neutral']).describe('Hear everything, hear nothing, or return to direct attention.'),
 };
 export const muteShape = {
-  duration: z.string().refine(value => value === 'off' || parseDurationMs(value) !== undefined,
+  duration: requiredString().refine(value => value === 'off' || parseDurationMs(value) !== undefined,
     'must be a positive duration or off').describe('Pause for a duration like 30m, or use off to resume.'),
 };
 const sdkSchemas = {
@@ -112,9 +113,11 @@ export function issueText(error: z.ZodError): string {
   return error.issues.map(issue => {
     const field = issue.path.join('.');
     switch (issue.code) {
-      case 'invalid_type': return `${field} must be ${issue.expected === 'int' ? 'an integer' : issue.expected === 'array' ? 'an array' : `a ${issue.expected}`}`;
+      case 'invalid_type': return issue.message === 'is required' ? `${field} ${issue.message}`
+        : `${field} must be ${issue.expected === 'int' ? 'an integer' : issue.expected === 'array' ? 'an array' : `a ${issue.expected}`}`;
       case 'too_big': return `${field} must be at most ${issue.maximum}`;
-      case 'too_small': return `${field} must be at least ${issue.minimum}`;
+      case 'too_small': return issue.origin === 'string' && issue.minimum === 1
+        ? `${field} must not be empty` : `${field} must be at least ${issue.minimum}`;
       case 'invalid_value': return `${field} must be one of ${issue.values.join(', ')}`;
       case 'unrecognized_keys': return `unknown ${issue.keys.length === 1 ? 'field' : 'fields'}: ${issue.keys.join(', ')}`;
       default: return `${field} ${issue.message}`;

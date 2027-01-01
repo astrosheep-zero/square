@@ -55,7 +55,7 @@ test('recovery observes caller gates and bounded unread previews without selecti
     assert.deepEqual(recovered, {
       participant: 'Bob', standingCount: 2,
       ownActivityCount: 1, hardCap: 5,
-      activitySummaries: [{ name: 'Alice', count: 8, latestActivityAgeMs: 99_960, preview: { body: '10', structured: false } }],
+      activitySummaries: [{ name: 'Alice', count: 8, latestActivityId: 'act/10', latestActivityAgeMs: 99_960, preview: { body: '10', structured: false } }],
     });
     assert.deepEqual(reads.batches, [[10]], 'preview follows greatest index, age follows greatest timestamp');
     assert.deepEqual(reads.ordinals, []);

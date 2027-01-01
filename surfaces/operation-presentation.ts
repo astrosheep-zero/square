@@ -23,12 +23,13 @@ function listDisplay(value: string): string {
   return truncated.remaining === 0 ? truncated.text : `${truncated.text}…`;
 }
 
-export function renderSquareList(data: DiscoveryResult, { now, cwd, joined, unread }: {
-  now: number; cwd?: string; joined?: boolean; unread?: boolean;
+export function renderSquareList(data: DiscoveryResult, { now, cwd, joined, unread, after }: {
+  now: number; cwd?: string; joined?: boolean; unread?: boolean; after?: string;
 }): string {
-  const { items, stopped, remaining, next } = data;
-  const lines = data.total > 0 ? ['squares'] : joined || unread ? ['(no matching squares found)']
-    : ['(no squares found)', style('dim', `· ${EMPTY_LIST_HINT}`)];
+  const { items, stopped, remaining, next, unreadableCount = 0 } = data;
+  const filter = joined || unread ? ' matching' : '';
+  const lines = items.length > 0 ? ['squares'] : [`(no${filter} squares ${after === undefined ? 'found' : `after ${after}`})`];
+  if (items.length === 0 && after === undefined && filter === '') lines.push(style('dim', `· ${EMPTY_LIST_HINT}`));
   if (data.ledgerMutedUntil !== undefined)
     lines.push(style('dim', `  · notifications paused until ${formatTimestamp(data.ledgerMutedUntil)}`));
   for (const item of items) {
@@ -60,6 +61,7 @@ export function renderSquareList(data: DiscoveryResult, { now, cwd, joined, unre
     lines.push(`· ${more}${continuation}`);
   }
   if (stopped) lines.push(style('dim', '○ the walk stopped early — deeper squares may still be hiding'));
+  if (unreadableCount > 0) lines.push(style('dim', `· ${unreadableCount} unreadable or legacy .square ${unreadableCount === 1 ? 'file' : 'files'} skipped`));
   return lines.join('\n') + '\n';
 }
 
@@ -84,7 +86,7 @@ export function renderJoinResult(data: JoinResult): string {
   const entryScene = isRejoin ? '' : entry.joinedBefore
     ? '*the flagstones are where you left them. so is your shadow.*' : entry.scene;
   return withPathOutput(data.location, [
-    entryLine, '',
+    entryLine,
     ...(entryScene === '' ? [] : ['', entryScene]),
     ...(isRejoin || !entry.joinContext ? [] : ['', style('dim', 'context'), entry.joinContext]),
     ...(isRejoin || activities === '' ? [] : ['', style('dim', 'recent activity'), activities]),

@@ -32,9 +32,9 @@ async function seed(squarePath, setup) {
   const square = await Square.at({ path: squarePath, clock: () => at });
   try { await setup(square, bodyFor(squarePath)); } finally { await square.close(); }
 }
-async function openMcp(t, squarePath) {
+async function openMcp(t, squarePath, now = at) {
   const server = createSquareMcpServer({ cwd: path.dirname(squarePath), env: envFor(squarePath),
-    owner: bodyFor(squarePath), clock: () => at });
+    owner: bodyFor(squarePath), clock: () => now });
   const client = new Client({ name: 'square-mcp-presentation-test', version: '1.0.0' });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -117,7 +117,7 @@ test('join and perceive keep their receipts when the surface status read fails',
   const call = await openMcp(t, squarePath);
   const joined = await call('join', { as: 'Bob' });
   assert.equal(joined.isError, undefined);
-  assert.match(joined.content[0].text, /you stepped into the square/);
+  assert.match(joined.content[0].text, /you stepped into the square\n\n\S/);
   assert.match(joined.content[0].text, /· perceive with wait to take in new activity/);
   await seed(squarePath, async (square, owner) => {
     const { participant } = await square.join('Alice', { owner });
@@ -145,6 +145,27 @@ test('missing seats point to join, but unknown history filters point to status',
     assert.equal(response.structuredContent, undefined);
     assert.equal(response.content[0].text, `✕ @ghost has never stepped into this square\n${hint}`);
   }
+});
+
+test('behind names unread activity and previews the latest message without consuming it', async t => {
+  const squarePath = await buildSquare(t);
+  const preview = '🟠'.repeat(400);
+  let latestId;
+  await seed(squarePath, async (square, owner) => {
+    await square.join('Bob', { owner });
+    const { participant } = await square.join('Alice', { owner });
+    await participant.express('first note', { mentions: ['Bob'] });
+    latestId = (await participant.express(preview + 'tail', { mentions: ['Bob'] })).activity.id;
+  });
+  const call = await openMcp(t, squarePath, at + 7_200_000);
+  const result = await call('express', { as: 'Bob', body: 'still unsent' });
+  assert.equal(result.isError, true);
+  assert.equal(result.content[0].text, [
+    '✕ your words stay unsent — someone spoke while you were away',
+    `  · @Alice spoke (2 messages, latest ${latestId}) — 2h ago · "${preview}… (+4 chars)"`,
+    '· perceive to take it in, then express again (or express with force to send now)',
+  ].join('\n'));
+  assert.match((await call('perceive', { as: 'Bob' })).content[0].text, /first note/);
 });
 
 test('malformed and missing replies give the same guidance on MCP and CLI, which also saves a draft', async t => {

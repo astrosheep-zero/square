@@ -117,7 +117,8 @@ export function unreadActivitySummaries(
   const byIndex = new Map(selected.map((item) => [item.index, item]));
   return [...summaries].map(([name, summary]) => {
     const latest = byIndex.get(summary.lastIndex) as Extract<StoredAct, { kind: 'say' }>;
-    return { name, count: summary.count, latestActivityAgeMs: Math.max(0, now - summary.latestAt),
+    return { name, count: summary.count, latestActivityId: formatActivityId(summary.lastIndex),
+      latestActivityAgeMs: Math.max(0, now - summary.latestAt),
       preview: { ...(latest.body === undefined ? {} : { body: latest.body }), structured: latest.metadata !== undefined } };
   }).sort((a, b) => a.latestActivityAgeMs - b.latestActivityAgeMs || a.name.localeCompare(b.name));
 }

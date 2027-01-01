@@ -12,6 +12,7 @@ import { buildSquare } from '../dist/surfaces/operations.js';
 import { createSquareMcpServer } from '../dist/surfaces/mcp.js';
 import squarePiExtension from '../plugins/pi/square-pi.js';
 import { run } from './square-cli-helpers.js';
+import { seedFormat12 } from './fixtures/format12.js';
 
 function tempRoot(t) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'square-dotdir-')));
@@ -60,6 +61,52 @@ test('list scans recursively inside .square/ and ignores bare cwd/*.square and .
     }
   }
 });
+
+test('discovery counts each unreadable artifact once, not links or other files', async (t) => {
+  const cwd = tempRoot(t);
+  const dir = path.join(cwd, '.square');
+  await createAt(path.join(dir, 'valid.square'));
+  const broken = path.join(dir, 'broken.square');
+  fs.writeFileSync(broken, 'not a square');
+  seedFormat12(path.join(dir, 'legacy.square'));
+  fs.linkSync(broken, path.join(dir, 'duplicate.square'));
+  fs.symlinkSync(broken, path.join(dir, 'symlink.square'));
+  fs.writeFileSync(path.join(dir, 'ignored.txt'), 'not a square');
+  fs.writeFileSync(path.join(cwd, 'outside.square'), 'not a square');
+
+  const { items, unreadableCount } = await discover({ cwd });
+  assert.deepEqual(items.map(item => item.path), [path.join('.square', 'valid.square')]);
+  assert.equal(unreadableCount, 2);
+});
+
+for (const change of ['vanished', 'replaced']) {
+  test(`a ${change} hardlink does not hide the surviving square`, async (t) => {
+    const cwd = tempRoot(t);
+    const first = path.join(cwd, '.square', 'a.square');
+    const survivor = path.join('.square', 'b.square');
+    const replacement = path.join(cwd, 'replacement.square');
+    await createAt(first);
+    fs.linkSync(first, path.join(cwd, survivor));
+    if (change === 'replaced') await createAt(replacement);
+
+    const realpath = fs.promises.realpath;
+    let changed = false;
+    t.mock.method(fs.promises, 'realpath', async (file, ...args) => {
+      const resolved = await realpath(file, ...args);
+      // Change the entry after discovery validates its path, before the artifact opens.
+      if (file === first && !changed) {
+        changed = true;
+        if (change === 'replaced') await fs.promises.rename(replacement, first);
+        else await fs.promises.unlink(first);
+      }
+      return resolved;
+    });
+
+    const { items, unreadableCount } = await discover({ cwd });
+    assert.deepEqual(items.map(item => item.path), [survivor]);
+    assert.equal(unreadableCount, undefined);
+  });
+}
 
 test('list filters membership and unread activity before paging and preserves both in the next hint', async (t) => {
   const cwd = tempRoot(t);

@@ -5,6 +5,7 @@ import { deliveryLedgerLocation } from '../ledger/delivery-ledger.js';
 
 import { createArtifactPort } from '../artifact/artifact.js';
 import { nameKey, type Seat } from '../core/model.js';
+import type { SquareRead } from '../core/ports.js';
 import { listPresentation } from '../core/observations.js';
 import { DEFAULT_LIST_DEPTH, DEFAULT_LIST_LIMIT } from '../core/square-core.js';
 import { canonicalPath } from '../storage/canonical-path.js';
@@ -25,6 +26,7 @@ export interface DiscoveryResult {
   readonly total: number;
   readonly remaining: number;
   readonly next?: string;
+  readonly unreadableCount?: number;
   /** Active all-owner delivery hold, when an explicit ledger was read. */
   readonly ledgerMutedUntil?: number;
 }
@@ -97,28 +99,41 @@ async function resolveSquareDir(baseDir: string, signal?: AbortSignal): Promise<
 }
 
 async function readSquareListItem(filePath: string, expectedRealPath: string, relativeTo: string | undefined, seen: Set<string>,
-  options: DiscoveryOptions, control?: OperationControl): Promise<DiscoveredSquare | null> {
+  options: DiscoveryOptions, signal?: AbortSignal): Promise<DiscoveredSquare | 'unreadable' | null> {
   if (!filePath.endsWith('.square')) return null;
   try {
-    control?.signal?.throwIfAborted();
+    signal?.throwIfAborted();
     const stat = await fs.promises.lstat(filePath, { bigint: true });
     const identity = `${stat.dev}:${stat.ino}`;
     if (!stat.isFile() || seen.has(identity)) return null;
     if (await fs.promises.realpath(filePath) !== expectedRealPath) return null;
-    const artifact = createArtifactPort(filePath, undefined, control?.signal);
-    try {
-      const projection = (await artifact.read(facts => listPresentation(facts, options.owner), control?.signal)).value;
+    async function sameFile() {
+      const current = await fs.promises.lstat(filePath, { bigint: true });
+      signal?.throwIfAborted();
+      return current.isFile() && current.dev === stat.dev && current.ino === stat.ino;
+    }
+    const artifact = createArtifactPort(filePath, undefined, signal);
+    const read = async <T>(project: (facts: SquareRead) => T) => {
+      try { return (await artifact.read(project, signal)).value; }
+      catch {
+        signal?.throwIfAborted();
+        return 'unreadable' as const;
+      }
+    };
+    async function readItem() {
+      const projection = await read(facts => listPresentation(facts, options.owner));
+      if (projection === 'unreadable') return projection;
       const joined = projection.joined;
       let current = new Map<string, Seat | undefined>(), mutes = new Map<string, number>();
       if (joined?.length && options.ledgerLocation !== undefined) {
         const location = await canonicalPath(filePath);
         const captured: Seat[] = joined.map(item => ({ participant: item.name, owner: item.seat.owner,
           generation: item.seat.generation, attachment: 'attached' }));
-        mutes = new Map(await readSquareSeatMutes(location, captured, options.clock ?? Date.now, control?.signal, options.ledgerLocation));
-        current = (await artifact.read(facts => new Map(captured.map(seat =>
-          [nameKey(seat.participant), facts.seat(seat.participant)] as const)), control?.signal)).value;
+        mutes = new Map(await readSquareSeatMutes(location, captured, options.clock ?? Date.now, signal, options.ledgerLocation));
+        const seats = await read(facts => new Map(captured.map(seat => [nameKey(seat.participant), facts.seat(seat.participant)] as const)));
+        if (seats === 'unreadable') return seats;
+        current = seats;
       }
-      seen.add(identity);
       return {
         mtimeNs: stat.mtimeNs,
         item: {
@@ -135,20 +150,21 @@ async function readSquareListItem(filePath: string, expectedRealPath: string, re
           }) }),
         },
       };
-    } finally { await artifact.close(); }
-  } catch (error) {
-    control?.signal?.throwIfAborted();
-    // A vanished, unreadable or undecodable candidate does not abort discovery.
+    }
+    const item = await readItem().finally(() => artifact.close());
+    if (!await sameFile()) return null;
+    seen.add(identity);
+    return item;
+  } catch {
+    signal?.throwIfAborted();
     return null;
   }
 }
 
 /** Single bounded deterministic walk restricted to `.square/` directories, sorted newest first. */
-async function collectSquares(root: string, options: DiscoveryOptions = {}, control?: OperationControl): Promise<{
-  readonly items: readonly SquareListItem[];
-  readonly stopped: boolean;
-  readonly ledgerMutedUntil?: number;
-}> {
+async function collectSquares(root: string, options: DiscoveryOptions = {}, control?: OperationControl): Promise<
+  Pick<DiscoveryResult, 'items' | 'stopped' | 'ledgerMutedUntil' | 'unreadableCount'>
+> {
   const depth = options.depth ?? DEFAULT_LIST_DEPTH;
   const resolvedRoot = path.resolve(root);
   const realRoot = await fs.promises.realpath(resolvedRoot).catch(() => undefined);
@@ -178,6 +194,7 @@ async function collectSquares(root: string, options: DiscoveryOptions = {}, cont
   const items: DiscoveredSquare[] = [];
   const seen = new Set<string>();
   let examined = 0;
+  let unreadableCount = 0;
   let stopped = false;
   control?.signal?.throwIfAborted();
   const ledgerMutedUntil = options.ledgerLocation === undefined ? undefined
@@ -201,8 +218,9 @@ async function collectSquares(root: string, options: DiscoveryOptions = {}, cont
       if (entry.isDirectory()) {
         if (!stopped && level < depth) await walk(fullPath, path.join(expectedRealDir, entry.name), level + 1, relativeTo);
       } else if (entry.isFile()) {
-        const item = await readSquareListItem(fullPath, path.join(expectedRealDir, entry.name), relativeTo, seen, options, control);
-        if (item !== null) items.push(item);
+        const item = await readSquareListItem(fullPath, path.join(expectedRealDir, entry.name), relativeTo, seen, options, control?.signal);
+        if (item === 'unreadable') unreadableCount++;
+        else if (item !== null) items.push(item);
       }
     }
   }
@@ -214,6 +232,7 @@ async function collectSquares(root: string, options: DiscoveryOptions = {}, cont
   return {
     items: items.sort(compareDiscovered).map(entry => entry.item),
     stopped,
+    ...(unreadableCount === 0 ? {} : { unreadableCount }),
     ...(ledgerMutedUntil === undefined ? {} : { ledgerMutedUntil }),
   };
 }
@@ -228,7 +247,7 @@ export async function discoverSquares(root: string, options: DiscoveryOptions = 
   if ((options.joined || options.unread) && options.owner === undefined)
     throw new SquareError('invalid_args', 'list with joined or unread requires an owner identity');
   const limit = options.limit ?? DEFAULT_LIST_LIMIT;
-  const { items, stopped, ledgerMutedUntil } = await collectSquares(root, options, control);
+  const { items, ...discovery } = await collectSquares(root, options, control);
   const anchor = options.after === undefined ? -1 : items.findIndex(item => item.path === options.after);
   const matches = (item: SquareListItem) => options.unread ? Boolean(item.joined?.some(seat => seat.pending > 0))
     : options.joined ? (item.joined?.length ?? 0) > 0 : true;
@@ -236,9 +255,8 @@ export async function discoverSquares(root: string, options: DiscoveryOptions = 
   const page = (options.after === undefined ? items : anchor === -1 ? [] : items.slice(anchor + 1)).filter(matches);
   const selected = page.slice(0, limit);
   const remaining = page.length - selected.length;
-  return { items: selected, total, stopped, remaining,
-    ...(remaining > 0 ? { next: selected.at(-1)!.path } : {}),
-    ...(ledgerMutedUntil === undefined ? {} : { ledgerMutedUntil }) };
+  return { ...discovery, items: selected, total, remaining,
+    ...(remaining > 0 ? { next: selected.at(-1)!.path } : {}) };
 }
 
 export async function discover(input: SquareLocation, options: DiscoveryOptions = {}, control?: OperationControl) {

@@ -1,6 +1,8 @@
+import type { ActivityId } from './neutral.js';
+
+export type { ActivityId };
 export type Participant = string;
 export type Reach = 'bell';
-export type ActivityId = `act/${number}`;
 export type Perception = 'full' | 'presence';
 export const MAX_IDENTITY_SET_SIZE = 10;
 export const PAGE_CAP = 100;

@@ -104,7 +104,7 @@ test('MCP tools validate JSON arguments and return only CLI text', async () => {
     }
     const missingLocation = await client.callTool({ name: 'express', arguments: { body: 'no location' } });
     assert.equal(missingLocation.isError, true);
-    assert.equal(missingLocation.content[0].text, 'location must be a string');
+    assert.equal(missingLocation.content[0].text, 'location is required');
     for (const [name, field] of [['perceive', 'limit'], ['history', 'limit'], ['history', 'context']]) {
       const result = await client.callTool({ name, arguments: { location: squarePath, [field]: 101 } });
       assert.equal(result.isError, true);
@@ -211,10 +211,13 @@ test('MCP list discovers without location and shows only the caller’s joined s
     const none = await client.callTool({ name: 'list', arguments: { unread: true } });
     assert.equal(none.content[0].text, '(no matching squares found)\n');
     const after = await client.callTool({ name: 'list', arguments: { after: '.square/square.square' } });
-    assert.doesNotMatch(after.content[0].text, /@rei/);
-    for (const arguments_ of [{ location: squarePath }, { depth: 17 }, { limit: 0 }, { after: '' }]) {
+    assert.equal(after.content[0].text, '(no squares after .square/square.square)\n');
+    for (const arguments_ of [{ location: squarePath }, { depth: 17 }, { limit: 0 }]) {
       assert.equal((await client.callTool({ name: 'list', arguments: arguments_ })).isError, true);
     }
+    const empty = await client.callTool({ name: 'list', arguments: { after: '' } });
+    assert.equal(empty.isError, true);
+    assert.equal(empty.content[0].text, 'after must not be empty');
   } finally { await square.close(); }
 });
 
@@ -233,9 +236,11 @@ test('one MCP server accepts per-call participants without a configured default'
       assert.equal(schema.required?.includes('as') ?? false, name === 'join');
       assert.equal('session' in schema.properties, false);
     }
-    const missing = await client.callTool({ name: 'join', arguments: { location: squarePath } });
-    assert.equal(missing.isError, true);
-    assert.equal(missing.content[0].text, 'as must be a string');
+    for (const [args, message] of [[{}, 'as is required'], [{ as: 123 }, 'as must be a string']]) {
+      const invalid = await client.callTool({ name: 'join', arguments: { location: squarePath, ...args } });
+      assert.equal(invalid.isError, true);
+      assert.equal(invalid.content[0].text, message);
+    }
     for (const as of ['alice', 'bob']) {
       const joined = await client.callTool({ name: 'join', arguments: { location: squarePath, as } });
       assert.equal(joined.isError, undefined);

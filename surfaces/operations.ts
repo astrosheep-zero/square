@@ -14,7 +14,7 @@ import type { DiscoveryResult, ExpressResult, HistoryResult, JoinResult, Lifecyc
 export type Input = Record<string, unknown>;
 interface OperationText {
   build(result: Awaited<ReturnType<typeof buildSquare>>): string;
-  list(result: DiscoveryResult, options: { now: number; cwd?: string; joined?: boolean; unread?: boolean }): string;
+  list(result: DiscoveryResult, options: { now: number; cwd?: string; joined?: boolean; unread?: boolean; after?: string }): string;
   join(result: JoinResult): string;
   express(result: ExpressResult): string;
   perceive(result: PerceiveResult, options: PerceiveOptions, host?: StatusResult): string;
@@ -189,13 +189,14 @@ const listCwd = z.string().min(1).optional().describe('Directory to search for s
 export const OPERATIONS: readonly Operation[] = [
   operation('list', 'Find squares in .square/ (including the enclosing git repo or Keiyaku world). See your joined names and what is waiting for them.', { ...listShape, cwd: listCwd },
   { location: false, group: 'host', aliases: ['ls'], fields: { after: { once: true, value: 'path' }, cwd: { once: true, value: 'dir' } } }, async (binding, { cwd: requestedCwd, ...options }, control) => {
+    const { joined, unread, after } = options;
     let identity: ReturnType<Identity> = {};
     try { identity = binding.identity(); }
-    catch (error) { if (binding.surface !== 'cli' || options.joined || options.unread) throw error; }
+    catch (error) { if (binding.surface !== 'cli' || joined || unread) throw error; }
     const { cwd: bindingCwd, ledgerLocation, clock } = binding;
     const cwd = requestedCwd === undefined ? bindingCwd : path.resolve(bindingCwd ?? process.cwd(), requestedCwd);
     const result = await binding.api.discover({ cwd }, { ...options, owner: identity.owner, worldRoot: discoveryWorldRoot(identity), ledgerLocation, clock }, control);
-    return binding.text.list(result, { now: clock(), cwd: requestedCwd === undefined ? undefined : cwd, joined: options.joined, unread: options.unread });
+    return binding.text.list(result, { now: clock(), cwd: requestedCwd === undefined ? undefined : cwd, joined, unread, after });
   }),
   // The dedicated CLI build keeps stdin and CLI-only --force.
   operation('build', 'Create a new square from Markdown without joining or replacing anything. Prefer .square/<name>.square so list discovers it.', buildShape,
@@ -216,7 +217,7 @@ export const OPERATIONS: readonly Operation[] = [
       return binding.text.join(result);
     })),
   operation('express', 'Speak or act in the square. Plain words, half-formed ideas and *actions* all belong here. Said to no one in particular, your words reach those who listen to you.', expressShape,
-  { as: participant, fields: { body: bodyHint, mentions: { flag: '--mention', repeat: true, value: 'name', split: name => name === '' ? [] : [name] }, reply: { value: 'activity-id' }, force: { short: '-f' }, metadata: { value: 'json' } },
+  { as: participant, fields: { body: bodyHint, mentions: { flag: '--mention', repeat: true, value: 'names', split: parseParticipantList }, reply: { value: 'activity-id' }, force: { short: '-f' }, metadata: { value: 'json' } },
     cliShape: { body: body.optional().describe(body.description!), metadata: z.string().refine(text => { try { JSON.parse(text); return true; } catch { return false; } }, 'must be JSON').optional().describe('Attach a JSON object to the activity.') },
     prepare(input, tty) { if (input.body === undefined && input.metadata === undefined && !tty) input.body = '-'; },
     cliCheck(input, issue) { if (input.body === undefined && input.metadata === undefined) issue('body', 'is required unless metadata is supplied'); },

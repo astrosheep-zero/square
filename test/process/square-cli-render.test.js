@@ -73,6 +73,26 @@ test('perceive counts only remaining matches and continues with the same filters
   assert.doesNotMatch(second.stdout, /dan aside/);
 });
 
+test('express accepts comma and repeated mentions and keeps explicit empty mentions literal', async () => {
+  const file = await persistSquare(async ({ square, body }) => {
+    for (const name of ['Alice', 'Bob', 'Cara', 'Dan']) await square.join(name, { owner: body });
+  });
+  for (const [flags, body] of [
+    [['--mention', '@Bob, Cara', '--mention', 'Dan'], 'hello'],
+    [['--mention', ''], 'literal @Bob'],
+  ]) {
+    const result = run(withName(file, 'Alice', ['express', ...flags, body]));
+    assert.equal(result.status, 0, result.stderr);
+  }
+  const square = await Square.at({ path: file });
+  try {
+    const says = (await square.history()).activities.filter(item => item.kind === 'say');
+    assert.deepEqual(says.map(({ body, mentions }) => ({ body, mentions })), [
+      { body: 'hello', mentions: ['Bob', 'Cara', 'Dan'] }, { body: 'literal @Bob', mentions: [] },
+    ]);
+  } finally { await square.close(); }
+});
+
 test('history search keeps a stable older continuation and clips individual bodies', async (t) => {
   const firstBody = `FIRST-${'x'.repeat(240)}-schema\nv3-${'y'.repeat(240)}-FIRST-TAIL`;
   const file = await persistSquare(async ({ square, body }) => {
@@ -170,6 +190,11 @@ test('list orders depth and cursor paging, then reports a bounded uncertain walk
   assert.equal(continued.status, 0, continued.stderr);
   assert.match(continued.stdout, /\.square\/alpha\.square/);
   assert.doesNotMatch(continued.stdout, /beta\.square/);
+
+  fs.writeFileSync(path.join(cwd, '.square', 'broken.square'), 'not a square');
+  const absent = run(['list', '--after', '.square/missing.square'], { cwd });
+  assert.equal(absent.status, 0, absent.stderr);
+  assert.equal(absent.stdout, '(no squares after .square/missing.square)\n· 1 unreadable or legacy .square file skipped\n');
 
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'square-list-budget-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
