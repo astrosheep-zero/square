@@ -88,10 +88,10 @@ test('tui distinguishes empty discovery from an unavailable location and refuses
   assert.equal(empty.status, 0, empty.stderr);
   assert.equal(empty.stdout, '○ no squares found in .square/\n');
   const target = realpathSync(path.dirname(file));
-  const missing = run(withPath(path.basename(file), ['tui', '--cwd', path.basename(target), '--last', '0']),
+  const missing = run(withPath(path.basename(file), ['tui', '--plain', '--cwd', path.basename(target), '--last', '0']),
     { cwd: path.dirname(target) });
   assert.equal(missing.status, 2);
-  assert.equal(missing.stderr, `square not found: ${path.join(target, path.basename(file))}\n`);
+  assert.equal(missing.stderr, `✕ square not found: ${path.join(target, path.basename(file))}\n`);
   const unknown = tui('--wat');
   assert.equal(unknown.status, 2);
   assert.match(unknown.stderr, /check help for tui/);

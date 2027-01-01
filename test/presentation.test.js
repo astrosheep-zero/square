@@ -17,7 +17,7 @@ test('public activity rendering keeps reply ids, multiline bodies, and presence'
   const presence = renderAmbientEventFacts(say, { now: 1000, perception: 'presence' });
   assert.equal(presence.bodyClipped, false);
   assert.match(presence.text, /\n  talked to @Bob · first line second line$/);
-  assert.match(renderPresenceAnchor(['Alice', 'Bob']), /→ @Alice, @Bob were here/);
+  assert.match(renderPresenceAnchor(['Alice', 'Bob']), /→ @Alice, @Bob heard up to here/);
 });
 
 test('ambient presence clips compact Unicode text and identifies structured activity', () => {

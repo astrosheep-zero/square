@@ -8,6 +8,7 @@ import { Square } from '../api/square-api.js';
 import { stripLeadingAt } from '../core/operation-inputs.js';
 import type { OperationControl } from '../api/types.js';
 import { CLI_OPERATIONS } from '../surfaces/operations.js';
+import { markFailureLines } from '../surfaces/operation-presentation.js';
 
 function squareClock(env: NodeJS.ProcessEnv, clock?: () => number): () => number {
   if (clock !== undefined) return clock;
@@ -44,7 +45,7 @@ export async function readStdin(): Promise<string> {
 }
 
 export function fail(message: string, exitCode = 2): never {
-  process.stderr.write(`${message}\n`);
+  process.stderr.write(`${markFailureLines(message).join('\n')}\n`);
   process.exit(exitCode);
 }
 

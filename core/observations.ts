@@ -39,8 +39,9 @@ export interface PresenceClassification {
 }
 export interface StatusResult extends ParticipantsResult {
   readonly context: readonly string[];
-  /** Present when a viewer resolves; an empty list means they listen to nobody. */
+  /** Present when a viewer resolves; empty lists mean no such relations. */
   readonly listening?: readonly string[];
+  readonly ignoring?: readonly string[];
   readonly now: number;
   readonly throttlePerMinute?: number;
   readonly latestActivity?: Activity;
@@ -210,7 +211,7 @@ export function queryStatus(facts: SquareRead, now: number, viewer = ''): Status
   return {
     ...presence, now, context: header.preamble,
     ...(header.throttlePerMinute === undefined ? {} : { throttlePerMinute: header.throttlePerMinute }),
-    ...(listener === undefined ? {} : { listening: listener.listening }),
+    ...(listener === undefined ? {} : { listening: listener.listening, ignoring: listener.ignoring }),
     participants: participants.filter((p) => p.presence !== 'never-joined'),
     knownParticipantCount: participants.length, viewer: canonicalViewer,
     joins, joinCount: facts.activityCount({ kinds: ['join'], afterIndex }),

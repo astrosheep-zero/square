@@ -116,7 +116,7 @@ function expressReceiptRef(text: string): string | undefined {
       mayHaveHeader = false;
       continue;
     }
-    return /^(?:● (?:you walk over to .+|structured activity lands|your gesture lands|your words land)|○ already landed) — (act\/(?:0|[1-9]\d*))(?:\s+·|$)/u.exec(line)?.[1];
+    return /^(?:● (?:you answer .+|(?:you walk over to .+|structured activity lands|your gesture lands|your words land)(?: \(in reply to act\/\d+\))?)|○ already landed) — (act\/(?:0|[1-9]\d*))(?:\s+·|$)/u.exec(line)?.[1];
   }
   return undefined;
 }
@@ -130,6 +130,7 @@ export function parsePerceiveOutput(rawText: string): Pick<
   if (!cleaned) return { rows: [] };
 
   const rows: PerceiveRow[] = [];
+  const unaddressed = new Set<string>();
   let summary: string | undefined;
   let quietLabel: string | undefined;
   let stopNotice: string | undefined;
@@ -181,16 +182,17 @@ export function parsePerceiveOutput(rawText: string): Pick<
         ref,
         time,
         body: rawBody,
-        direct: Boolean(called || replyTo),
+        direct: Boolean(called || replyTo) && !unaddressed.has(ref),
       });
       continue;
     }
 
-    const ambientMatch = /^· (@\S+|someone) (stepped into the square|turned an ear toward \S+|turned away from \S+|returned to direct attention from \S+|looked through act\/\d+)(?: · (act\/\d+))?$/u.exec(first);
+    const ambientMatch = /^· (@\S+|someone) (stepped into the square|turned an ear toward \S+|turned away from \S+|returned to direct attention from \S+|looked through act\/\d+)(?: · (act\/\d+)(?: · (.+))?)?$/u.exec(first);
     if (ambientMatch && lines.length === 1) {
       rows.push({
         ...(ambientMatch[1] !== "someone" ? { author: formatHandle(ambientMatch[1]!) } : {}),
         ...(ambientMatch[3] ? { ref: ambientMatch[3] } : {}),
+        ...(ambientMatch[4] ? { time: ambientMatch[4] } : {}),
         body: `*${ambientMatch[2]!}*`,
         direct: false,
       });
@@ -230,7 +232,10 @@ export function parsePerceiveOutput(rawText: string): Pick<
       continue;
     }
 
-    // Preserve any unrecognized non-empty block verbatim instead of collapsing it into "nothing new".
+    const historyMatch = /^· (act\/\d+(?:, act\/\d+)*) (?:was|were) not addressed to you \(shown from history; nothing consumed\)$/u.exec(first);
+    for (const ref of historyMatch?.[1]?.split(", ") ?? []) unaddressed.add(ref);
+
+    // Preserve non-empty notes and unrecognized blocks instead of collapsing them into "nothing new".
     rows.push({ body: block, direct: false });
   }
 

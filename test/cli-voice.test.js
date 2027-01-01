@@ -38,4 +38,11 @@ test('words and gestures render their own receipts', async (t) => {
   const gesture = await alice.express('*shrugs slowly*', { force: true });
   assert.match(renderExpression(words), /● your words land — act\/\d+/);
   assert.match(renderExpression(gesture), /● your gesture lands — act\/\d+/);
+  const selfReply = await alice.express('one more thought', { reply: words.activity.id });
+  assert.ok(renderExpression(selfReply).includes(`● your words land (in reply to ${words.activity.id}) — ${selfReply.activity.id}`));
+  const bob = (await square.join('Bob', { owner: 'test:cli-voice' })).participant;
+  await square.join('Cara', { owner: 'test:cli-voice' });
+  const answer = await bob.express('my answer', { reply: words.activity.id, mentions: ['ALICE', 'Cara'] });
+  assert.equal(answer.replyTo, 'Alice');
+  assert.ok(renderExpression(answer).includes(`● you answer @Alice (${words.activity.id}) and walk over to @Cara — ${answer.activity.id}`));
 });

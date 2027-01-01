@@ -27,6 +27,8 @@ export interface ExpressResult {
   readonly activity: Activity;
   /** True when this express matched the participant's own recent identical activity within the duplicate window and did not land a second copy. */
   readonly deduplicated?: true;
+  /** The other participant whose activity this new reply answers, if standing at landing. */
+  readonly replyTo?: string;
   /** The replied-to author was not standing when the reply landed. */
   readonly replyAuthorNotHere?: string;
   /** Explicit mentions and body @name tokens with no standing match at landing; never stored on the activity. */
@@ -77,6 +79,8 @@ export interface PendingResult {
 }
 export interface PerceiveResult {
   readonly activities: readonly PerceivedActivity[];
+  /** Explicitly requested history activities not addressed to the caller, in request order. Not consumed. */
+  readonly unaddressedActivities?: readonly Activity[];
   /** Explicitly requested IDs that were already read, in request order. */
   readonly alreadyPerceivedIds?: readonly ActivityId[];
   readonly remaining: number;
@@ -190,8 +194,8 @@ export class SeatedParticipant implements Participant {
             }
             const stored = facts.land(decision.act);
             const awayRecipients: string[] = [];
-            const replyAuthor = decision.act.reply === undefined ? undefined : facts.activity(decision.act.reply)?.actor;
-            const targets = new Set([...(decision.act.mentions ?? []), ...(replyAuthor === undefined ? [] : [replyAuthor])].map(nameKey));
+            const targets = new Set(decision.act.mentions?.map(nameKey));
+            if (decision.replyTo !== undefined) targets.add(nameKey(decision.replyTo));
             for (const target of targets) {
               if (target === nameKey(name)) continue;
               const observed = awayByName.get(target);
@@ -211,6 +215,7 @@ export class SeatedParticipant implements Participant {
               ...(noAudience ? { noAudience: true as const } : {}),
               ...(hint === undefined ? {} : { hint }), ...(awayRecipients.length === 0 ? {} : { awayRecipients }),
               ...(decision.unmatchedMentions === undefined ? {} : { unmatchedMentions: decision.unmatchedMentions }),
+              ...(decision.replyTo === undefined ? {} : { replyTo: decision.replyTo }),
               ...(decision.replyAuthorNotHere === undefined ? {} : { replyAuthorNotHere: decision.replyAuthorNotHere }) };
           }, control?.signal)).value;
           const { stored, ...result } = committed;
@@ -350,7 +355,7 @@ export class SeatedParticipant implements Participant {
         await reconcile(this.resource, control?.signal);
         const perceived = await this.perceivePage(name, seat!, selection, control, leaseId);
         if (perceived === null) return await complete(undefined, 'replaced');
-        if (perceived.activities.length > 0) return await complete(perceived);
+        if (perceived.activities.length > 0 || perceived.unaddressedActivities?.length) return await complete(perceived);
         if (this.resource.clock() - quietSince >= wait) {
           const owns = await ownsWatchLease(this.resource.artifact, seat!, this.resource.clock(), leaseId, control?.signal);
           return await complete(undefined, owns ? 'idle' : 'replaced');

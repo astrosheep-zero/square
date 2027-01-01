@@ -13,6 +13,7 @@ import { flushSquarePosts, reconcileSquareDelivery } from '../dist/app/square-po
 import { dispatchPostedCard } from '../dist/hosts/notifications.js';
 import { squarePostKey } from '../dist/core/delivery-key.js';
 import { seedFormat12 } from './fixtures/format12.js';
+import { run, withPath } from './square-cli-helpers.js';
 
 function setup(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'square-migrate-'));
@@ -58,6 +59,9 @@ test('explicit migration preserves every old logical cell, identity and claim, a
   after.tables.producer_departures.forEach(r => assert.match(r.token, /^[0-9a-f-]{36}$/));
   const bytes = fs.readFileSync(file);
   assert.deepEqual(await migrateSquare({ path: file }), { location: file, fromVersion: 13, toVersion: 13, changed: false });
+  const cli = run(withPath(file, ['migrate']), { cwd: root });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.equal(cli.stdout, `${path.basename(file)}\nformat 13 → 13 (unchanged)\n`);
   assert.deepEqual(fs.readFileSync(file), bytes);
   assert.equal(open.mock.callCount(), 0);
   const square = await Square.at({ path: file });

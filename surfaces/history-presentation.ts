@@ -1,16 +1,20 @@
 import { parseActivityId } from '../core/square-core.js';
-import { nameKey } from '../core/model.js';
 import type { HistoryResult } from '../api/types.js';
 import { renderEventCli, renderPresenceAnchor, withPathOutput } from './presentation.js';
 
 export function renderHistoryResult(location: string, data: HistoryResult): string {
-  const chunks = data.activities.map(activity => renderEventCli(activity, { now: data.now }));
-  if (chunks.length === 0) chunks.push('○ no activity matches this history query');
-  const names = new Map<string, string>();
+  const chunks: string[] = [];
+  let previousCompact = false;
   for (const activity of data.activities) {
-    for (const name of data.presenceAnchors[parseActivityId(activity.id)!] ?? []) names.set(nameKey(name), name);
+    const compact = activity.kind !== 'say' && activity.kind !== 'done';
+    const line = renderEventCli(activity, { now: data.now });
+    if (compact && previousCompact) chunks[chunks.length - 1] += '\n' + line;
+    else chunks.push(line);
+    const anchors = data.presenceAnchors[parseActivityId(activity.id)!];
+    if (anchors?.length) chunks.push(renderPresenceAnchor(anchors));
+    previousCompact = compact && !anchors?.length;
   }
-  if (names.size > 0) chunks.push(renderPresenceAnchor([...names.values()]));
+  if (chunks.length === 0) chunks.push('○ no activity matches this history query');
   const clipped = Object.entries(data.clipped ?? {});
   if (clipped.length === 1) {
     const [id, total] = clipped[0];

@@ -12,6 +12,7 @@ import { deliveryLedgerLocation, harnessOwner, type Owner } from '../api/square-
 import { antigravityIdentity, resolveParticipantIdentity, type AkumaActor } from '../hosts/participant-identity.js';
 import type { SquareAtInput } from '../api/types.js';
 import { SquareError, type WakeAddress } from '../core/model.js';
+import { markFailureLines } from './operation-presentation.js';
 
 /** Each tool call chooses its square and owns its connection lifetime. */
 export interface SquareMcpOptions extends Omit<SquareAtInput, 'path'> {
@@ -79,7 +80,8 @@ export function createSquareMcpServer(options: SquareMcpOptions): SquareMcpServe
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => {
     const tool = SQUARE_TOOLS.find(tool => tool.name === params.name);
-    if (tool === undefined) return { isError: true, content: [{ type: 'text' as const, text: `Tool ${params.name} not found` }] };
+    if (tool === undefined) return { isError: true,
+      content: [{ type: 'text' as const, text: markFailureLines(`Tool ${params.name} not found`).join('\n') }] };
     return runSquareTool(tool, params.arguments ?? {}, { signal: extra.signal }, async () => {
         if (baseEnv.SQUARE_ANTIGRAVITY_MCP_CONTEXT === '1') {
           const identity = antigravityIdentity(

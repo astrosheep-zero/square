@@ -8,7 +8,7 @@ import { formatRelativeTime } from '../core/time.js';
 import type { Activity, UnreadActivitySummary, ParticipantSummary } from '../api/types.js';
 import { style } from './tty-style.js';
 
-function displayPath(squarePath: string): string {
+export function displayPath(squarePath: string): string {
   if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(squarePath)) return squarePath;
   if (!path.isAbsolute(squarePath)) return squarePath.split(path.sep).join('/');
   const comparableCwd = fs.realpathSync.native(process.cwd());
@@ -124,7 +124,7 @@ function renderEventCliFacts(
         : event.kind === 'listen' ? `turned an ear toward ${participantIdentity(event.target ?? 'someone')}`
           : event.kind === 'ignore' ? `turned away from ${participantIdentity(event.target ?? 'someone')}`
             : `returned to direct attention from ${participantIdentity(event.target ?? 'someone')}`;
-      return { text: `· ${identity} ${action}`, bodyClipped: false };
+      return { text: `· ${identity} ${action}${style('dim', ` · ${event.id} · ${formatRelativeTime(event.at, now)}`)}`, bodyClipped: false };
     }
     case 'say': {
       const body = renderedBody(event.body, maxBody);
@@ -217,5 +217,5 @@ export function renderPresenceAnchor(names: readonly string[]): string {
   const participants = visibleNames.map((name) => participantIdentity(name)).join(', ');
   const remaining = names.length - visibleNames.length;
   const suffix = remaining === 0 ? '' : ` and ${remaining} more`;
-  return style('dim', names.length === 1 ? `→ ${participants} was here` : `→ ${participants}${suffix} were here`);
+  return style('dim', `→ ${participants}${suffix} heard up to here`);
 }

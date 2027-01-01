@@ -95,7 +95,7 @@ test('every participant command reaches its MCP operation and shares its validat
     ['list', ['ls', '--after', toolSquare], { after: toolSquare, location: null }],
     ['perceive', alice(['perceive', '--replace']), { as: 'Alice', replace: true }],
     ['history', withPath(cliSquare, ['history', '--after', 'sideways']), { after: 'sideways' }],
-    ['attention', alice(['listen', 'not a name']), { as: 'Alice', state: 'listen', target: 'not a name' }],
+    ['attention', alice(['listen', 'aLICE']), { as: 'Alice', state: 'listen', target: 'aLICE' }],
     ['status', withName(cliSquare, 'bad/', ['status']), { as: 'bad/' }],
     ['mute', alice(['mute', '0m']), { as: 'Alice', duration: '0m' }],
     ['done', withName(cliSquare, '', ['done']), { as: '' }],
@@ -107,7 +107,7 @@ test('every participant command reaches its MCP operation and shares its validat
     const refusal = tool.content[0].text;
     assert.ok(cli.stderr.trim().split('\n').includes(refusal), `${name}: expected ${JSON.stringify(refusal)} in ${cli.stderr}`);
     if (name === 'list') await assert.rejects(discover({ cwd: path.dirname(toolSquare) }, { after: args.after }),
-      { code: 'invalid_args', message: refusal });
+      { code: 'invalid_args', message: 'after must be a relative path' });
   }
 });
 
@@ -176,7 +176,7 @@ test('malformed and missing replies give the same guidance on MCP and CLI, which
     const result = await call('express', { as: 'rei', reply, body: 'hello' });
     assert.equal(result.isError, true);
     const [error, hint] = result.content[0].text.split('\n');
-    assert.match(error, /^Invalid reply:/);
+    assert.match(error, /^✕ Invalid reply:/);
     assert.equal(hint, '· check history to find a valid activity ID, or resend without a reply');
     const cli = run(withName(squarePath, 'rei', ['express', '--reply', reply, 'hello']), { env: envFor(squarePath) });
     assert.equal(cli.status, 2);

@@ -104,12 +104,15 @@ test('MCP tools validate JSON arguments and return only CLI text', async () => {
     }
     const missingLocation = await client.callTool({ name: 'express', arguments: { body: 'no location' } });
     assert.equal(missingLocation.isError, true);
-    assert.equal(missingLocation.content[0].text, 'location is required');
+    assert.equal(missingLocation.content[0].text, '✕ location is required');
     for (const [name, field] of [['perceive', 'limit'], ['history', 'limit'], ['history', 'context']]) {
       const result = await client.callTool({ name, arguments: { location: squarePath, [field]: 101 } });
       assert.equal(result.isError, true);
-      assert.equal(result.content[0].text, `${field} must be at most 100`);
+      assert.equal(result.content[0].text, `✕ ${field} must be at most 100`);
     }
+    const unknown = await client.callTool({ name: 'missing-tool' });
+    assert.equal(unknown.isError, true);
+    assert.equal(unknown.content[0].text, '✕ Tool missing-tool not found');
     const invalid = await client.callTool({ name: 'express', arguments: { location: squarePath, body: 7 } });
     assert.equal(invalid.isError, true);
 
@@ -168,7 +171,7 @@ test('MCP build is explicit and cannot replace context, activities, or seats', a
     const before = fs.readFileSync(fullPath);
     const conflict = await call('build', { location, markdown: 'Replacement context' });
     assert.equal(conflict.isError, true);
-    assert.match(conflict.content[0].text, /Refusing to overwrite existing square/);
+    assert.equal(conflict.content[0].text, '✕ this square already exists');
     assert.deepEqual(fs.readFileSync(fullPath), before);
     const heard = await call('history', { location });
     assert.match(heard.content[0].text, /Keep this activity/);
@@ -217,7 +220,7 @@ test('MCP list discovers without location and shows only the caller’s joined s
     }
     const empty = await client.callTool({ name: 'list', arguments: { after: '' } });
     assert.equal(empty.isError, true);
-    assert.equal(empty.content[0].text, 'after must not be empty');
+    assert.equal(empty.content[0].text, '✕ after must not be empty');
   } finally { await square.close(); }
 });
 
@@ -239,7 +242,7 @@ test('one MCP server accepts per-call participants without a configured default'
     for (const [args, message] of [[{}, 'as is required'], [{ as: 123 }, 'as must be a string']]) {
       const invalid = await client.callTool({ name: 'join', arguments: { location: squarePath, ...args } });
       assert.equal(invalid.isError, true);
-      assert.equal(invalid.content[0].text, message);
+      assert.equal(invalid.content[0].text, `✕ ${message}`);
     }
     for (const as of ['alice', 'bob']) {
       const joined = await client.callTool({ name: 'join', arguments: { location: squarePath, as } });
@@ -493,7 +496,7 @@ test('MCP express shares absent and away warnings without changing retained audi
     location: squarePath, as: 'Alice', body: '@bob @BOB @Nobody @nobody', mentions: ['bob', 'Nobody'], reply: question.activity.id, force: true,
   } });
   assert.equal(result.isError, undefined);
-  assert.match(result.content[0].text, /● you walk over to @Bob — act\/\d+/);
+  assert.ok(result.content[0].text.includes(`● you answer @Bob (${question.activity.id}) — act/`));
   assert.deepEqual(result.content[0].text.split('\n').filter(line => line.startsWith('⚠')), [
     '⚠ @Nobody is not in this square.', '⚠ @Bob is away.',
   ]);

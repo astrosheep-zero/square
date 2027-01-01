@@ -1,6 +1,6 @@
 import { truncateExternalDiagnostic } from '../hosts/boundary-presentation.js';
 import { diagnoseSquare, migrateSquare, type MigrateSquareResult } from '../api/square-api.js';
-import { withPathOutput } from '../surfaces/presentation.js';
+import { displayPath, withPathOutput } from '../surfaces/presentation.js';
 
 import { requireSquarePath, squareInput, type CommandSpec, usage } from './context.js';
 
@@ -16,7 +16,7 @@ export const migrateCommand: CommandSpec<undefined, MigrateSquareResult> = {
   },
   execute(_intent, context) { return migrateSquare(squareInput(context)); },
   present(result) {
-    process.stdout.write(`${result.location}\nformat ${result.fromVersion} → ${result.toVersion}${result.changed ? '' : ' (unchanged)'}\n`);
+    process.stdout.write(`${displayPath(result.location)}\nformat ${result.fromVersion} → ${result.toVersion}${result.changed ? '' : ' (unchanged)'}\n`);
   },
 };
 

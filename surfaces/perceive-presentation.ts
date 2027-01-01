@@ -3,7 +3,7 @@ import { participantIdentity } from '../core/square-values.js';
 import { formatDuration, parseDurationMs } from '../core/time.js';
 import type { ParticipantSummary, PerceiveOptions, PerceiveResult, StatusResult } from '../api/types.js';
 import { style } from './tty-style.js';
-import { renderPresenceLines, renderAmbientEventFacts, withPathOutput } from './presentation.js';
+import { renderPresenceLines, renderAmbientEventFacts, renderEventCli, withPathOutput } from './presentation.js';
 
 type WatchStatus = 'idle' | 'drained' | 'quorum';
 
@@ -50,7 +50,9 @@ export function renderWatchStatus(opts: WatchStatusOptions): string {
           : style('dim', '○ only footsteps in the square — nothing new for you');
       return [
         opts.drainedNote ?? quiet,
-        ...(opts.showPerceiveHint === false ? [] : ['· perceive with wait to keep listening']),
+        ...(opts.showPerceiveHint === false ? [] : [
+          ...(opts.drainedNote === undefined ? [] : ['']), '· perceive with wait to keep listening',
+        ]),
         ...presenceLines,
       ].join('\n');
     }
@@ -80,14 +82,19 @@ export function renderPerceiveOutcome(
     : `· ${data.remaining} matching ${data.remaining === 1 ? 'activity remains' : 'activities remain'} — perceive again to take in more`;
   const ids = data.alreadyPerceivedIds?.join(', ');
   const alreadyPerceived = ids ? `· ${ids} already perceived — use history for ${ids} to reread` : undefined;
+  const unaddressed = data.unaddressedActivities ?? [];
+  const history = unaddressed.length === 0 ? '' : [
+    `· ${unaddressed.map(activity => activity.id).join(', ')} ${unaddressed.length === 1 ? 'was' : 'were'} not addressed to you (shown from history; nothing consumed)`,
+    ...unaddressed.map(activity => renderEventCli(activity, { now: data.now })),
+  ].join('\n\n');
   const terminal = stop === undefined ? '' : renderWatchStatus({
     name, status: stop, presence: host, showPerceiveHint: needsPerceive,
-    drainedNote: stop === 'drained' ? alreadyPerceived : undefined,
+    drainedNote: stop === 'drained' ? [alreadyPerceived, history].filter(Boolean).join('\n\n') || undefined : undefined,
     ...(stop === 'idle' && options.wait !== undefined ? { idleMs: parseDurationMs(options.wait) } : {}),
   });
   const fallback = stop === undefined && needsPerceive && data.remaining === 0
     ? '· perceive with wait to stay available for new activity' : '';
   const hint = data.hint === undefined ? '' : style('dim', `· ${data.hint}`);
-  return withPathOutput(location, [terminal, rendered, stop === 'drained' ? undefined : alreadyPerceived, hint, remaining, fallback]
+  return withPathOutput(location, [terminal, rendered, ...(stop === 'drained' ? [] : [history, alreadyPerceived]), hint, remaining, fallback]
     .filter(Boolean).join('\n\n'), header);
 }

@@ -8,6 +8,7 @@ import { stripLeadingAt } from '../core/operation-inputs.js';
 import { truncateChars } from '../core/neutral.js';
 import type { ActivityId, StreamStart } from '../api/types.js';
 import { inbox, PAGE_CAP, formatActivityId, parseActivityId } from '../api/square-api.js';
+import { markFailureLines } from '../surfaces/operation-presentation.js';
 import { type CommandSpec, withSquare, squareInput, fail, parseBoundedLimit, parseNonNegativeInteger, readStdin, requireSquarePath, requireValue, usage } from './context.js';
 
 interface StreamIntent { ndjson: boolean; forName?: string; start: StreamStart; }
@@ -59,7 +60,7 @@ export const streamCommand: CommandSpec<StreamIntent> = {
     } catch (error) {
       if (controller.signal.aborted) process.exitCode = 130;
       else if (isSquareError(error) && error.code === 'unavailable') {
-        process.stderr.write(`square not found: ${squarePath}\n`);
+        process.stderr.write(`${markFailureLines(`square not found: ${squarePath}`).join('\n')}\n`);
         process.exitCode = 2;
       } else throw error;
     } finally { process.off('SIGINT', interrupt); }

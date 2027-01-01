@@ -3,7 +3,7 @@ import { terminalStatusFor } from './runtime.js';
 import { SquareError, type HydratedAct } from './model.js';
 import { resolveKnownName } from './decisions.js';
 import type { DirectedFilter, SquareRead, SquareWrite } from './ports.js';
-import { toPerceivedActivity, type PerceivedActivity } from './observations.js';
+import { toPerceivedActivity, toPublicActivity, type Activity, type PerceivedActivity } from './observations.js';
 import { CROWD_MENTION_MIN, HINT_COOLDOWN_COUNT, HINT_COOLDOWN_MS, perceiveHint } from './hints.js';
 import type { PerceiveOptions } from './operation-inputs.js';
 
@@ -12,6 +12,7 @@ export type PerceiveReason = 'drained' | 'idle' | 'quorum' | 'replaced' | 'alrea
 export interface PerceiveSelection {
   readonly participant: string;
   readonly activities: readonly PerceivedActivity[];
+  readonly unaddressedActivities?: readonly Activity[];
   readonly alreadyPerceivedIds?: readonly ActivityId[];
   readonly remaining: number;
   readonly standingCount: number;
@@ -29,15 +30,28 @@ export function perceiveFilter(options: PerceiveOptions): DirectedFilter {
 export function observePerceiveSelection(facts: SquareRead, participant: string, activities: readonly HydratedAct[], filter: DirectedFilter, at: number): PerceiveSelection {
   if (!Number.isFinite(at)) throw new SquareError('invalid_args', 'Perceive time must be a finite number.');
   const counts = facts.participantCounts(), current = facts.participant(participant)!;
-  let alreadyPerceivedIds: ActivityId[] | undefined;
+  const alreadyPerceivedIds: ActivityId[] = [];
+  const unaddressedActivities: Activity[] = [];
   if (filter.indexes?.length) {
     const returned = new Set(activities.map(activity => activity.index));
-    alreadyPerceivedIds = [...new Set(filter.indexes)].filter(index =>
-      !returned.has(index) && facts.receipt(participant, index) !== undefined).map(formatActivityId);
+    const unaddressedIndexes: number[] = [];
+    for (const index of new Set(filter.indexes)) {
+      if (returned.has(index)) continue;
+      if (facts.receipt(participant, index) !== undefined) alreadyPerceivedIds.push(formatActivityId(index));
+      else if (facts.directedAt(participant, index) === undefined) unaddressedIndexes.push(index);
+    }
+    if (unaddressedIndexes.length > 0) {
+      const byIndex = new Map(facts.activities(unaddressedIndexes).map(activity => [activity.index, activity]));
+      for (const index of unaddressedIndexes) {
+        const activity = byIndex.get(index);
+        if (activity !== undefined && activity.kind !== 'read') unaddressedActivities.push(toPublicActivity(activity));
+      }
+    }
   }
   return {
     participant, activities: activities.map(activity => toPerceivedActivity(facts, activity, participant)),
-    ...(alreadyPerceivedIds?.length ? { alreadyPerceivedIds } : {}),
+    ...(alreadyPerceivedIds.length ? { alreadyPerceivedIds } : {}),
+    ...(unaddressedActivities.length ? { unaddressedActivities } : {}),
     remaining: facts.directedCount(participant, filter), standingCount: counts.joined, now: at,
     ownActivityCount: current.sayCount, terminalStatus: terminalStatusFor(current, counts),
   };
@@ -86,7 +100,7 @@ export function decidePerceive(facts: SquareWrite, requestedName: string, option
   const recentCrowdMention = hasCrowdMention && previousPerceiveAt !== undefined
     && at - previousPerceiveAt >= 0 && at - previousPerceiveAt < HINT_COOLDOWN_MS
     && hasRecentSeenCrowdMention(facts, participant, at);
-  const newlyConsumed = facts.markSeen(participant, indexes, at);
+  const newlyConsumed = indexes.length === 0 ? 0 : facts.markSeen(participant, indexes, at);
   const observed = observePerceiveSelection(facts, participant, delivered, filter, at);
   if (newlyConsumed === 0) return observed;
   const perceivedAfter = facts.directedCount(participant, { kinds: ['say'] }) - facts.directedCount(participant, { kinds: ['say'], unseenOnly: true });

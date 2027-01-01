@@ -14,7 +14,7 @@ test('done refuses argument and stdin bodies, then leaves without one', async (t
 
   const argument = run(withName(file, 'Alice', ['done', 'a message']));
   assert.equal(argument.status, 2, argument.stdout + argument.stderr);
-  assert.match(argument.stderr, /done only leaves the square and does not accept a message/);
+  assert.match(argument.stderr, /✕ done only leaves the square and does not accept a message/);
   assert.match(argument.stderr, /use express before leaving\n$/);
   assert.deepEqual((await square.history()).activities, before);
 
@@ -29,4 +29,6 @@ test('done refuses argument and stdin bodies, then leaves without one', async (t
   assert.deepEqual(acts.map((activity) => activity.kind), ['join', 'done']);
   assert.equal(Object.hasOwn(acts.at(-1), 'body'), false);
   assert.match(done.stdout, new RegExp(`— your footsteps fade · ${acts.at(-1).id}`));
+  assert.match(run(withName(file, 'ghost', ['status'])).stdout, /· @ghost has not joined this square/);
+  assert.match(run(withName(file, 'ALICE', ['status'])).stdout, /· @Alice has left this square/);
 });

@@ -37,7 +37,7 @@ test('inbox is a bounded, ordered snapshot without notification internals', asyn
 
   const missingOwner = run(['inbox'], { env });
   assert.equal(missingOwner.status, 2);
-  assert.equal(missingOwner.stderr, 'inbox requires --for-owner.\n');
+  assert.equal(missingOwner.stderr, '✕ inbox requires --for-owner.\n');
 
   const overMaximum = run(['inbox', '--limit', '101', '--for-owner', 'codex:inbox-snapshot'], { env });
   assert.equal(overMaximum.status, 2);

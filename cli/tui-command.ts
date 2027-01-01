@@ -5,6 +5,7 @@ import { discover, PAGE_CAP, type Activity, type Square } from '../api/square-ap
 import { isSquareError } from '../core/model.js';
 import { squareLocation } from '../core/neutral.js';
 import { renderEventCli, withPathOutput } from '../surfaces/presentation.js';
+import { markFailureLines } from '../surfaces/operation-presentation.js';
 import { appendTuiActivity, applyTuiSnapshot, applyTuiStatus, createTuiState, renderTuiFrame,
   scrollTui, selectTuiSquare, tuiText, type TuiSquareEntry } from '../surfaces/tui-view.js';
 import { commandClock, fail, parseNonNegativeInteger, requireValue, usage, withSquare,
@@ -182,7 +183,7 @@ export const tuiCommand: CommandSpec<TuiIntent> = {
     try { await plainStream({ ...context, squarePath }, last); }
     catch (error) {
       if (!isSquareError(error) || error.code !== 'unavailable') throw error;
-      process.stderr.write(`square not found: ${squarePath}\n`);
+      process.stderr.write(`${markFailureLines(`square not found: ${squarePath}`).join('\n')}\n`);
       process.exitCode = 2;
     }
   },

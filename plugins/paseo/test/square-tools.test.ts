@@ -85,6 +85,8 @@ test("only a successful express receipt supplies an outgoing activity reference"
   assert.equal(parse("completed", `\n${header} \t\n\n${landed}`)?.ref, "act/37");
   assert.equal(parse("completed", `${header}○ already landed — act/37 · not sent again`)?.ref, "act/37");
   assert.equal(parse("completed", "● structured activity lands — act/0")?.ref, "act/0");
+  assert.equal(parse("completed", "● you answer @aoi (act/14) and walk over to @kei — act/37")?.ref, "act/37");
+  assert.equal(parse("completed", "● your words land (in reply to act/14) — act/37")?.ref, "act/37");
   for (const text of [
     preview, `\n${header}\n${preview}`, `${header}✕ your words stay unsent\n\n${preview}`,
     `${header}Arbitrary output mentions act/37\n\n${landed}`, `${header}${header}${landed}`,
@@ -131,7 +133,9 @@ test("perceive parses live activity rows, presence-only speech, quiet waits, and
     "● @builder · act/18 · 2m ago · calls your name across the square — @faye · replies to act/17\n  *pins controls* starting contours\n  line two",
     "● @rei · act/19 · 1m ago\n  talked to @scout and @builder",
     "○ @scout stepped out of the square — done · act/20 · just now",
-    "· @aoi stepped into the square",
+    "· act/21, act/22 were not addressed to you (shown from history; nothing consumed)",
+    "· @aoi stepped into the square · act/21 · just now",
+    "● @aoi · act/22 · just now · replies to act/18\n  reply from history",
     "· quiet is welcome too — listening is being here",
     "· 2 matching activities remain — perceive again to take in more",
   ].join("\n\n");
@@ -166,11 +170,15 @@ test("perceive parses live activity rows, presence-only speech, quiet waits, and
       body: "",
       direct: false,
     },
+    { body: "· act/21, act/22 were not addressed to you (shown from history; nothing consumed)", direct: false },
     {
       author: "@aoi",
+      ref: "act/21",
+      time: "just now",
       body: "*stepped into the square*",
       direct: false,
     },
+    { author: "@aoi", label: "↩ act/18", ref: "act/22", time: "just now", body: "reply from history", direct: false },
   ]);
   assert.deepEqual(squareMessageSchema.parse({ perceive: perceived.perceive }), { perceive: perceived.perceive });
 

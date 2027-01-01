@@ -10,7 +10,7 @@ import type {
   JoinResult, LifecycleResult, ListenerChangeResult, OperationFailureDetail, SquareErrorFacts,
   StatusResult, DiscoveryResult, MuteResult,
 } from '../api/types.js';
-import { renderAmbientEventFacts, renderUnreadSummary, withPathOutput } from './presentation.js';
+import { displayPath, renderAmbientEventFacts, renderUnreadSummary, withPathOutput } from './presentation.js';
 import { formatDuration, formatRelativeTime, formatTimestamp } from '../core/time.js';
 import { style } from './tty-style.js';
 import type { AttentionInput } from '../core/operation-inputs.js';
@@ -100,18 +100,23 @@ function isGestureOnly(body: string): boolean {
 }
 
 export function renderExpression(data: ExpressResult): string {
-  const { activity, context } = data;
+  const { activity, context, replyTo } = data;
   const pending = context.activities.length === 0 ? '' : '\n\n' + [
     'Unread context · preview only, not consumed',
     ...context.activities.map(item => `· ${participantIdentity(item.actor)} · ${item.id}\n  ${item.preview}${item.truncated ? '… (truncated)' : ''}`),
     ...(context.remaining === 0 ? [] : [`· ${context.remaining} more unread activities`]),
     '· perceive to take in unread activity',
   ].join('\n');
+  const baseAction = activity.metadata !== undefined && (activity.body ?? '').trim() === ''
+    ? 'structured activity lands' : isGestureOnly(activity.body ?? '') ? 'your gesture lands' : 'your words land';
+  const others = activity.mentions.filter(name => replyTo === undefined || !sameName(name, replyTo));
+  const walk = others.length === 0 ? '' : `walk over to ${others.map(participantIdentity).join(', ')}`;
+  const action = replyTo === undefined
+    ? (walk === '' ? baseAction : `you ${walk}`) + (activity.reply === undefined ? '' : ` (in reply to ${activity.reply})`)
+    : `you answer ${participantIdentity(replyTo)} (${activity.reply})${walk === '' ? '' : ` and ${walk}`}`;
   const confirmation = data.deduplicated
-    ? `○ already landed — ${activity.id}${style('dim', ` · not sent again`)}`
-    : `● ${activity.mentions.length > 0
-      ? `you walk over to ${activity.mentions.map((target) => participantIdentity(target)).join(', ')}`
-      : activity.metadata !== undefined && (activity.body ?? '').trim() === '' ? 'structured activity lands' : isGestureOnly(activity.body ?? '') ? 'your gesture lands' : 'your words land'} — ${activity.id}`;
+    ? `○ already landed — ${activity.id}${style('dim', ' · not sent again')}`
+    : `● ${action} — ${activity.id}`;
   const notReached = [...(data.unmatchedMentions ?? []), ...(data.replyAuthorNotHere === undefined ? [] : [data.replyAuthorNotHere])]
     .filter((name, index, names) => names.findIndex((other) => sameName(name, other)) === index);
   const reachNotice = notReached.map(name => `\n⚠ ${participantIdentity(name)} is not in this square.`).join('');
@@ -126,8 +131,12 @@ export function renderExpression(data: ExpressResult): string {
 export function renderStatusResult(squarePath: string, data: StatusResult): string {
   const participantsByName = new Map(data.participants.map((participant) => [participant.name, participant]));
   const orderedHere = data.orderedHereNames.map((name) => participantsByName.get(name)!);
-  const lingering = data.lingeringCount;
+  const lingering = data.participants.filter(participant => data.classificationByName[participant.name] === 'lingering');
   const away = data.participants.filter(participant => participant.presence === 'away');
+  const viewer = data.viewer === '' ? undefined : data.participants.find(participant => sameName(participant.name, data.viewer));
+  const viewerNote = data.viewer === '' ? undefined : viewer === undefined
+    ? `· ${participantIdentity(data.viewer)} has not joined this square`
+    : viewer.presence === 'done' ? `· ${participantIdentity(viewer.name)} has left this square` : undefined;
   const people: string[] = [];
   if (data.standingCount === 0) {
     people.push('  ○ nobody in the square');
@@ -153,12 +162,15 @@ export function renderStatusResult(squarePath: string, data: StatusResult): stri
       const muted = participant.mutedUntil === undefined ? '' : ` · muted until ${formatTimestamp(participant.mutedUntil)}`;
       return `  ${glyph} ${participantIdentity(participant.name)}${style('dim', ` ${summary}${muted}${attention === '' ? '' : ` · ${attention}`}`)}`;
     }));
+    if (orderedHere.length > STATUS_PARTICIPANT_PREVIEW_LIMIT)
+      people.push(`  ○ … ${orderedHere.length - STATUS_PARTICIPANT_PREVIEW_LIMIT} more here`);
+    people.push(...lingering.slice(0, STATUS_PARTICIPANT_PREVIEW_LIMIT).map(participant => {
+      const time = participant.lastActiveAt === undefined ? '' : ` · ${formatRelativeTime(participant.lastActiveAt, data.now)}`;
+      return `  ○ ${participantIdentity(participant.name)}${style('dim', ` · lingering${time}`)}`;
+    }));
+    if (lingering.length > STATUS_PARTICIPANT_PREVIEW_LIMIT) people.push(`  ○ … ${lingering.length - STATUS_PARTICIPANT_PREVIEW_LIMIT} more lingering`);
     people.push(...away.slice(0, STATUS_PARTICIPANT_PREVIEW_LIMIT).map(participant => `  ○ ${participantIdentity(participant.name)}${style('dim', ' · away')}`));
     if (away.length > STATUS_PARTICIPANT_PREVIEW_LIMIT) people.push(`  ○ … ${away.length - STATUS_PARTICIPANT_PREVIEW_LIMIT} more away`);
-    if (orderedHere.length > STATUS_PARTICIPANT_PREVIEW_LIMIT) {
-      people.push(`  ○ … ${orderedHere.length - STATUS_PARTICIPANT_PREVIEW_LIMIT} more here`);
-    }
-    if (lingering > 0) people.push(`  ○ … ${lingering} lingering`);
   }
   const visible = data.latestActivity === undefined
     ? undefined
@@ -186,18 +198,20 @@ export function renderStatusResult(squarePath: string, data: StatusResult): stri
   const counts = [
     `${orderedHere.length} here`,
     ...(away.length > 0 ? [`${away.length} away`] : []),
-    ...(lingering > 0 ? [`${lingering} lingering`] : []),
+    ...(lingering.length > 0 ? [`${lingering.length} lingering`] : []),
     `${data.participants.filter((participant) => participant.presence === 'done').length} done`,
     `throttle ${data.throttlePerMinute === undefined ? 'none' : `${data.throttlePerMinute}/min`}`,
   ].join(' · ');
   const output = [
     style('dim', counts),
+    ...(viewerNote === undefined ? [] : [style('dim', viewerNote)]),
     ...(data.ledgerMutedUntil === undefined ? [] : [style('dim', `  · notifications paused until ${formatTimestamp(data.ledgerMutedUntil)}`)]),
     '', style('dim', 'around the square'), ...people, '', style('dim', 'latest'), ...latest,
     ...(data.listening === undefined ? [] : [
       '', style('dim', 'you listen to'),
       ...(data.listening.length === 0 ? ['  ○ not turned toward anyone'] : data.listening.map((name) => `  · ${participantIdentity(name)}`)),
     ]),
+    ...(data.ignoring?.length ? ['', style('dim', 'you ignore'), ...data.ignoring.map(name => `  · ${participantIdentity(name)}`)] : []),
   ].join('\n');
   return withPathOutput(squarePath, output, { participantCount: data.standingCount });
 }
@@ -246,6 +260,10 @@ export function isExpressGate(code: string): boolean {
   return code === 'behind' || code === 'throttled';
 }
 
+export function markFailureLines(message: string): string[] {
+  return message.split('\n').map(line => /^(?:✕|·|⚠) /u.test(line) ? line : `✕ ${line}`);
+}
+
 export function renderFailureLines(
   { code, message, facts, operation }: FailureReport,
   { name = operation?.participant, draftPath }: { name?: string; draftPath?: string } = {},
@@ -259,10 +277,11 @@ export function renderFailureLines(
   if (code === 'throttled') return [
     '✕ the square is packed — shoulder to shoulder', `  · a lull opens in ${formatDuration(facts?.retryAfterMs ?? 1)}`, ...draft,
   ];
+  if (code === 'conflict') return ['✕ this square already exists', ...draft];
   const reason = facts?.reason;
   if (reason === 'invalid_reply') {
     const detail = facts?.activityExists === false ? `${facts.activityId ?? 'that activity'} is not in this square's history` : message;
-    return [`Invalid reply: ${detail}`, ...draft, '· check history to find a valid activity ID, or resend without a reply'];
+    return [`✕ Invalid reply: ${detail}`, ...draft, '· check history to find a valid activity ID, or resend without a reply'];
   }
   if (reason === 'needs_seat') return [`✕ ${message}`, ...draft, '· join this square first'];
   if (code === 'already_joined' && name !== undefined) return [
@@ -270,9 +289,7 @@ export function renderFailureLines(
     `  · ${participantIdentity(name)} already stands here — another session holds the name`, ...draft,
     'If this is your name to reclaim, join with takeover to banish the one standing here.',
   ];
-  const marked = reason === 'never_joined' || reason === 'not_standing';
-  const lines = marked ? message.split('\n').map(line => `✕ ${line}`) : [message];
-  lines.push(...draft);
+  const lines = [...markFailureLines(message), ...draft];
   if (reason === 'not_standing' || (reason === 'never_joined' && (operation?.subject === 'filter' || name === undefined)))
     lines.push('· check status to see who is in the square');
   else if (reason === 'never_joined' || code === 'unknown_participant' || code === 'not_joined')
@@ -281,13 +298,16 @@ export function renderFailureLines(
   return lines;
 }
 
-export const renderBuildResult: OperationBinding['text']['build'] = ({ location, throttlePerMinute, discoverable, hint }) => [
-  style('dim', `· ${location} — 0 in the square`), '', '· the square stands ready',
-  ...(throttlePerMinute === undefined ? [] : [`  · throttle ${throttlePerMinute}/min`]),
-  ...(discoverable ? [] : ['', `⚠ built outside .square/ — list will not discover it; pass ${location} explicitly`]),
-  ...(hint === undefined ? [] : ['', style('dim', `· ${hint}`)]),
-  '',
-].join('\n');
+export const renderBuildResult: OperationBinding['text']['build'] = ({ location, throttlePerMinute, discoverable, hint }) => {
+  const address = displayPath(location);
+  return [
+    style('dim', `· ${address} — 0 in the square`), '', '✓ square built',
+    ...(throttlePerMinute === undefined ? [] : [`  · throttle ${throttlePerMinute}/min`]),
+    ...(discoverable ? [] : ['', `⚠ built outside .square/ — list will not discover it; pass ${address} explicitly`]),
+    ...(hint === undefined ? [] : ['', style('dim', `· ${hint}`)]),
+    '',
+  ].join('\n');
+};
 
 export const operationText: OperationBinding['text'] = {
   build: renderBuildResult,

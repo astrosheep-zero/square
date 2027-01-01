@@ -22,7 +22,7 @@ test('CLI build accepts stdin or inline Markdown and requires explicit force to 
   const build = (args, input) => run(['build', '--location', file, ...args], { input });
   const blank = build([], ' \n');
   assert.equal(blank.status, 2, blank.stderr);
-  assert.match(blank.stderr, /Missing Markdown body snippet on stdin/);
+  assert.match(blank.stderr, /^✕ Missing Markdown body snippet on stdin/);
   assert.equal(fs.existsSync(file), false);
 
   const built = build(['--throttle', '7', '--template', 'brainstorm', '-'], 'CLI build context');
@@ -30,7 +30,8 @@ test('CLI build accepts stdin or inline Markdown and requires explicit force to 
   assert.match(built.stdout, /· throttle 7\/min/);
   const refused = build([], 'Replacement context');
   assert.equal(refused.status, 2, refused.stderr);
-  assert.match(refused.stderr, /Refusing to overwrite existing square/);
+  assert.match(refused.stderr, /✕ this square already exists\n/);
+  assert.equal(refused.stderr.split(file).length - 1, 1);
   assert.match(refused.stderr, /· use build with force to overwrite\n$/);
   const replaced = build(['--force', '--throttle-per-minute', '2', '- Replacement context']);
   assert.equal(replaced.status, 0, replaced.stderr);
@@ -241,7 +242,7 @@ test('scoped help resolves aliases and refuses unknown commands', () => {
     assert.match(scoped.stdout, /Usage: square --location <square> \[--as <name>\] perceive/);
     const unknown = run(['help', 'missing-command'], { cwd });
     assert.equal(unknown.status, 2);
-    assert.match(unknown.stderr, /unknown command: missing-command/);
+    assert.match(unknown.stderr, /^✕ unknown command: missing-command/);
     assert.match(unknown.stderr, /· use help to list available commands\n$/);
     assert.equal(run(['missing-command'], { cwd }).stderr, unknown.stderr);
     const version = run(['version', 'extra'], { cwd });
@@ -262,6 +263,10 @@ test('stream normalizes recipient names, checks the cursor, and requires ndjson'
     assert.equal(refused.status, 2);
     assert.equal(refused.stderr, '✕ interactive stream was removed\n· use tui --plain for live readable output, or stream with --ndjson for structured output\n');
   }
+  const missing = run(withPath(file, ['stream', '--ndjson']));
+  assert.equal(missing.status, 2);
+  assert.equal(missing.stderr, `✕ square not found: ${file}\n`);
+  assert.equal(missing.stdout, '');
 });
 
 test('human is reserved on CLI join/writes and non-local-user SDK handles while local SDK and read queries work', async (t) => {

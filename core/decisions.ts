@@ -15,6 +15,7 @@ export interface ParticipantSummary {
   readonly name: string;
   readonly deliveryAvailable: boolean;
   readonly listening: readonly string[];
+  readonly ignoring: readonly string[];
   readonly activityCount: number;
   readonly lastActiveAt?: number;
   readonly presence: ParticipantPresence;
@@ -59,7 +60,7 @@ function requireStanding(current: ParticipantFact): void {
   if (!current.joined) throw new SquareError('not_joined', `${participantIdentity(current.name)} has not joined this square`);
 }
 export type ActDecision =
-  | ({ type: 'sent'; act: TimedAct<'say'> } & { replyAuthorNotHere?: string; unmatchedMentions?: readonly string[] })
+  | { type: 'sent'; act: TimedAct<'say'>; replyTo?: string; replyAuthorNotHere?: string; unmatchedMentions?: readonly string[] }
   | { type: 'duplicate'; existing: Extract<StoredAct, { kind: 'say' }> }
   | { type: 'blocked'; activitySummaries: UnreadActivitySummary[] }
   | { type: 'throttled'; delayMs: number };
@@ -158,7 +159,6 @@ export function decideAct(facts: SquareRead, input: { name: string; body?: strin
     throw activityRefusal('invalid_args', `Unknown reply activity: ${label}`, { reason: 'invalid_reply', activityId: label, activityExists: false });
   }
   const replyAuthor = reply === undefined ? undefined : facts.activity(reply)?.actor;
-  const replyAuthorNotHere = replyAuthor === undefined || sameName(replyAuthor, name) || facts.participant(replyAuthor)?.joined ? undefined : replyAuthor;
   // Preserve admission priority after metadata validation.
   if (current.done) throw activityRefusal('already_done', `${name} is already done`);
   if (!current.joined) throw activityRefusal('not_joined', `${name} has not joined this square`);
@@ -185,7 +185,8 @@ export function decideAct(facts: SquareRead, input: { name: string; body?: strin
   return { type: 'sent', act: { kind: 'say', actor: name, at: now, ...(body === undefined ? {} : { body }), ...(metadata === undefined ? {} : { metadata }), mentions: mentionNames,
     ...(reply === undefined ? {} : { reply }) },
     ...(unmatchedMentions.length === 0 ? {} : { unmatchedMentions }),
-    ...(replyAuthorNotHere === undefined ? {} : { replyAuthorNotHere }) };
+    ...(replyAuthor === undefined || sameName(replyAuthor, name) ? {}
+      : facts.participant(replyAuthor)?.joined ? { replyTo: replyAuthor } : { replyAuthorNotHere: replyAuthor }) };
 }
 
 export function coreDone(facts: SquareRead, name: string, now: number): TimedAct<'done'> {
@@ -197,6 +198,7 @@ export function attentionChange(facts: SquareRead, kind: 'listen' | 'ignore' | '
   const current = resolveStanding(facts, actor);
   validateName(target);
   requireStanding(current);
+  if (sameName(current.name, target)) throw new SquareError('invalid_args', 'You cannot listen to, ignore, or unlisten yourself.');
   const outgoing = facts.attention(current.name);
   const existing = outgoing.find((item) => sameName(item.target, target));
   if (kind === 'unlisten') return existing === undefined ? undefined : { kind, actor: current.name, target, at: now };
@@ -220,9 +222,11 @@ export function coreParticipants(facts: SquareRead, now: number): ParticipantSum
       const seenAt = facts.receiptFacts(current.name, current.lastJoinIndex ?? -1).latestAt;
       if (seenAt !== undefined) lastActiveAt = Math.max(lastActiveAt ?? -Infinity, seenAt);
     }
+    const attention = facts.attention(current.name);
     return {
       name: current.name, deliveryAvailable: facts.seat(current.name)?.wakeAddress !== undefined,
-      listening: facts.attention(current.name).filter((item) => item.kind === 'listen').map((item) => item.target),
+      listening: attention.filter((item) => item.kind === 'listen').map((item) => item.target),
+      ignoring: attention.filter((item) => item.kind === 'ignore').map((item) => item.target),
       activityCount: current.sayCount, lastActiveAt,
       presence: current.done ? 'done' : !current.joined ? 'never-joined' : facts.seat(current.name)?.attachment === 'detached' ? 'away'
         : freshWatchLease(facts, current.name, now) !== undefined ? 'watching' : 'active',

@@ -318,7 +318,8 @@ test('build outside .square/ succeeds with discoverable: false and warns consist
   const cliOutsidePath = path.join(root, 'cli-outside.square');
   const cliOut = run(['--location', cliOutsidePath, 'build'], { cwd: root, input: 'CLI outside' });
   assert.equal(cliOut.status, 0, cliOut.stderr);
-  assert.match(cliOut.stdout, new RegExp(`⚠ built outside \\.square/ — list will not discover it; pass ${cliOutsidePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} explicitly`));
+  assert.match(cliOut.stdout, /^· cli-outside\.square — 0 in the square\n\n✓ square built\n/);
+  assert.ok(cliOut.stdout.includes('⚠ built outside .square/ — list will not discover it; pass cli-outside.square explicitly'));
 
   // MCP build outside .square/ vs inside .square/.
   const server = createSquareMcpServer({ cwd: root, owner: 'test:mcp-outside' });

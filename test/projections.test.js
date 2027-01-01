@@ -6,6 +6,8 @@ import path from 'node:path';
 import { createArtifactPort, createSquareFile } from '../dist/artifact/artifact.js';
 import { Square } from '../dist/api/square-api.js';
 import { resolveKnownName } from '../dist/core/decisions.js';
+import { renderHistoryResult } from '../dist/surfaces/history-presentation.js';
+import { renderStatusResult } from '../dist/surfaces/operation-presentation.js';
 import { entryPresentation, selectHistory, queryParticipants, recoveryObservation, queryStatus, streamProjection } from '../dist/core/observations.js';
 
 const queryTime = 100_000;
@@ -162,6 +164,10 @@ test('history pages forward with after and backward otherwise, always displaying
   assert.deepEqual(recent.sayNumbers, { 101: 2 });
   assert.deepEqual(recent.presenceAnchors, { 101: ['Alice'] });
   assert.equal(recent.standingCount, 2);
+  const rendered = renderHistoryResult('archive.square', await app.history());
+  assert.match(rendered, /@Alice stepped into the square · act\/0 · [^\n]+\n· @Bob stepped into the square · act\/2 · [^\n]+\n\n● @Alice · act\/7/);
+  assert.match(rendered, /earlier\n\n→ @Bob heard up to here\n\n· @Bob turned an ear toward @Alice · act\/50 · [^\n]+\n· @Bob turned away from @Alice · act\/80 · [^\n]+\n\n● @Alice · act\/101/);
+  assert.match(rendered, /latest\n\n→ @Alice heard up to here/);
   const forward = await app.history({ after: 'act/0', before: '1970-01-01T00:00:00.006Z', limit: 3 });
   assert.deepEqual(forward.activities.map(a => a.id), ['act/2', 'act/7', 'act/50']);
   assert.deepEqual(forward.continuation, { direction: 'after', cursor: 'act/50', limit: 3 });
@@ -246,6 +252,10 @@ test('attention and done return facts from the committed activity', async t => {
   const listened = await alice.attention({ target: 'Bob', state: 'listen' });
   assert.equal(listened.target, 'Bob');
   assert.equal(listened.activity.target, 'Bob');
+  await alice.attention({ target: 'Cara', state: 'ignore' });
+  const status = await square.status({ viewer: 'ALICE' });
+  assert.deepEqual(status.ignoring, ['Cara']);
+  assert.match(renderStatusResult('archive.square', status), /you listen to\n  · @Bob\n\nyou ignore\n  · @Cara/);
   const done = await alice.done();
   assert.equal(done.activity.actor, 'Alice');
   assert.equal(done.standingCount, 0);
@@ -291,6 +301,9 @@ test('participant and status presence classifications agree without writes', asy
     assert.deepEqual(participants.classificationByName, { Old: 'lingering', Watcher: 'here', Lingering: 'lingering', Recent: 'here', Done: 'done' });
     assert.deepEqual(participants.orderedHereNames, ['Watcher', 'Recent']);
     assert.equal(participants.lingeringCount, 2);
+    const rendered = renderStatusResult('archive.square', status);
+    assert.match(rendered, /○ @Lingering · lingering/);
+    assert.match(rendered, /○ @Old · lingering/);
     assert.deepEqual(status.classificationByName, participants.classificationByName);
     assert.deepEqual(status.orderedHereNames, participants.orderedHereNames);
     assert.deepEqual((await cell.read((facts) => ({ lease: facts.lease('Watcher'), header: facts.header() }))).value, before);

@@ -166,7 +166,7 @@ test('Pi express reports absent and away targets once, while addressed activity 
   await ledger.detach({ owner: session.owner, generation: session.generation });
   const sent = await call('express', { as: 'Alice', body: '@bob @BOB @Nobody @nobody', mentions: ['bob', 'Nobody'], reply, force: true });
   assert.equal(sent.isError, undefined);
-  assert.match(sent.content[0].text, /● you walk over to @Bob — act\/\d+/);
+  assert.ok(sent.content[0].text.includes(`● you answer @Bob (${reply}) — act/`));
   assert.deepEqual(sent.content[0].text.split('\n').filter(line => line.startsWith('⚠')), [
     '⚠ @Nobody is not in this square.', '⚠ @Bob is away.',
   ]);
@@ -201,7 +201,7 @@ test('Pi list uses live owner and cwd, while single-square calls require locatio
   const { cwd, tools, context, call } = await fixture(t);
   const missing = await tools.get('square_express').execute('test', { body: 'no destination' }, undefined, undefined, context());
   assert.equal(missing.isError, true);
-  assert.equal(missing.content[0].text, 'location is required');
+  assert.equal(missing.content[0].text, '✕ location is required');
   await call('join', { as: 'rei' });
   await call('join', { as: 'bob' });
   await call('express', { as: 'bob', body: 'for rei', mentions: ['rei'], force: true });
@@ -217,7 +217,7 @@ test('Pi list uses live owner and cwd, while single-square calls require locatio
   assert.match((await call('list', {}, context('pi-tools-first', subdir))).content[0].text, /no squares found/);
   const invalid = await call('list', { after: path.join(cwd, 'test.square') });
   assert.equal(invalid.isError, true);
-  assert.equal(invalid.content[0].text, 'after must be a relative path');
+  assert.equal(invalid.content[0].text, '✕ after must be a relative path');
   assert.match((await call('perceive', { as: 'rei' })).content[0].text, /for rei/);
   assert.doesNotMatch((await call('list')).content[0].text, /waiting/);
 });
