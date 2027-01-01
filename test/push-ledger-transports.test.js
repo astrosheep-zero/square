@@ -368,7 +368,7 @@ test('failed Paseo routes do not revisit the FIFO head, and discovery errors pro
   assert.equal((await f.attempts()).length, 1);
 });
 
-test('Square submits a Paseo wake as a queued message, not a steer', async t => {
+test('Square submits a Paseo wake as a steer', async t => {
   const daemon = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   t.after(() => {
     for (const socket of daemon.clients) socket.terminate();
@@ -379,8 +379,7 @@ test('Square submits a Paseo wake as a queued message, not a steer', async t => 
     const { type, message } = JSON.parse(raw.toString());
     const answer = message ? { type: 'send_agent_message_response', payload: {
       requestId: message.requestId, agentId: message.agentId, accepted: true, error: null,
-    } } : { type: 'status', payload: { status: 'server_info', serverId: 'srv_test', version: '0.23.2',
-      features: { nonAgentMessageQueue: true } } };
+    } } : { type: 'status', payload: { status: 'server_info', serverId: 'srv_test', version: '0.23.2' } };
     if (message) requests.push(message);
     socket.send(JSON.stringify(type === 'ping' ? { type: 'pong' } : { type: 'session', message: answer }));
   }));
@@ -390,5 +389,5 @@ test('Square submits a Paseo wake as a queued message, not a steer', async t => 
   t.after(() => { process.env.PASEO_HOST = previous; });
   await sendPaseoWake({ agentId: 'agent', prompt: 'wake prompt', messageId: 'wake-token' });
   assert.deepEqual(requests.map(({ agentId, text, messageId, activeTurnBehavior }) => [agentId, text, messageId, activeTurnBehavior]),
-    [['agent', 'wake prompt', 'wake-token', 'queue']]);
+    [['agent', 'wake prompt', 'wake-token', 'steer']]);
 });

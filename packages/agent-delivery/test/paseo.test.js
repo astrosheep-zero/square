@@ -38,7 +38,7 @@ function frame(socket, message) {
  * A daemon stand-in: it speaks the client's own hello/status frames, records
  * what it was asked, and answers sends with `onSend`.
  */
-async function daemon(t, { onSend, onHello, ipc = false, queue = false } = {}) {
+async function daemon(t, { onSend, onHello, ipc = false } = {}) {
   const state = { hellos: [], sends: [], headers: [] }
   const handle = (socket, request) => {
     state.headers.push(request?.headers ?? {})
@@ -49,8 +49,7 @@ async function daemon(t, { onSend, onHello, ipc = false, queue = false } = {}) {
       if (envelope.type === 'hello') {
         state.hellos.push(envelope)
         if (onHello) return void onHello(socket, envelope, state)
-        return void frame(socket, { type: 'status', payload: { status: 'server_info', serverId: 'srv_test',
-          ...(queue ? { version: '0.23.2', features: { nonAgentMessageQueue: true } } : { version: '0.11.2' }) } })
+        return void frame(socket, { type: 'status', payload: { status: 'server_info', serverId: 'srv_test', version: '0.11.2' } })
       }
       const message = envelope.message
       state.sends.push(message)
@@ -101,25 +100,22 @@ const refused = (message, error) => ({
 })
 const home = (name) => mkdtemp(join(sandbox, name))
 
-test('Paseo steer remains compatible and queue sends an explicit queued request', async (t) => {
+test('a Paseo send steers with the caller id and exposes no queue capability', async (t) => {
   environment(t)
-  const { state, endpoint } = await daemon(t, { onSend: accepted, queue: true })
+  const { state, endpoint } = await daemon(t, { onSend: accepted })
   const agent = await connect({ harness: 'paseo', agentId: 'agent-one', endpoint, password: 'pw' })
 
-  assert.deepEqual(Object.keys(agent), ['harness', 'agentId', 'steer', 'queue'])
+  assert.deepEqual(Object.keys(agent), ['harness', 'agentId', 'steer'])
   assert.deepEqual(await agent.steer('exact text', { id: 'msg_caller' }), { id: 'msg_caller', proof: 'admitted' })
 
   const generated = await agent.steer('second text')
   assert.match(generated.id, /^[0-9a-f-]{36}$/)
-  assert.deepEqual(await agent.queue('after the turn', { id: 'msg_queued', beforeSend: async () => true }), { id: 'msg_queued', proof: 'admitted' })
 
   assert.deepEqual(state.sends, [
     { type: 'send_agent_message_request', requestId: state.sends[0].requestId, agentId: 'agent-one',
       text: 'exact text', messageId: 'msg_caller', activeTurnBehavior: 'steer' },
     { type: 'send_agent_message_request', requestId: state.sends[1].requestId, agentId: 'agent-one',
       text: 'second text', messageId: generated.id, activeTurnBehavior: 'steer' },
-    { type: 'send_agent_message_request', requestId: state.sends[2].requestId, agentId: 'agent-one',
-      text: 'after the turn', messageId: 'msg_queued', activeTurnBehavior: 'queue' },
   ])
 })
 
@@ -149,9 +145,9 @@ test('only an explicit key conflict proves rejection after Paseo submission', as
   })
 
   for (const reason of ['Agent not found: agent-one', 'daemon lost the submission result']) {
-    const native = await daemon(t, { onSend: (message) => refused(message, reason), queue: true })
+    const native = await daemon(t, { onSend: (message) => refused(message, reason) })
     const other = await connect({ harness: 'paseo', agentId: 'agent-one', endpoint: native.endpoint, password: 'pw' })
-    await assert.rejects(other.queue('text', { id: 'msg_uncertain' }), (error) => {
+    await assert.rejects(other.steer('text', { id: 'msg_uncertain' }), (error) => {
       assert.equal(error.code, 'transport')
       assert.equal(error.maybeDelivered, true)
       assert.equal(error.id, 'msg_uncertain')

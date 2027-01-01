@@ -69,7 +69,7 @@ export async function sendPaseoText(target: PaseoTarget, text: string, options: 
     !validTimeout(options.timeoutMs) || !validSignal(options.signal) ||
     (options.inputId !== undefined && !isIdentity(options.inputId)) ||
     (options.beforeSend !== undefined && typeof options.beforeSend !== 'function') ||
-    (options.delivery !== undefined && options.delivery !== 'steer' && options.delivery !== 'queue')) {
+    (options.delivery !== undefined && options.delivery !== 'steer')) {
     throw new TypeError('Invalid sendText arguments.')
   }
   const inputId = options.inputId ?? randomUUID()
@@ -86,7 +86,7 @@ export async function sendPaseoText(target: PaseoTarget, text: string, options: 
     scope.check()
     if (Date.now() >= until) return { ...attempt, state: 'unavailable', code: 'timeout' }
     sent = true
-    await scope.wait(client.sendAgentMessage(target.agentId, text, { messageId: inputId, activeTurnBehavior: options.delivery ?? 'steer' }))
+    await scope.wait(client.sendAgentMessage(target.agentId, text, { messageId: inputId, activeTurnBehavior: 'steer' }))
     return { ...attempt, state: 'admitted' }
   } catch (error) {
     if (scope.code !== undefined) {
