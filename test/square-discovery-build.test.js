@@ -6,7 +6,6 @@ import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
-import * as api from '../dist/api/square-api.js';
 import { Square, discover } from '../dist/index.js';
 import { buildSquare } from '../dist/surfaces/operations.js';
 import { createSquareMcpServer } from '../dist/surfaces/mcp.js';
@@ -278,24 +277,24 @@ test('build inside .square/ auto-creates .square/.gitignore without overwriting 
 
   // Failed build (invalid throttle) must not create .square/.gitignore.
   await assert.rejects(
-    buildSquare(api, { cwd: root, path: '.square/bad.square', markdown: 'bad', throttlePerMinute: 0 }),
+    buildSquare({ cwd: root, path: '.square/bad.square', markdown: 'bad', throttlePerMinute: 0 }),
     { code: 'invalid_args' },
   );
   assert.equal(fs.existsSync(gitignorePath), false);
 
   // First build inside nested .square/sub/ creates .square/.gitignore with "*\n".
-  const first = await buildSquare(api, { cwd: root, path: '.square/sub/studio.square', markdown: 'Nested studio' });
+  const first = await buildSquare({ cwd: root, path: '.square/sub/studio.square', markdown: 'Nested studio' });
   assert.equal(first.discoverable, true);
   assert.equal(fs.readFileSync(gitignorePath, 'utf8'), '*\n');
 
   // Existing .square/.gitignore must NEVER be overwritten (even on --force rebuild).
   const custom = '*.square\n!README.md\n';
   fs.writeFileSync(gitignorePath, custom);
-  const second = await buildSquare(api, { cwd: root, path: '.square/other.square', markdown: 'Another studio' });
+  const second = await buildSquare({ cwd: root, path: '.square/other.square', markdown: 'Another studio' });
   assert.equal(second.discoverable, true);
   assert.equal(fs.readFileSync(gitignorePath, 'utf8'), custom);
 
-  const forced = await buildSquare(api, { cwd: root, path: '.square/other.square', markdown: 'Rebuilt', force: true });
+  const forced = await buildSquare({ cwd: root, path: '.square/other.square', markdown: 'Rebuilt', force: true });
   assert.equal(forced.discoverable, true);
   assert.equal(fs.readFileSync(gitignorePath, 'utf8'), custom);
 
@@ -310,7 +309,7 @@ test('build outside .square/ succeeds with discoverable: false and warns consist
 
   // Structured buildSquare result reports discoverable: false and creates no .gitignore.
   const sdkOutsidePath = path.join(root, 'sdk-outside.square');
-  const sdkResult = await buildSquare(api, { cwd: root, path: sdkOutsidePath, markdown: 'SDK outside' });
+  const sdkResult = await buildSquare({ cwd: root, path: sdkOutsidePath, markdown: 'SDK outside' });
   assert.equal(sdkResult.discoverable, false);
   assert.equal(fs.existsSync(path.join(root, '.gitignore')), false);
 

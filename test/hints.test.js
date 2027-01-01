@@ -104,7 +104,7 @@ test('build, join, listen, and empty/non-empty list hints follow A/B layering ac
   assert.ok(mcpBuild.content[0].text.includes(BUILD_HINT));
   const mcpJoin = await client.callTool({ name: 'join', arguments: { location: '.square/m.square', as: 'Mcp' } });
   assert.ok(mcpJoin.content[0].text.includes(JOIN_HINT));
-  const mcpListen = await client.callTool({ name: 'attention', arguments: { location: '.square/m.square', as: 'Mcp', target: 'Other', state: 'listen' } });
+  const mcpListen = await client.callTool({ name: 'listen', arguments: { location: '.square/m.square', as: 'Mcp', target: 'Other' } });
   assert.ok(mcpListen.content[0].text.includes(LISTEN_HINT));
 
   const piDir = path.join(root, 'pi-sub');
@@ -118,7 +118,7 @@ test('build, join, listen, and empty/non-empty list hints follow A/B layering ac
   assert.ok(piBuild.content[0].text.includes(BUILD_HINT));
   const piJoin = await tools.get('square_join').execute('j1', { location: '.square/p.square', as: 'Pi' }, undefined, undefined, piCtx);
   assert.ok(piJoin.content[0].text.includes(JOIN_HINT));
-  const piListen = await tools.get('square_attention').execute('a1', { location: '.square/p.square', as: 'Pi', target: 'Other', state: 'listen' }, undefined, undefined, piCtx);
+  const piListen = await tools.get('square_listen').execute('a1', { location: '.square/p.square', as: 'Pi', target: 'Other' }, undefined, undefined, piCtx);
   assert.ok(piListen.content[0].text.includes(LISTEN_HINT));
 });
 
@@ -147,7 +147,7 @@ test('express hints: empty audience (A), crowd mention >=3 & long body >1200 (B 
   assert.ok(bareLongText.includes(EXPRESS_LONG_BODY_HINT));
 
   // Once Bob listens to Alice, a bare say no longer triggers empty audience.
-  await bob.attention({ target: 'Alice', state: 'listen' });
+  await bob.listen({ target: 'Alice' });
   clock.advance(1000);
   const bareHeard = await alice.express('now Bob is listening');
   assert.equal(bareHeard.noAudience, undefined);

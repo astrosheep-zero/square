@@ -24,9 +24,8 @@ export interface SeatWatchLease {
 }
 
 export interface BuildOptions {
-  force: boolean;
-  template?: string;
-  throttlePerMinute?: number;
+  readonly force?: boolean;
+  readonly throttlePerMinute?: number;
 }
 
 type Say = Extract<Act, { kind: 'say' }>;

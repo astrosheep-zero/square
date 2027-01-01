@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { isSquareOrigin } from "../shared/card-format.ts";
-import { squareWorkspaceParamsSchema, type SquareActivity } from "../shared/viewer-rpc.ts";
+import { squareActivitySchema, squareWorkspaceParamsSchema, type SquareActivity } from "../shared/viewer-rpc.ts";
 import {
   appendLiveActivity,
   applyMentionCompletion,
@@ -48,9 +48,9 @@ test("a snapshot, overlapping stream and older page retain one chronological cop
 });
 
 test("directed reach reflects landed mentions and historical bells, never body text", () => {
-  assert.equal(formatDirectedReach({ mentions: [], reach: undefined }), undefined);
-  assert.equal(formatDirectedReach({ mentions: ["alice", "@bo"] }), "→ @alice, @bo");
-  assert.equal(formatDirectedReach({ mentions: [], reach: "bell" }), "bell");
+  assert.equal(formatDirectedReach(say), undefined);
+  assert.equal(formatDirectedReach({ ...say, mentions: ["REI", "alice", "@bo", "ALICE", "@Faye"], replyTo: "BO" }), "→ @alice, @Faye");
+  assert.equal(formatDirectedReach({ ...say, reach: "bell" }), "bell");
 });
 
 test("buildViewerStream coalesces room transitions, groups rapid turns, and resolves reply previews", () => {
@@ -59,10 +59,11 @@ test("buildViewerStream coalesces room transitions, groups rapid turns, and reso
     { id: "act/2", actor: "scout", at: 2_000, kind: "join", mentions: [] },
     { id: "act/3", actor: "scout", at: 3_000, kind: "listen", target: "rei", mentions: [] },
     { id: "act/4", actor: "rei", at: 10_000, kind: "say", body: "Fascia controls\napproved.", mentions: [] },
-    { id: "act/5", actor: "builder", at: 20_000, kind: "say", body: "Answering rei", mentions: [], reply: "act/4" },
+    { id: "act/5", actor: "builder", at: 20_000, kind: "say", body: "Answering rei", mentions: ["REI"], reply: "act/4" },
     { id: "act/6", actor: "builder", at: 30_000, kind: "say", body: "Room broadcast", mentions: [] },
     { id: "act/7", actor: "builder", at: 40_000, kind: "say", body: "Second broadcast", mentions: [] },
-    { id: "act/8", actor: "builder", at: 50_000, kind: "say", body: "Unloaded reply", mentions: ["faye"], reply: "act/0" },
+    squareActivitySchema.parse({ id: "act/8", actor: "builder", at: 50_000, kind: "say", body: "Unloaded reply",
+      mentions: ["SCOUT", "faye", "FAYE"], reply: "act/0", replyTo: "scout" }),
   ]);
 
   assert.equal(stream.length, 6);
@@ -79,6 +80,7 @@ test("buildViewerStream coalesces room transitions, groups rapid turns, and reso
 
   assert.equal(stream[2]?.type, "turn");
   assert.equal(stream[2].continuation, false);
+  assert.equal(stream[2].directedTo, undefined);
   assert.deepEqual(stream[2].replyPreview, {
     id: "act/4",
     author: "@rei",
@@ -96,7 +98,8 @@ test("buildViewerStream coalesces room transitions, groups rapid turns, and reso
   // Answering an activity breaks continuation and preserves unloaded reply IDs for backward seek.
   assert.equal(stream[5]?.type, "turn");
   assert.equal(stream[5].continuation, false);
-  assert.deepEqual(stream[5].replyPreview, { id: "act/0" });
+  assert.equal(stream[5].directedTo, "→ @faye");
+  assert.deepEqual(stream[5].replyPreview, { id: "act/0", author: "@scout" });
 });
 
 test("computeKeyboardOverlap measures exact inset across iOS sheets, full tabs, hides, and Android resize", () => {

@@ -44,6 +44,7 @@ export const squareActivitySchema = z.object({
   mentions: z.array(z.string()),
   reach: z.literal("bell").optional(),
   reply: z.string().optional(),
+  replyTo: z.string().optional(),
   target: z.string().optional(),
 });
 export type SquareActivity = z.infer<typeof squareActivitySchema>;

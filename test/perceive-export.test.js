@@ -64,7 +64,7 @@ const hasCard = (cards, id) => cards.some(card => card.key[6] + '/' + card.key[7
 
 test('a live filtered perceive owns matching exports while excluded routes and notices remain eligible', { timeout: 10000 }, async t => {
   const c = await fixture(t);
-  await c.bob.attention({ target: 'Alice', state: 'listen' });
+  await c.bob.listen({ target: 'Alice' });
   const question = (await c.bob.express({ body: 'question for Alice', force: true })).activity;
   const waiting = await armPerceive(c, { from: ['Alice'], mention: true });
   const matched = (await c.alice.express({ body: 'owned by perceive', mentions: ['Bob'], force: true })).activity;

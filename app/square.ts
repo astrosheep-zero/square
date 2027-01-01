@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createArtifactPort, createSquare, diagnoseSquareFile, prepareSquareBuild } from '../artifact/artifact.js';
 import { coreDone, decideJoin } from '../core/decisions.js';
 import { JOIN_HINT } from '../core/hints.js';
-import { InternalSquareError, SquareError, validateName, type Owner, type Seat } from '../core/model.js';
+import { InternalSquareError, SquareError, validateName, type BuildOptions, type Owner, type Seat } from '../core/model.js';
 import { checkControl, failure, squareLocation, type OperationControl, type SquareLocation, type UnreadActivitySummary } from '../core/neutral.js';
 import type { ActivityId } from '../core/square-core.js';
 import type { SendInput, SendResult } from '../core/ports.js';
@@ -26,11 +26,8 @@ export interface OpenOptions {
   readonly ledgerLocation?: string;
 }
 export interface SquareAtInput extends SquareLocation, OpenOptions {}
-export interface SquareBuildInput extends SquareAtInput {
+export interface SquareBuildInput extends SquareAtInput, BuildOptions {
   readonly markdown: string;
-  readonly throttlePerMinute?: number;
-  readonly template?: string;
-  readonly force?: boolean;
 }
 export interface JoinResult {
   readonly participant: Participant;
@@ -93,8 +90,7 @@ export class Square {
     checkControl(control);
     const ledgerLocation = resolveLedgerLocation(input);
     const location = squareLocation(input);
-    await createSquare(location, { throttlePerMinute: input.throttlePerMinute,
-      template: input.template, force: input.force ?? false }, input.markdown, control?.signal);
+    await createSquare(location, input, input.markdown, control?.signal);
     // Publication already committed; cancellation cannot erase the completed build.
     return Square.at({ ...input, path: location, ledgerLocation }, dispatch);
   }
@@ -133,7 +129,7 @@ export class Square {
       const seat = facts.seat(participant);
       if (seat === undefined) throw new SquareError('invalid_args', 'The join activity did not establish participant custody.');
       return { participant: new SeatedParticipant(seat, this.resource), activity, kind,
-        location: this.location, now, standingCount: inSquareCount(facts), entry: entryPresentation(facts, seat.participant),
+        location: this.location, now, standingCount: inSquareCount(facts), entry: entryPresentation(facts, seat.participant, now),
         ...(kind === 'reconnected' ? {} : { hint: JOIN_HINT }) };
     }, control?.signal)).value;
   }
@@ -192,13 +188,13 @@ export class Square {
     query = parseOperation('history', query);
     return (await this.resource.artifact.read(facts => {
       const now = this.resource.clock();
-      const { activities, ...page } = selectHistory(facts, query, now);
-      const indexes = activities.map(activity => activity.index), presenceAnchors: Record<number, string[]> = {};
+      const { indexes, ...page } = selectHistory(facts, query, now);
+      const presenceAnchors: Record<number, string[]> = {};
       for (const participant of facts.roster()) {
         const anchor = presenceAnchor(facts, participant.name);
         if (indexes.includes(anchor)) (presenceAnchors[anchor] ??= []).push(participant.name);
       }
-      return { ...page, activities: activities.map(toPublicActivity), now, standingCount: inSquareCount(facts),
+      return { ...page, now, standingCount: inSquareCount(facts),
         sayNumbers: facts.sayOrdinals(indexes), presenceAnchors };
     }, control?.signal)).value;
   }

@@ -19,11 +19,11 @@ test('attention resolves canonical recipients with precedence and ignore', () =>
   assert.deepEqual({ ...input, sameIdentity: undefined }, before);
 });
 
-test('self-attention refuses every state without landing an activity', async t => {
+test('each listening verb refuses self-targeting without landing an activity', async t => {
   const square = Square.inMemory({ markdown: 'test' });
   t.after(() => square.close());
   const { participant, activity } = await square.join('Alice', { owner: 'test:attention' });
-  for (const state of ['listen', 'ignore', 'neutral'])
-    await assert.rejects(participant.attention({ target: 'aLICE', state }), { code: 'invalid_args', message: /yourself/ });
+  for (const verb of ['listen', 'ignore', 'unlisten'])
+    await assert.rejects(participant[verb]({ target: 'aLICE' }), { code: 'invalid_args', message: /yourself/ });
   assert.deepEqual((await square.history()).activities, [activity]);
 });

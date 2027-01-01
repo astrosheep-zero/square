@@ -1,5 +1,4 @@
 import { CLI_OPERATIONS } from '../surfaces/operations.js';
-import { GLOBAL_OPTIONS, LOCATION_REQUIRED_COMMANDS, SUBCOMMAND_VALUE_OPTIONS } from './context.js';
 
 interface CommandHelp {
   names: readonly string[];
@@ -15,11 +14,6 @@ const COMMANDS: readonly CommandHelp[] = [
   { names: ['help'], usage: 'help [command]', summary: 'Show the command index or help for one command.' },
   { names: ['version'], usage: 'version', summary: 'Print the installed version.', hiddenFromIndex: true },
   { names: ['mcp-server'], usage: 'mcp-server', summary: 'Start the MCP stdio server.', hiddenFromIndex: true, details: ['Use list to find squares in .square/, or build to create one from Markdown without joining (prefer .square/<name>.square). Single-square tools require location on each call.', 'Participant tools accept as on each call; join requires an explicit name.', 'Codex and OpenCode use request _meta.threadId and _meta["ai.opencode/sessionID"] respectively, with startup identity as a fallback.', 'The Claude plugin binds each call through _meta["claudecode/toolUseId"]. The Antigravity plugin uses _meta["antigravity.google/conversation_id"] and MCP roots for relative workspace paths.'] },
-  {
-    names: ['build'], usage: 'build [--template <name>] [--throttle N] [-f] [<markdown | ->]', group: 'host',
-    summary: 'Create a square from inline or piped Markdown (prefer .square/<name>.square so list discovers it).',
-    details: ['Squares under .square/ are discovered by list and auto-create .square/.gitignore.', 'Pass - to read stdin explicitly, or -- before Markdown that looks like a flag.', '', 'Options:', '  --template <name>               Append a packaged activity guide.', '  --throttle, --throttle-per-minute <N>  Allow at most N public activities per minute.', '  -f, --force                     Replace an existing artifact.'],
-  },
   {
     names: ['tui'], usage: 'tui [--cwd <dir>] [--last <N>] [--plain]', optionalLocation: true, group: 'host',
     summary: 'Watch live activity without joining or marking anything perceived.',
@@ -63,15 +57,16 @@ const COMMANDS: readonly CommandHelp[] = [
   { names: ['doctor'], usage: 'doctor', group: 'maintenance', summary: 'Validate artifact integrity.' },
   ...CLI_OPERATIONS.map(({ fields: allFields, names, summary, operation }) => {
     const fields = allFields.filter(field => !field.hidden);
-    const coordinates = ['location', 'as'].flatMap(key => fields.filter(field => field.key === key));
-    const options = [...fields.filter(field => !coordinates.includes(field) && !field.positional), ...fields.filter(field => field.positional)];
+    const location = fields.filter(field => field.key === 'location');
+    const options = [...fields.filter(field => field.key === 'as'),
+      ...fields.filter(field => field.key !== 'location' && field.key !== 'as' && !field.positional), ...fields.filter(field => field.positional)];
     const usage = (field: typeof fields[number], separator: string) => {
-      const flags = field.positional ? '' : [field.short, field.flag].filter(Boolean).join(separator);
+      const flags = field.positional ? '' : [field.alias, field.flag].filter(Boolean).join(separator);
       return [flags, field.kind === 'boolean' ? '' : `<${field.value}>${field.kind === 'array' ? '...' : ''}`].filter(Boolean).join(' ');
     };
     const slot = (field: typeof fields[number]) => field.required ? usage(field, '|') : `[${usage(field, '|')}]`;
-    return { names, summary, group: operation.group, usage: [...coordinates.map(slot), '{command}', ...options.map(slot)].join(' '),
-      details: ['Options:', ...[...coordinates, ...options].map(field => `  ${usage(field, ', ')}  ${field.schema.description ?? ''}`),
+    return { names, summary, group: operation.group, usage: [...location.map(slot), '{command}', ...options.map(slot)].join(' '),
+      details: ['Options:', ...[...location, ...options].map(field => `  ${usage(field, ', ')}  ${field.schema.description ?? ''}`),
         ...(operation.name === 'express' ? ['Pass -- before text starting with - if it looks like a flag.'] : [])] };
   }),
 ];
@@ -80,13 +75,12 @@ function definitionFor(command: string): CommandHelp | undefined {
   return COMMANDS.find(item => item.names.includes(command));
 }
 
-function isHelpFlag(value: string): boolean { return value === '--help' || value === '-h'; }
-
 export function renderGlobalHelp(): string {
   const groups = { participant: 'In the square:', host: 'Prepare and manage:', maintenance: 'Setup:' } as const;
   return [
-    'Usage: square [--location <square>] [--as <name>] [--owner <id>] <command> [args...]',
+    'Usage: square [--location <square>] [--as <name>] <command> [args...]',
     'Location: single-square commands require --location <square>. Use square list to find squares in .square/ and your joined names; use --as to select a participant.',
+    'Use a space between an option and its value. Shared options can go before or after the command.',
     '', ...Object.entries(groups).flatMap(([group, title]) => [title, ...COMMANDS
       .filter(item => item.group === group && !item.hiddenFromIndex)
       .map(item => `  ${item.names[0]}\n      ${item.summary}`), '']),
@@ -98,7 +92,7 @@ export function renderSubcommandHelp(command: string): string | undefined {
   const definition = definitionFor(command);
   if (definition === undefined) return undefined;
   const aliases = definition.names.filter(name => name !== command);
-  const location = LOCATION_REQUIRED_COMMANDS.has(command) ? '--location <square> '
+  const location = ['stream', 'doctor', 'migrate'].includes(command) ? '--location <square> '
     : definition.optionalLocation ? '[--location <square>] ' : '';
   return [
     `Usage: square ${location}${definition.usage.replace('{command}', command)}`,
@@ -107,26 +101,4 @@ export function renderSubcommandHelp(command: string): string | undefined {
     '', 'Help:', '  -h, --help  Show this command help.',
     '', "Run 'square --help' to list available commands.", '',
   ].join('\n');
-}
-
-export function helpRequest(rawArgs: string[]): { command?: string } | undefined {
-  const args: string[] = [];
-  for (let index = 0; index < rawArgs.length; index++) {
-    const arg = rawArgs[index];
-    if (arg === '--') break;
-    if (GLOBAL_OPTIONS.has(arg)) {
-      const value = rawArgs[++index];
-      if (value === undefined || value.startsWith('--')) return undefined;
-    } else {
-      args.push(arg);
-      if (args.length > 1 && SUBCOMMAND_VALUE_OPTIONS.has(arg)) index++;
-    }
-  }
-  if (isHelpFlag(args[0])) return {};
-  if (args[0] === 'help') {
-    if (args.length === 1) return {};
-    if (args.length === 2) return { command: isHelpFlag(args[1]) ? 'help' : args[1] };
-    return undefined;
-  }
-  if (args.length > 1 && args.slice(1).some(isHelpFlag)) return { command: args[0] };
 }

@@ -84,14 +84,14 @@ test('CLI, MCP and Pi tools share addressless Pi seats despite Paseo in the envi
   assert.match(delivered, /parity message/);
 });
 
-test('MCP tools validate JSON arguments and return only CLI text', async () => {
+test('MCP tools validate JSON arguments and keep CLI text alongside receipts', async () => {
   const { server, squarePath } = await fixture();
   const { client, close } = await connectedClient(server);
   try {
     assert.deepEqual(client.getServerVersion(), { name: 'square', version: packageVersion });
     const tools = (await client.listTools()).tools;
     assert.deepEqual(tools.map((tool) => tool.name), [
-      'list', 'build', 'join', 'express', 'perceive', 'history', 'attention', 'done', 'status', 'mute',
+      'list', 'build', 'join', 'express', 'perceive', 'history', 'listen', 'unlisten', 'ignore', 'done', 'status', 'mute',
     ]);
     for (const tool of tools) {
       assert.equal(tool.outputSchema, undefined);
@@ -99,7 +99,15 @@ test('MCP tools validate JSON arguments and return only CLI text', async () => {
       assert.equal(tool.inputSchema.required?.includes('location') ?? false, locationRequired);
       assert.equal('location' in tool.inputSchema.properties, tool.name !== 'list');
     }
-    for (const name of ['join', 'perceive', 'history', 'attention', 'done', 'status']) {
+    const express = tools.find(tool => tool.name === 'express').inputSchema;
+    assert.equal(express.properties.metadata.type, 'object');
+    assert.ok(!express.required.includes('body'));
+    for (const name of ['listen', 'ignore', 'unlisten']) {
+      const schema = tools.find(tool => tool.name === name).inputSchema;
+      assert.deepEqual(Object.keys(schema.properties).sort(), ['as', 'location', 'target']);
+      assert.ok(schema.required.includes('target'));
+    }
+    for (const name of ['join', 'perceive', 'history', 'listen', 'ignore', 'unlisten', 'done', 'status']) {
       assert.equal((await client.callTool({ name, arguments: {} })).isError, true, `${name} requires location`);
     }
     const missingLocation = await client.callTool({ name: 'express', arguments: { body: 'no location' } });
@@ -119,16 +127,22 @@ test('MCP tools validate JSON arguments and return only CLI text', async () => {
     const joined = await client.callTool({ name: 'join', arguments: { location: squarePath, as: 'rei' } });
     assert.match(joined.content[0].text, /you stepped into the square/);
     assert.match(joined.content[0].text, /MCP scene/);
-    const reconnected = await client.callTool({ name: 'join', arguments: { location: squarePath, as: 'rei' } });
-    assert.match(reconnected.content[0].text, /already in the square/);
     const expressed = await client.callTool({ name: 'express', arguments: { location: squarePath, body: '*waves*', mentions: [] } });
-    assert.match(expressed.content[0].text, /your gesture lands/);
+    assert.match(expressed.content[0].text, /● @rei · act\/\d+ ·/);
+    const square = await Square.at({ path: squarePath });
+    await square.join('visitor', { owner: 'test:mcp-visitor' }).finally(() => square.close());
+    const reconnected = await client.callTool({ name: 'join', arguments: { location: squarePath, as: 'rei' } });
+    assert.match(reconnected.content[0].text, /already in the square\n\n  context · MCP scene/);
+    assert.match(reconnected.content[0].text, /around the square\n  ○ @visitor is nearby · quiet/);
+    assert.match(reconnected.content[0].text, /recent activity\n[\s\S]*\*waves\*/);
     const history = await client.callTool({ name: 'history', arguments: { location: squarePath, after: 'act/0' } });
     assert.match(history.content[0].text, /\*waves\*/);
     const status = await client.callTool({ name: 'status', arguments: { location: squarePath } });
+    assert.match(status.content[0].text, /context · MCP scene/);
     assert.match(status.content[0].text, /not turned toward anyone/);
+    assert.deepEqual(expressed.structuredContent, { ref: 'act/1', author: '@rei' });
+    for (const result of [invalid, joined, reconnected, history, status]) assert.equal(result.structuredContent, undefined);
     for (const result of [invalid, joined, reconnected, expressed, history, status]) {
-      assert.equal(result.structuredContent, undefined);
       assert.equal(result.content.length, 1);
       assert.equal(result.content[0].type, 'text');
       assert.equal(typeof result.content[0].text, 'string');
@@ -148,7 +162,7 @@ test('MCP build is explicit and cannot replace context, activities, or seats', a
   try {
     for (const args of [
       { location: undefined }, { markdown: ' \n' }, { throttlePerMinute: 1.5 },
-      { template: 'not-a-guide' }, { force: true }, { as: 'rei' }, { takeover: true },
+      { force: true }, { as: 'rei' }, { takeover: true },
     ]) {
       const refused = await call('build', { location, markdown, ...args });
       assert.equal(refused.isError, true, JSON.stringify(args));
@@ -232,10 +246,11 @@ test('one MCP server accepts per-call participants without a configured default'
   const { client, close } = await connectedClient(createSquareMcpServer({ cwd, env: baseEnv, owner: body }));
   try {
     const tools = (await client.listTools()).tools;
-    for (const name of ['join', 'express', 'perceive', 'attention', 'done', 'status']) {
+    for (const name of ['join', 'express', 'perceive', 'listen', 'ignore', 'unlisten', 'done', 'status']) {
       const schema = tools.find((tool) => tool.name === name).inputSchema;
       assert.equal(schema.properties.as.type, 'string');
-      assert.equal(schema.properties.as.description, name === 'status' ? 'Whose listening to show.' : 'Your name in the square.');
+      if (name === 'status') assert.match(schema.properties.as.description, /latest activity as this participant sees it/);
+      else assert.equal(schema.properties.as.description, 'Your name in the square.');
       assert.equal(schema.required?.includes('as') ?? false, name === 'join');
       assert.equal('session' in schema.properties, false);
     }
@@ -248,7 +263,7 @@ test('one MCP server accepts per-call participants without a configured default'
       const joined = await client.callTool({ name: 'join', arguments: { location: squarePath, as } });
       assert.equal(joined.isError, undefined);
       const expressed = await client.callTool({ name: 'express', arguments: { location: squarePath, as, body: `${as} speaks`, force: true } });
-      assert.match(expressed.content[0].text, /your words land.*act\/\d+/);
+      assert.match(expressed.content[0].text, /● @\S+ · act\/\d+ ·/);
     }
     const history = await client.callTool({ name: 'history', arguments: { location: squarePath } });
     const square = await Square.at({ path: squarePath });
@@ -259,15 +274,14 @@ test('one MCP server accepts per-call participants without a configured default'
     } finally { await square.close(); }
     assert.match(history.content[0].text, /alice speaks/);
     assert.match(history.content[0].text, /bob speaks/);
-    await client.callTool({ name: 'attention', arguments: { location: squarePath, as: 'alice', state: 'listen', target: 'bob' } });
+    await client.callTool({ name: 'listen', arguments: { location: squarePath, as: 'alice', target: 'bob' } });
     const listening = await client.callTool({ name: 'status', arguments: { location: squarePath, as: 'alice' } });
     assert.match(listening.content[0].text, /you listen to\n  · @bob/);
-    await client.callTool({ name: 'attention', arguments: { location: squarePath, as: 'alice', state: 'ignore', target: 'bob' } });
+    await client.callTool({ name: 'ignore', arguments: { location: squarePath, as: 'alice', target: 'bob' } });
     assert.match((await client.callTool({ name: 'status', arguments: { location: squarePath, as: 'alice' } })).content[0].text, /not turned toward anyone/);
-    for (const [name, args] of [['perceive', {}], ['done', {}]]) {
-      const result = await client.callTool({ name, arguments: { location: squarePath, as: 'alice', ...args } });
+    for (const name of ['perceive', 'done']) {
+      const result = await client.callTool({ name, arguments: { location: squarePath, as: 'alice' } });
       assert.equal(result.isError, undefined, JSON.stringify(result));
-      assert.equal(result.structuredContent, undefined);
     }
     assert.deepEqual({ ...process.env }, beforeProcessEnv);
     assert.deepEqual(baseEnv, beforeBaseEnv);
@@ -452,7 +466,7 @@ test('MCP resolves locations and uses explicit mentions instead of scanning the 
     await client.callTool({ name: 'join', arguments: { location: squarePath, as: 'rei' } });
     await client.callTool({ name: 'join', arguments: { location: squarePath, as: 'bob' } });
     const bare = await client.callTool({ name: 'express', arguments: { location: squarePath, as: 'rei', body: 'literal @bob', mentions: [], force: true } });
-    assert.match(bare.content[0].text, /your words land/);
+    assert.match(bare.content[0].text, /● @rei · act\/\d+ ·/);
     const other = await Square.build({ path: path.join(cwd, 'other.square'), markdown: 'Other square' });
     await other.close();
     const joined = await client.callTool({ name: 'join', arguments: { as: 'rei', location: 'other.square' } });
@@ -463,7 +477,7 @@ test('MCP resolves locations and uses explicit mentions instead of scanning the 
     try {
       const bareActivity = (await square.history()).activities.at(-1);
       const directed = await client.callTool({ name: 'express', arguments: { location: squarePath, as: 'rei', body: '@Eve', mentions: ['bob'], reply: bareActivity.id, force: true } });
-      assert.match(directed.content[0].text, /you walk over to @bob/);
+      assert.ok(directed.content[0].text.includes(`● @rei ↩ ${bareActivity.id} → @bob ·`));
       assert.doesNotMatch(directed.content[0].text, /is not in this square/);
       const { tools } = await client.listTools();
       assert.equal('bell' in tools.find(tool => tool.name === 'express').inputSchema.properties, false);
@@ -496,7 +510,7 @@ test('MCP express shares absent and away warnings without changing retained audi
     location: squarePath, as: 'Alice', body: '@bob @BOB @Nobody @nobody', mentions: ['bob', 'Nobody'], reply: question.activity.id, force: true,
   } });
   assert.equal(result.isError, undefined);
-  assert.ok(result.content[0].text.includes(`● you answer @Bob (${question.activity.id}) — act/`));
+  assert.ok(result.content[0].text.includes(`● @Alice ↩ @Bob ${question.activity.id} · ${result.structuredContent.ref} ·`));
   assert.deepEqual(result.content[0].text.split('\n').filter(line => line.startsWith('⚠')), [
     '⚠ @Nobody is not in this square.', '⚠ @Bob is away.',
   ]);

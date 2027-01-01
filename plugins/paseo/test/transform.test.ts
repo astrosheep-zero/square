@@ -75,26 +75,61 @@ test("express, build, and perceive tool calls project through the shared rendere
   const speech = { location: "/work/design.square", as: "rei", body: "**hello**", mentions: ["aoi"] };
   const expressCall = { ...row(), name: "square_express", metadata: undefined,
     detail: { type: "unknown" as const, input: speech, output: "unparsed act/99" } };
-  assert.deepEqual(data(expressCall), { outgoing: { ...speech, status: "ok" } });
+  assert.deepEqual(data(expressCall), { outgoing: { ...speech, status: "ok", output: "unparsed act/99" } });
+  const structured = { ...expressCall, detail: { type: "unknown" as const,
+    input: { location: speech.location, metadata: { tag: true } }, output: { details: { ref: "act/8", author: "@rei" } } } };
+  assert.deepEqual(data(structured), { outgoing: { location: speech.location, status: "ok", ref: "act/8", author: "@rei" } });
 
   const hugeMarkdown = `HEAD\n${"x".repeat(OUTPUT_DISPLAY_MAX_CHARS + 500)}\nTAIL`;
   const buildCall = { ...row(), name: "mcp__square_tools__build", metadata: undefined,
-    detail: { type: "unknown" as const, input: { location: ".square/new.square", markdown: hugeMarkdown }, output: "ok" } };
+    detail: { type: "unknown" as const, input: { location: ".square/new.square", markdown: hugeMarkdown }, output: "⚠ outside .square/" } };
   const built = data(buildCall);
   assert.ok("build" in built);
+  assert.equal(built.build.output, "⚠ outside .square/");
   assert.ok(built.build.markdown.length <= OUTPUT_DISPLAY_MAX_CHARS);
   assert.ok(built.build.markdown.startsWith("HEAD\n") && built.build.markdown.endsWith("\nTAIL"));
 
-  const perceiveOut = `· .square/new.square — 2 in the square\n\n● @rei · act/1 · 1m ago\n  ${"y".repeat(OUTPUT_DISPLAY_MAX_CHARS + 200)}`;
+  const perceiveOut = "· .square/new.square — 2 in the square\n\n● @rei · act/1 · 1m ago\n  real text\n";
+  const perceiveInput = { location: ".square/new.square", as: "faye" };
   const perceiveCall = { ...row(), name: "square_perceive", metadata: undefined,
-    detail: { type: "unknown" as const, input: { location: ".square/new.square", as: "faye" }, output: perceiveOut } };
-  const perceived = data(perceiveCall);
+    detail: { type: "unknown" as const, input: perceiveInput, output: perceiveOut } };
+  assert.deepEqual(data(perceiveCall), { perceive: { ...perceiveInput, status: "ok", rows: [], output: perceiveOut } });
+
+  const full = { author: "@rei", ref: "act/1", time: "1m ago", direct: true, body: "y".repeat(OUTPUT_DISPLAY_MAX_CHARS + 200) };
+  const perceived = data({ ...perceiveCall, detail: { ...perceiveCall.detail, output: { structuredContent: { rows: [full] } } } });
   assert.ok("perceive" in perceived);
   assert.equal(perceived.perceive.rows.length, 1);
+  assert.equal(perceived.perceive.rows[0]!.ref, full.ref);
+  assert.equal(perceived.perceive.rows[0]!.direct, true);
   assert.ok(perceived.perceive.rows[0]!.body.length <= OUTPUT_DISPLAY_MAX_CHARS);
 
   assert.equal(project({ ...expressCall, name: "codemode" }), undefined);
   assert.equal(project({ ...expressCall, detail: { ...expressCall.detail, input: { body: "missing location" } } }), undefined);
+});
+
+test("oversized plain-text tool fallback keeps both ends inside the display budget", () => {
+  const output = `HEAD\n${"x".repeat(OUTPUT_DISPLAY_MAX_CHARS + 500)}\nTAIL`;
+  const input = { location: ".square/new.square", as: "rei" };
+  for (const [name, toolInput] of [
+    ["square_express", { ...input, body: "hello" }],
+    ["square_build", { location: input.location, markdown: "# Title" }],
+    ["square_perceive", input],
+  ] as const) {
+    const displayed = data({ ...row(), name, metadata: undefined, detail: {
+      type: "unknown", input: toolInput, output,
+    } });
+    const preview = "outgoing" in displayed ? displayed.outgoing.output
+      : "build" in displayed ? displayed.build.output
+      : "perceive" in displayed ? displayed.perceive.output : undefined;
+    assert.ok(preview && preview.length <= OUTPUT_DISPLAY_MAX_CHARS, name);
+    assert.ok(preview.startsWith("HEAD\n") && preview.endsWith("\nTAIL"));
+    assert.match(preview, /the middle is hidden in this preview/);
+  }
+  const noticed = data({ ...row(), name: "square_express", metadata: undefined, detail: {
+    type: "unknown", input: { ...input, body: "hello" }, output: { details: { ref: "act/2", author: "@rei", notice: output } },
+  } });
+  assert.ok("outgoing" in noticed && noticed.outgoing.notice && noticed.outgoing.notice.length <= OUTPUT_DISPLAY_MAX_CHARS);
+  assert.ok(noticed.outgoing.notice.startsWith("HEAD\n") && noticed.outgoing.notice.endsWith("\nTAIL"));
 });
 
 test("ordinary tools, unrelated custom messages, and unusable content stay untouched", () => {

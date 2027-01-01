@@ -27,7 +27,7 @@ test('a departed participant steps back in before speaking, and only the return 
 
   const speaking = run(withName(file, 'Bob', ['express', 'i am back']));
   assert.equal(speaking.status, 0, speaking.stderr);
-  assert.match(speaking.stdout, /your words land/);
+  assert.match(speaking.stdout, /● @Bob · act\/\d+ ·/);
   assert.doesNotMatch(speaking.stdout, /stepped (back )?in/);
 
   const standing = run(withName(file, 'Alice', ['express', 'still here']));

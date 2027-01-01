@@ -12,7 +12,7 @@ import { DeliveryLedger } from '../dist/ledger/delivery-ledger.js';
 import { decideAct, unreadActivitySummaries } from '../dist/core/decisions.js';
 import { recoveryObservation } from '../dist/core/observations.js';
 import { DUPLICATE_EXPRESS_WINDOW_MS, UNREAD_BLOCK_GRACE_MS } from '../dist/core/runtime.js';
-import { renderFailureLines } from '../dist/surfaces/operation-presentation.js';
+import { renderExpression, renderFailureLines } from '../dist/surfaces/operation-presentation.js';
 import { createSquareMcpServer } from '../dist/surfaces/mcp.js';
 import squarePiExtension from '../plugins/pi/square-pi.js';
 import { persistSquare, run, withName } from './square-cli-helpers.js';
@@ -34,7 +34,7 @@ test('listen-only unread activity never blocks express while status, perceive, r
   const bob = (await square.join('Bob', { owner: 'test:bob' })).participant;
   const cara = (await square.join('Cara', { owner: 'test:cara' })).participant;
 
-  await bob.attention({ target: 'Alice', state: 'listen' });
+  await bob.listen({ target: 'Alice' });
   clock.set(2000);
   const heard = (await alice.express('ambient update for listeners')).activity;
   const overheard = (await alice.express('talking to @Cara', { mentions: ['Cara'] })).activity;
@@ -83,7 +83,7 @@ test('direct mention and reply unread still block express, and listen traffic ne
   const cara = (await square.join('Cara', { owner: 'test:cara' })).participant;
   const dan = (await square.join('Dan', { owner: 'test:dan' })).participant;
 
-  await bob.attention({ target: 'Alice', state: 'listen' });
+  await bob.listen({ target: 'Alice' });
   const bobOpening = (await bob.express('opening question')).activity;
 
   // Case 1: old listen (> 90s) + fresh mention (within 90s grace) must NOT block.
@@ -337,12 +337,42 @@ test('duplicate suppression precedes throttling and prevents duplicate delivery 
   assert.equal(bobPerceived.activities[0].id, results[0].activity.id);
 });
 
+test('a reply excludes only the answered item from its receipt, before paging and without consuming it', async t => {
+  const square = Square.inMemory({ markdown: 'reply context', clock: () => 1_000 });
+  t.after(() => square.close());
+  const { participant: alice } = await square.join('Alice', { owner: 'test:reply-alice' });
+  const { participant: bob } = await square.join('Bob', { owner: 'test:reply-bob' });
+  const ask = async body => (await alice.express(body, { mentions: ['Bob'] })).activity.id;
+  const sole = await ask('one question');
+  const first = await bob.express('one answer', { reply: sole });
+  assert.deepEqual(first.context, { activities: [], remaining: 0 });
+  assert.doesNotMatch(renderExpression(first), /Unread context/);
+  assert.deepEqual((await bob.perceive()).activities.map(a => a.id), [sole]);
+
+  const others = [];
+  for (let i = 0; i < 6; i++) others.push(await ask(`another question ${i}`));
+  const answered = await ask('latest question');
+  const answer = () => bob.express('latest answer', { reply: answered });
+  const sent = await answer();
+  const duplicate = await answer();
+  assert.equal(duplicate.deduplicated, true);
+  assert.deepEqual(duplicate.activity, sent.activity);
+  for (const receipt of [sent, duplicate]) {
+    assert.deepEqual(receipt.context.activities.map(a => a.id), others.slice(1));
+    assert.equal(receipt.context.remaining, 1);
+    const [, preview] = renderExpression(receipt).split('Unread context');
+    assert.ok(preview.includes('1 more unread'), preview);
+    assert.ok(!preview.includes(answered), preview);
+  }
+  assert.deepEqual((await bob.perceive()).activities.map(a => a.id), [...others, answered]);
+});
+
 test('CLI, MCP, and Pi share narrowed unread guard and deduplicated express presentation', async (t) => {
   let now = 1000;
   const file = await persistSquare(async ({ square, body }) => {
     const alice = (await square.join('Alice', { owner: body })).participant;
     const bob = (await square.join('Bob', { owner: 'test:bob-cli' })).participant;
-    await alice.attention({ target: 'Bob', state: 'listen' });
+    await alice.listen({ target: 'Bob' });
     await bob.express('listen-only note from Bob');
   }, { clock: () => now });
 
@@ -350,14 +380,15 @@ test('CLI, MCP, and Pi share narrowed unread guard and deduplicated express pres
   const t1 = String(1000 + UNREAD_BLOCK_GRACE_MS + 10_000);
   const firstCli = run(withName(file, 'Alice', ['express', 'cli message']), { env: { SQUARE_NOW_MS: t1 } });
   assert.equal(firstCli.status, 0, firstCli.stdout + firstCli.stderr);
-  assert.match(firstCli.stdout, /● your words land — act\/\d+/);
+  assert.match(firstCli.stdout, /● @Alice · act\/\d+ ·/);
   const landedId = /act\/\d+/.exec(firstCli.stdout)[0];
 
   // CLI: repeating identical express within 15s exits 0, suppresses duplicate, saves no draft.
   const t2 = String(Number(t1) + 5000);
   const dupCli = run(withName(file, 'Alice', ['express', 'cli message']), { env: { SQUARE_NOW_MS: t2 } });
   assert.equal(dupCli.status, 0, dupCli.stdout + dupCli.stderr);
-  assert.match(dupCli.stdout, new RegExp(`○ already landed — ${landedId} · not sent again`));
+  assert.ok(dupCli.stdout.includes(`● @Alice · ${landedId} ·`));
+  assert.match(dupCli.stdout, /○ already landed · not sent again/);
   assert.doesNotMatch(dupCli.stdout + dupCli.stderr, /draft kept/);
 
   // MCP: shares the exact same deduplicated presentation and narrowed unread guard.
@@ -372,7 +403,8 @@ test('CLI, MCP, and Pi share narrowed unread guard and deduplicated express pres
 
   const dupMcp = await client.callTool({ name: 'express', arguments: { location: file, as: 'Alice', body: 'cli message' } });
   assert.equal(dupMcp.isError, undefined);
-  assert.match(dupMcp.content[0].text, new RegExp(`○ already landed — ${landedId} · not sent again`));
+  assert.ok(dupMcp.content[0].text.includes(`● @Alice · ${landedId} ·`));
+  assert.match(dupMcp.content[0].text, /○ already landed · not sent again/);
 
   // Verify only one say from Alice landed in history.
   const square = await Square.at({ path: file });
@@ -391,7 +423,8 @@ test('CLI, MCP, and Pi share narrowed unread guard and deduplicated express pres
   const piId = /act\/\d+/.exec(piFirst.content[0].text)[0];
   const piDup = await tools.get('square_express').execute('exp-2', { location: file, as: 'PiUser', body: 'pi message' }, undefined, undefined, piCtx);
   assert.equal(piDup.isError, undefined, piDup.content[0].text);
-  assert.match(piDup.content[0].text, new RegExp(`○ already landed — ${piId} · not sent again`));
+  assert.ok(piDup.content[0].text.includes(`● @PiUser · ${piId} ·`));
+  assert.match(piDup.content[0].text, /○ already landed · not sent again/);
   const piSays = (await square.history({ from: ['PiUser'], limit: 100 })).activities.filter((a) => a.kind === 'say');
   assert.equal(piSays.length, 1);
 });

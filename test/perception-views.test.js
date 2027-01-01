@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { createArtifactPort } from '../dist/artifact/artifact.js';
 import { emptyRuntimeState } from '../dist/artifact/square-store.js';
-import { directedTo, perceiveActivity, toPerceivedActivity } from '../dist/core/observations.js';
+import { resolveReplyAuthors, toPerceivedActivity } from '../dist/core/observations.js';
 
 function squareState(acts, runtime = emptyRuntimeState(acts.length)) {
   return {
@@ -30,15 +30,17 @@ test('perception shares one settled audience across case and rejoin boundaries',
   const cell = memoryCell(acts);
   try {
     const facts = (await cell.read((read) => {
-      const at = (index) => read.activities([index])[0];
+      const batch = read.activities([0, 2, 5]);
+      const authors = resolveReplyAuthors(read, batch);
+      const at = (index, name) => toPerceivedActivity(read, batch.find(a => a.index === index), name, authors);
+      const first = at(2, 'BOB'), rejoined = at(5, 'bob');
       return {
         audienceCount: read.audience(2).length,
-        first: { directed: directedTo(read, at(2), 'BOB'), perception: perceiveActivity(read, at(2), 'BOB') },
-        rejoined: { directed: directedTo(read, at(5), 'BOB'), perception: perceiveActivity(read, at(5), 'bob') },
-        authorFullUnrouted: { directed: directedTo(read, at(2), 'Alice'), perception: perceiveActivity(read, at(2), 'Alice') },
-        outsiderPresence: toPerceivedActivity(read, at(2), 'Cara'),
-        authorPublic: toPerceivedActivity(read, at(2), 'Alice'),
-        lifecycleFull: perceiveActivity(read, at(0), 'Alice'),
+        first: { directed: first.via !== undefined, perception: first.perception },
+        rejoined: { directed: rejoined.via !== undefined, perception: rejoined.perception },
+        outsiderPresence: at(2, 'Cara'),
+        authorPublic: at(2, 'Alice'),
+        lifecycleFull: at(0, 'Alice').perception,
         bobSuffix: read.directedCount('BOB', { unseenOnly: true }),
       };
     })).value;
@@ -46,7 +48,6 @@ test('perception shares one settled audience across case and rejoin boundaries',
       audienceCount: 1,
       first: { directed: true, perception: 'full' },
       rejoined: { directed: true, perception: 'full' },
-      authorFullUnrouted: { directed: false, perception: 'full' },
       outsiderPresence: { id: 'act/2', at: 3, kind: 'say', actor: 'Alice', body: 'first @BOB', mentions: ['BOB'], perception: 'presence' },
       authorPublic: { id: 'act/2', at: 3, kind: 'say', actor: 'Alice', body: 'first @BOB', mentions: ['BOB'], perception: 'full' },
       lifecycleFull: 'full',

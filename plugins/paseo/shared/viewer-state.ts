@@ -445,11 +445,22 @@ export function singleLineSnippet(body: string | undefined, maxChars = 96): stri
   return `${points.slice(0, maxChars - 1).join("")}…`;
 }
 
-/** Landed directed targets for a speech row, excluding reply (rendered separately via replyPreview). */
-export function formatDirectedReach({ mentions, reach }: Pick<SquareActivity, "mentions" | "reach">): string | undefined {
-  if (mentions.length > 0) return `→ ${mentions.map(formatHandle).join(", ")}`;
-  if (reach === "bell") return "bell";
-  return undefined;
+type Addressing = Pick<SquareActivity, "actor" | "replyTo" | "mentions" | "reach">;
+const handleKey = (name: string) => formatHandle(name).toLocaleLowerCase();
+
+function directedMentions({ actor, replyTo, mentions }: Addressing): string[] {
+  const seen = new Set([handleKey(actor), handleKey(replyTo ?? actor)]);
+  return mentions.filter(name => {
+    const key = handleKey(name);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+export function formatDirectedReach(row: Addressing): string | undefined {
+  const mentions = directedMentions(row);
+  return mentions.length > 0 ? `→ ${mentions.map(formatHandle).join(", ")}` : row.reach;
 }
 
 export function formatViewerTransition(row: SquareActivity): string {
@@ -506,8 +517,8 @@ function summarizeTransitionBatch(batch: readonly SquareActivity[]): string {
 function sameDirectedAudience(a: SquareActivity, b: SquareActivity): boolean {
   if (a.reply !== undefined || b.reply !== undefined) return false;
   if (a.reach !== b.reach) return false;
-  const left = [...new Set(a.mentions.map(m => formatHandle(m).toLowerCase()))].sort();
-  const right = [...new Set(b.mentions.map(m => formatHandle(m).toLowerCase()))].sort();
+  const left = directedMentions(a).map(handleKey).sort();
+  const right = directedMentions(b).map(handleKey).sort();
   return left.length === right.length && left.every((value, idx) => value === right[idx]);
 }
 
@@ -538,8 +549,10 @@ export function buildViewerStream(activities: readonly SquareActivity[]): Viewer
     }
 
     const speaker = formatHandle(row.actor);
-    const directedTo = formatDirectedReach(row);
-    const direct = row.mentions.length > 0 || row.reply !== undefined || row.reach === "bell";
+    const target = row.reply === undefined ? undefined : byId.get(row.reply);
+    const replyTo = target?.actor ?? row.replyTo;
+    const directedTo = formatDirectedReach({ ...row, replyTo });
+    const direct = directedTo !== undefined || row.reply !== undefined;
     const prev = items[items.length - 1];
     const continuation =
       prev !== undefined &&
@@ -548,17 +561,12 @@ export function buildViewerStream(activities: readonly SquareActivity[]): Viewer
       sameDirectedAudience(prev.activity, row) &&
       Math.abs(row.at - prev.activity.at) <= GROUP_CONTINUATION_MS;
 
-    let replyPreview: ReplyPreview | undefined;
-    if (row.reply !== undefined) {
-      const target = byId.get(row.reply);
-      replyPreview = target
-        ? {
-            id: row.reply,
-            author: formatHandle(target.actor),
-            ...(singleLineSnippet(target.body) ? { snippet: singleLineSnippet(target.body) } : {}),
-          }
-        : { id: row.reply };
-    }
+    const snippet = singleLineSnippet(target?.body);
+    const replyPreview = row.reply === undefined ? undefined : {
+      id: row.reply,
+      ...(replyTo === undefined || handleKey(replyTo) === handleKey(row.actor) ? {} : { author: formatHandle(replyTo) }),
+      ...(snippet === undefined ? {} : { snippet }),
+    };
 
     items.push({
       type: "turn",

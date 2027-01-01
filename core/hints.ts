@@ -9,7 +9,7 @@ export const PERCEIVE_LISTEN_STANDING_MIN = 5;
 
 export const BUILD_HINT = "build creates the square without joining — step in with join when you're ready";
 export const JOIN_HINT = 'stay in the square while you still want to hear what happens here — step out with done only when you no longer want to hear from anyone';
-export const LISTEN_HINT = "listening delivers via perceive, not automatic wake — unlisten (attention with state neutral) once you've heard enough";
+export const LISTEN_HINT = "listening delivers via perceive, not automatic wake — unlisten once you've heard enough";
 export const EMPTY_LIST_HINT = 'no squares in .square/ — use build to create one';
 
 export const EXPRESS_NO_AUDIENCE_HINT = 'no one is listening right now — name someone if you want an answer';
@@ -31,7 +31,7 @@ export const PERCEIVE_BASE_HINTS = [
   'reply to an activity (act/N) to answer its author directly',
 ] as const;
 
-export const PERCEIVE_LISTEN_HINT = "want to follow one voice without being called over? listen (attention with state listen); unlisten (state neutral) once you've heard enough";
+export const PERCEIVE_LISTEN_HINT = "want to follow one voice without being called over? listen to them; unlisten once you've heard enough";
 
 export interface ExpressHintInput {
   readonly ownActivityCount: number;

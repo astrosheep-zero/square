@@ -1,9 +1,8 @@
-import { helpRequest } from './help.js';
 import { isSquareError, type InternalSquareError, type SquareError } from '../core/model.js';
 import type { OperationError } from '../api/types.js';
 import { formatRefusal } from '../surfaces/presentation.js';
 import { renderFailureLines } from '../surfaces/operation-presentation.js';
-import { type CommandContext, withSquare, defaultContext, fail, parseGlobalArgs, unknownCommand } from './context.js';
+import { type CommandContext, withSquare, defaultContext, fail, parseCliArgs, unknownCommand } from './context.js';
 import { executeRegisteredCommand, findCommand } from './commands.js';
 
 async function handleSquareError(error: SquareError | InternalSquareError, context?: CommandContext): Promise<never> {
@@ -25,20 +24,10 @@ async function handleSquareError(error: SquareError | InternalSquareError, conte
 export async function runCli(rawArgs = process.argv.slice(2)): Promise<void> {
   let context: CommandContext | undefined;
   try {
-    const requestedHelp = helpRequest(rawArgs);
-    if (requestedHelp !== undefined) {
-      await executeRegisteredCommand('help', requestedHelp.command === undefined ? [] : [requestedHelp.command], defaultContext('help'));
-      return;
-    }
-    const parsed = await parseGlobalArgs(rawArgs);
-    const command = parsed.args[0];
-    context = { ...defaultContext(command ?? 'help', parsed.squarePath, parsed.name), owner: parsed.owner };
-    if (command === undefined || command === '--help' || command === '-h') {
-      await executeRegisteredCommand('help', [], context);
-      return;
-    }
+    const { args: [command = 'help', ...argv], squarePath, name, owner } = parseCliArgs(rawArgs);
+    context = { ...defaultContext(command, squarePath, name), owner };
     if (findCommand(command) === undefined) unknownCommand(command);
-    await executeRegisteredCommand(command, parsed.args.slice(1), context);
+    await executeRegisteredCommand(command, argv, context);
   } catch (error) {
     if (isSquareError(error)) await handleSquareError(error, context);
     fail(error instanceof Error ? error.message : String(error), 1);

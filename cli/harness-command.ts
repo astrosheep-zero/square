@@ -5,7 +5,7 @@ import {
   type HarnessTargetResult,
 } from '../hosts/harness.js';
 
-import { type CommandSpec, usage } from './context.js';
+import { type CommandSpec, uniqueOption, usage } from './context.js';
 
 export type HarnessCommandAction = HarnessAction;
 export interface ParsedHarnessCommand {
@@ -39,14 +39,16 @@ function installTargets(intent: ParsedInstallCommand, action: 'install' | 'unins
 }
 
 function parseInstall(argv: string[], action: 'install' | 'uninstall'): ParsedInstallCommand {
-  const all = argv.includes('--all');
-  const force = argv.includes('-f') || argv.includes('--force');
-  const allowedOptions = action === 'install' ? ['--all', '-f', '--force'] : ['--all'];
-  const option = argv.find((argument) => argument.startsWith('-') && !allowedOptions.includes(argument));
-  if (option !== undefined) usage(action, `Unknown ${action} option: ${option}`);
-  const targets = argv.filter((argument) => !argument.startsWith('-'));
+  const seen = new Set<string>(), targets: string[] = [];
+  for (const argument of argv) {
+    if (argument === '--all') uniqueOption(seen, 'all', action);
+    else if (action === 'install' && (argument === '-f' || argument === '--force')) uniqueOption(seen, 'force', action);
+    else if (argument.startsWith('-')) usage(action, `Unknown ${action} option: ${argument}`);
+    else targets.push(argument);
+  }
+  const all = seen.has('all');
   if (all && targets.length > 0) usage(action, `Cannot combine ${action} --all with named targets`);
-  return { targets, all, force };
+  return { targets, all, force: seen.has('force') };
 }
 
 export async function executeTargetBatch(

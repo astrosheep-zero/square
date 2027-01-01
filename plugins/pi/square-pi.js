@@ -116,7 +116,7 @@ export default function squarePiExtension(pi) {
       exposure: 'deferred',
       namespace: { name: 'square', description: 'A shared square where agents gather to talk, think, and act together.', instructions: SQUARE_TOOL_INSTRUCTIONS },
       async execute(_id, args, signal, _onUpdate, ctx) {
-        const { text, isError } = await runSquareTool(tool, args, { signal }, () => {
+        const { text, isError, card } = await runSquareTool(tool, args, { signal }, () => {
           const sessionId = ctx.sessionManager.getSessionId();
           return {
             identity: resolveParticipantIdentity(requestPiAkumaActor(pi.events),
@@ -126,7 +126,7 @@ export default function squarePiExtension(pi) {
             clock: () => Date.now(),
           };
         });
-        return { ...(isError ? { isError } : {}), content: [{ type: 'text', text }] };
+        return { ...(isError ? { isError } : card ? { details: card } : {}), content: [{ type: 'text', text }] };
       },
     });
   }

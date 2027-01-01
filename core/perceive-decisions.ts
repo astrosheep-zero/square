@@ -3,7 +3,7 @@ import { terminalStatusFor } from './runtime.js';
 import { SquareError, type HydratedAct } from './model.js';
 import { resolveKnownName } from './decisions.js';
 import type { DirectedFilter, SquareRead, SquareWrite } from './ports.js';
-import { toPerceivedActivity, toPublicActivity, type Activity, type PerceivedActivity } from './observations.js';
+import { resolveReplyAuthors, toPerceivedActivity, toPublicActivity, type Activity, type PerceivedActivity } from './observations.js';
 import { CROWD_MENTION_MIN, HINT_COOLDOWN_COUNT, HINT_COOLDOWN_MS, perceiveHint } from './hints.js';
 import type { PerceiveOptions } from './operation-inputs.js';
 
@@ -31,7 +31,7 @@ export function observePerceiveSelection(facts: SquareRead, participant: string,
   if (!Number.isFinite(at)) throw new SquareError('invalid_args', 'Perceive time must be a finite number.');
   const counts = facts.participantCounts(), current = facts.participant(participant)!;
   const alreadyPerceivedIds: ActivityId[] = [];
-  const unaddressedActivities: Activity[] = [];
+  const unaddressed: HydratedAct[] = [];
   if (filter.indexes?.length) {
     const returned = new Set(activities.map(activity => activity.index));
     const unaddressedIndexes: number[] = [];
@@ -44,14 +44,15 @@ export function observePerceiveSelection(facts: SquareRead, participant: string,
       const byIndex = new Map(facts.activities(unaddressedIndexes).map(activity => [activity.index, activity]));
       for (const index of unaddressedIndexes) {
         const activity = byIndex.get(index);
-        if (activity !== undefined && activity.kind !== 'read') unaddressedActivities.push(toPublicActivity(activity));
+        if (activity !== undefined && activity.kind !== 'read') unaddressed.push(activity);
       }
     }
   }
+  const authors = resolveReplyAuthors(facts, [...activities, ...unaddressed]);
   return {
-    participant, activities: activities.map(activity => toPerceivedActivity(facts, activity, participant)),
+    participant, activities: activities.map(activity => toPerceivedActivity(facts, activity, participant, authors)),
     ...(alreadyPerceivedIds.length ? { alreadyPerceivedIds } : {}),
-    ...(unaddressedActivities.length ? { unaddressedActivities } : {}),
+    ...(unaddressed.length ? { unaddressedActivities: unaddressed.map(activity => toPublicActivity(activity, authors)) } : {}),
     remaining: facts.directedCount(participant, filter), standingCount: counts.joined, now: at,
     ownActivityCount: current.sayCount, terminalStatus: terminalStatusFor(current, counts),
   };

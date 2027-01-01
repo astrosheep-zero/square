@@ -9,35 +9,32 @@ import { truncateChars } from '../core/neutral.js';
 import type { ActivityId, StreamStart } from '../api/types.js';
 import { inbox, PAGE_CAP, formatActivityId, parseActivityId } from '../api/square-api.js';
 import { markFailureLines } from '../surfaces/operation-presentation.js';
-import { type CommandSpec, withSquare, squareInput, fail, parseBoundedLimit, parseNonNegativeInteger, readStdin, requireSquarePath, requireValue, usage } from './context.js';
+import { type CommandSpec, withSquare, squareInput, fail, parseBoundedLimit, parseNonNegativeInteger, readStdin, requireSquarePath, requireValue, uniqueOption, usage } from './context.js';
 
 interface StreamIntent { ndjson: boolean; forName?: string; start: StreamStart; }
 
 export const streamCommand: CommandSpec<StreamIntent> = {
   parse(argv, context) {
-    let ndjson = false;
-    let forName: string | undefined;
-    let last = 10;
-    let after: ActivityId | undefined;
-    let hasLast = false;
+    const seen = new Set<string>();
+    let ndjson = false, forName: string | undefined, last = 10, after: ActivityId | undefined;
     for (let index = 0; index < argv.length; index++) {
-      if (argv[index] === '--ndjson') ndjson = true;
-      else if (argv[index] === '--for') {
-        forName = stripLeadingAt(requireValue(argv, index, argv[index]));
+      const flag = argv[index];
+      if (flag === '--ndjson') { uniqueOption(seen, 'ndjson', context.command); ndjson = true; }
+      else if (flag === '--for') {
+        uniqueOption(seen, 'for', context.command);
+        forName = stripLeadingAt(requireValue(argv, index++, flag));
         validateName(forName);
-        index += 1;
-      } else if (argv[index] === '--last') {
+      } else if (flag === '--last') {
+        uniqueOption(seen, 'last', context.command);
         if (after !== undefined) fail('Invalid stream options: last and after cannot be combined.');
-        last = parseNonNegativeInteger(requireValue(argv, index, argv[index]), 'last');
+        last = parseNonNegativeInteger(requireValue(argv, index++, flag), 'last');
         if (last > PAGE_CAP) fail(`Invalid last: maximum is ${PAGE_CAP}.`);
-        hasLast = true;
-        index += 1;
-      } else if (argv[index] === '--after') {
-        if (hasLast) fail('Invalid stream options: last and after cannot be combined.');
-        const cursor = parseActivityId(requireValue(argv, index, argv[index]));
+      } else if (flag === '--after') {
+        uniqueOption(seen, 'after', context.command);
+        if (seen.has('last')) fail('Invalid stream options: last and after cannot be combined.');
+        const cursor = parseActivityId(requireValue(argv, index++, flag));
         if (cursor === undefined) fail('Invalid after: expected an activity id like act/12');
         after = formatActivityId(cursor);
-        index += 1;
       } else usage(context.command);
     }
     if (!ndjson && argv.length > 0) usage(context.command);
@@ -79,19 +76,18 @@ function inboxDisplay(value: string): string {
 interface InboxIntent { owner: string; limit: number; }
 export const inboxCommand: CommandSpec<InboxIntent, string> = {
   parse(argv, context) {
-    let owner: string | undefined;
-    let limitValue: string | undefined;
-    let hasLimit = false;
-    let duplicateLimit = false;
+    const seen = new Set<string>();
+    let owner: string | undefined, limitValue: string | undefined, hasLimit = false, duplicateLimit = false;
     for (let index = 0; index < argv.length; index++) {
-      if (argv[index] === '--for-owner') { owner = requireValue(argv, index, argv[index]); index += 1; }
-      else if (argv[index] === '--limit') {
+      if (argv[index] === '--for-owner') {
+        uniqueOption(seen, 'for-owner', context.command);
+        owner = requireValue(argv, index++, '--for-owner');
+      } else if (argv[index] === '--limit') {
         if (hasLimit) duplicateLimit = true;
         hasLimit = true;
         const value = argv[index + 1];
         if (value !== undefined && !value.startsWith('--')) { limitValue = value; index += 1; }
-      }
-      else usage(context.command);
+      } else usage(context.command);
     }
     if (!owner) fail('inbox requires --for-owner.');
     const hint = `· use inbox with a single --limit up to ${PAGE_CAP}`;

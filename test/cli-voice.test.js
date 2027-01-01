@@ -3,7 +3,10 @@ import test from 'node:test';
 
 import { DeliveryLedger } from '../dist/ledger/delivery-ledger.js';
 import { Square } from '../dist/api/square-api.js';
-import { renderExpression } from '../dist/surfaces/operation-presentation.js';
+import { renderExpression, renderJoinResult, renderStatusResult } from '../dist/surfaces/operation-presentation.js';
+import { renderHistoryResult } from '../dist/surfaces/history-presentation.js';
+import { renderPerceiveTool } from '../dist/surfaces/perceive-presentation.js';
+import { applyTuiSnapshot, createTuiState, renderTuiFrame } from '../dist/surfaces/tui-view.js';
 import { persistSquare, run, withName } from './square-cli-helpers.js';
 
 test('express warns once for absent and observed away targets and resumes without rejoining', async (t) => {
@@ -30,19 +33,62 @@ test('express warns once for absent and observed away targets and resumes withou
   assert.deepEqual((await bob.perceive()).activities.map(activity => activity.body), ['@bob @BOB @Nobody @nobody']);
 });
 
-test('words and gestures render their own receipts', async (t) => {
-  const square = Square.inMemory({ markdown: 'voice' });
+test('entry, status and quiet perceive share the nearby people line', async () => {
+  const file = await persistSquare(async ({ square, body }) => {
+    const alice = (await square.join('Alice', { owner: body })).participant;
+    await alice.express('before you arrived');
+  }, { start: Date.now(), markdown: 'Host context' });
+  const [entry, status, quiet] = ['join', 'status', 'perceive'].map(command => {
+    const result = run(withName(file, 'Bob', [command]));
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  });
+  assert.match(entry, /context\nHost context/);
+  assert.match(entry, /recent activity\n[\s\S]*before you arrived/);
+  assert.match(status, /context · Host context/);
+  assert.match(quiet, /○ only footsteps in the square — nothing new for you/);
+  for (const text of [entry, status, quiet]) assert.match(text, /around the square\n(?:  .*\n)*?  ● @Alice is nearby/);
+});
+
+test('all readable speech surfaces share landed addressing, independent of the listener', async t => {
+  const now = 1_000;
+  const square = Square.inMemory({ markdown: 'voice', clock: () => now });
   t.after(() => square.close());
-  const alice = (await square.join('Alice', { owner: 'test:cli-voice' })).participant;
-  const words = await alice.express('a plain thought', { force: true });
-  const gesture = await alice.express('*shrugs slowly*', { force: true });
-  assert.match(renderExpression(words), /● your words land — act\/\d+/);
-  assert.match(renderExpression(gesture), /● your gesture lands — act\/\d+/);
-  const selfReply = await alice.express('one more thought', { reply: words.activity.id });
-  assert.ok(renderExpression(selfReply).includes(`● your words land (in reply to ${words.activity.id}) — ${selfReply.activity.id}`));
-  const bob = (await square.join('Bob', { owner: 'test:cli-voice' })).participant;
-  await square.join('Cara', { owner: 'test:cli-voice' });
-  const answer = await bob.express('my answer', { reply: words.activity.id, mentions: ['ALICE', 'Cara'] });
-  assert.equal(answer.replyTo, 'Alice');
-  assert.ok(renderExpression(answer).includes(`● you answer @Alice (${words.activity.id}) and walk over to @Cara — ${answer.activity.id}`));
+  const joinOptions = { owner: 'test:addressing' };
+  const { participant: rei } = await square.join('rei', joinOptions);
+  const { participant: aoi } = await square.join('aoi', joinOptions);
+  await square.join('faye', joinOptions);
+  const { participant: listener } = await square.join('listener', joinOptions);
+  const { activity: question } = await aoi.express('a question');
+  const { activity: earlier } = await rei.express('thinking aloud');
+  await listener.listen({ target: 'rei' });
+
+  const cases = [
+    [{}, undefined, undefined],
+    [{ mentions: ['rei', 'aoi', 'AOI', 'faye'] }, '→ @aoi @faye', undefined],
+    [{ reply: question.id }, `↩ @aoi ${question.id}`, 'aoi'],
+    [{ reply: question.id, mentions: ['AOI'] }, `↩ @aoi ${question.id}`, 'aoi'],
+    [{ reply: question.id, mentions: ['aoi', 'faye'] }, `↩ @aoi ${question.id} → @faye`, 'aoi'],
+    [{ reply: earlier.id, mentions: ['REI'] }, `↩ ${earlier.id}`, undefined],
+  ];
+  for (const [i, [options, label, replyTo]] of cases.entries()) {
+    const sent = await rei.express(`body without handles ${i}`, options);
+    const { activity } = sent;
+    assert.equal(activity.replyTo, replyTo);
+    if (replyTo === undefined) assert.equal(Object.hasOwn(activity, 'replyTo'), false);
+    const entry = await square.join('outsider', joinOptions);
+    const status = await square.status({ viewer: 'outsider' });
+    const history = await square.history({ ids: [activity.id] });
+    const heard = await listener.perceive({ ids: [activity.id] });
+    const perceive = renderPerceiveTool(heard);
+    assert.equal(heard.activities[0].via, 'attention');
+    assert.deepEqual(perceive.card.rows.map(row => [row.label, row.direct, row.body]), [[label, false, activity.body]]);
+    assert.deepEqual((await entry.participant.perceive({ ids: [activity.id] })).unaddressedActivities, [activity]);
+    const tui = applyTuiSnapshot(createTuiState([{ path: sent.location, name: 'voice' }]), status, history.activities);
+    const header = `● @rei${label === undefined ? '' : ` ${label}`} · ${activity.id} · just now`;
+    for (const text of [renderExpression(sent), renderJoinResult(entry), renderStatusResult(sent.location, status),
+      renderHistoryResult(sent.location, history), perceive.text, renderTuiFrame(tui, { now, cols: 100, rows: 10, isTTY: false })]) {
+      assert.ok(text.split('\n').some(line => line.trimStart() === header), text);
+    }
+  }
 });

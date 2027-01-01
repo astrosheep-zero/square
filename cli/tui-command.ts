@@ -8,7 +8,7 @@ import { renderEventCli, withPathOutput } from '../surfaces/presentation.js';
 import { markFailureLines } from '../surfaces/operation-presentation.js';
 import { appendTuiActivity, applyTuiSnapshot, applyTuiStatus, createTuiState, renderTuiFrame,
   scrollTui, selectTuiSquare, tuiText, type TuiSquareEntry } from '../surfaces/tui-view.js';
-import { commandClock, fail, parseNonNegativeInteger, requireValue, usage, withSquare,
+import { commandClock, fail, parseNonNegativeInteger, requireValue, uniqueOption, usage, withSquare,
   type CommandContext, type CommandSpec } from './context.js';
 
 interface TuiIntent { last: number; plain: boolean; cwd?: string }
@@ -160,19 +160,20 @@ async function interactive(context: CommandContext, entries: TuiSquareEntry[], l
 
 export const tuiCommand: CommandSpec<TuiIntent> = {
   parse(argv, context) {
-    let last = 30, plain = false, cwd: string | undefined;
+    const seen = new Set<string>();
+    let last = 30, cwd: string | undefined;
     for (let i = 0; i < argv.length; i++) {
-      if (argv[i] === '--plain') plain = true;
+      if (argv[i] === '--plain') uniqueOption(seen, 'plain', context.command);
       else if (argv[i] === '--cwd') {
-        cwd = requireValue(argv, i, '--cwd');
-        i++;
+        uniqueOption(seen, 'cwd', context.command);
+        cwd = requireValue(argv, i++, '--cwd');
       } else if (argv[i] === '--last') {
-        last = parseNonNegativeInteger(requireValue(argv, i, '--last'), 'last');
+        uniqueOption(seen, 'last', context.command);
+        last = parseNonNegativeInteger(requireValue(argv, i++, '--last'), 'last');
         if (last > PAGE_CAP) fail(`Invalid last: maximum is ${PAGE_CAP}.`);
-        i++;
       } else usage(context.command);
     }
-    return { last, plain, cwd };
+    return { last, plain: seen.has('plain'), cwd };
   },
   async execute({ last, plain, cwd }, context) {
     if (cwd !== undefined) context = { ...context, cwd: path.resolve(context.cwd, cwd) };

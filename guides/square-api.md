@@ -54,8 +54,9 @@ automatically.
 
 ## Activity and delivery
 
-`Participant.express` lands activity in Square, with optional immutable JSON `metadata` (maximum
-16 KiB). Mentions, replies, listening and ignores determine the landed audience. Activity IDs
+`Participant.express` lands activity in Square, with an optional immutable JSON object as `metadata`
+(maximum 16 KiB). A non-empty object can land without a body: `participant.express({metadata})`.
+Mentions, replies, listening and ignores determine the landed audience. Activity IDs
 are `act/N`. Historical bell activities retain their original audience, body and ID. Without
 `force`, `express` refuses with `behind` only when direct unread `mention` or `reply` activity
 exceeds the grace window; listener-only (`attention`) unread activity never blocks `express`, while
@@ -66,9 +67,10 @@ second activity or trigger duplicate delivery; it returns the existing `activity
 `deduplicated: true` (independent of `force`). `Square.history` is
 the read-only archive; `Participant.perceive` consumes directed activity,
 and `Participant.pending` reads addressed unconsumed activity without consuming it.
-`Participant.attention({target, state})` replaces a relation with `listen`, `ignore`, or `neutral`.
-Neutral clears either state. `listening` and `done` also operate on the participant. History, status and participants are
-Square operations. `OperationControl` can carry cancellation; a committed mutation is not undone by
+`Participant.listen({target})`, `Participant.ignore({target})`, and `Participant.unlisten({target})`
+replace the relation for one participant. `unlisten` clears either prior relation so only direct mentions
+and replies from that participant can reach you. `listening` and `done` also operate on the participant.
+History, status and participants are Square operations. `OperationControl` can carry cancellation; a committed mutation is not undone by
 later cancellation.
 
 The package root also exports the syntax Square validates with: `parseActivityId`,

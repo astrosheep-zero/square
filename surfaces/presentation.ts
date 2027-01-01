@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { nameKey, sameName } from '../core/model.js';
+import { nameKey } from '../core/model.js';
 import { truncateChars } from '../core/neutral.js';
 import { participantIdentity } from '../core/square-values.js';
 import { MAX_IDENTITY_SET_SIZE, type Perception } from '../core/square-core.js';
 import { formatRelativeTime } from '../core/time.js';
-import type { Activity, UnreadActivitySummary, ParticipantSummary } from '../api/types.js';
+import type { Activity, ActivityId, DirectedNotificationRoute, UnreadActivitySummary } from '../api/types.js';
+import type { PeoplePreview, PresencePerson, VisiblePresence } from '../core/observations.js';
 import { style } from './tty-style.js';
 
 export function displayPath(squarePath: string): string {
@@ -55,25 +56,19 @@ function formatAge(ms: number | undefined): string {
   return `${Math.floor(ms / 86_400_000)}d ago`;
 }
 
-export function renderPresenceLines(recent: readonly ParticipantSummary[], now: number, limit = 5): string[] {
+export function renderParticipantLine(person: PresencePerson, classification: VisiblePresence, now: number, suffix = ''): string {
+  const watching = person.presence === 'watching';
+  const glyph = classification !== 'here' ? '○' : watching ? '◎' : person.activityCount > 0 ? '●' : '○';
+  const state = classification === 'here' ? ' is nearby' + (watching ? ' · perceiving' : person.activityCount === 0 ? ' · quiet' : '') : ` · ${classification}`;
+  const age = classification === 'away' || person.lastActiveAt === undefined ? '' : ` · ${formatRelativeTime(person.lastActiveAt, now)}`;
+  return `  ${glyph} ${participantIdentity(person.name)}${style('dim', state + age + suffix)}`;
+}
 
-  const shown = recent.slice(0, limit);
-  if (shown.length === 0) return [style('dim', '  ○ nobody nearby')];
-
-  const lines = shown.map((p) => {
-    const glyph = p.presence === 'done' || p.presence === 'away' ? '○' : p.presence === 'watching' ? '◎' : p.lastActiveAt !== undefined ? '●' : '○';
-    const text = p.presence === 'done'
-      ? (p.lastActiveAt === undefined ? 'stepped out of the square' : `stepped out of the square · ${formatRelativeTime(p.lastActiveAt, now)}`)
-      : p.presence === 'away' ? 'is away'
-      : p.presence === 'watching'
-        ? (p.lastActiveAt === undefined ? 'is nearby · perceiving' : `is nearby · perceiving · ${formatRelativeTime(p.lastActiveAt, now)}`)
-        : p.lastActiveAt === undefined ? 'is nearby · quiet'
-          : p.activityCount > 0 ? `is nearby · ${formatRelativeTime(p.lastActiveAt, now)}` : `is nearby · quiet · ${formatRelativeTime(p.lastActiveAt, now)}`;
-    return `  ${glyph === '○' ? style('dim', glyph) : glyph} ${participantIdentity(p.name)}${style('dim', ` ${text}`)}`;
-  });
-  const remaining = recent.length - shown.length;
-  if (remaining > 0) lines.push(style('dim', `  ○ … ${remaining} more nearby`));
-  return lines;
+export function renderPeoplePreview({ people, remaining }: PeoplePreview, now: number): string[] {
+  return ['', style('dim', 'around the square'),
+    ...(people.length === 0 ? [style('dim', '  ○ nobody nearby')]
+      : people.map(person => renderParticipantLine(person, person.classification, now))),
+    ...(remaining === 0 ? [] : [style('dim', `  ○ … ${remaining} more in the square`)])];
 }
 
 const BODY_PREVIEW_LENGTH = 200;
@@ -99,97 +94,102 @@ function bodySuffix(body: string): string {
   return `\n${body.split('\n').map((line) => `  ${line}`).join('\n')}`;
 }
 
+type ActivityRow = {
+  author: string;
+  ref: ActivityId;
+  time: string;
+  body: string;
+  direct: boolean;
+  label?: string;
+};
+
 interface RenderedEvent {
   text: string;
-  /** The rendered body was cut short. */
   bodyClipped: boolean;
+  row: ActivityRow;
 }
 
-function renderEventCliFacts(
-  event: Activity,
-  opts: { now?: number; preview?: number; mention?: string } = {}
+function speechAddressing({ actor, mentions, reach, reply, replyTo }: Activity): string {
+  const seen = new Set([nameKey(actor), nameKey(replyTo ?? actor)]);
+  const targets: string[] = [];
+  for (const mention of mentions) {
+    const key = nameKey(mention);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    targets.push(participantIdentity(mention));
+  }
+  const hidden = targets.length - MAX_IDENTITY_SET_SIZE;
+  const directed = targets.length === 0 ? reach ?? '' : `→ ${targets.slice(0, MAX_IDENTITY_SET_SIZE).join(' ')}${hidden > 0 ? ` +${hidden} others` : ''}`;
+  const response = reply === undefined ? '' : `↩ ${replyTo === undefined ? '' : `${participantIdentity(replyTo)} `}${reply}`;
+  return [response, directed].filter(Boolean).join(directed === 'bell' ? ' · ' : ' ');
+}
+
+function activityByline(event: Activity, now?: number) {
+  return { author: participantIdentity(event.actor), ref: event.id, time: formatRelativeTime(event.at, now) };
+}
+
+export function renderSpeechHeader(event: Activity, now?: number) {
+  const row = activityByline(event, now);
+  const label = speechAddressing(event);
+  const addressing = label ? (label === 'bell' ? ' · ' : ' ') + label : '';
+  const text = `● ${row.author}${style('dim', `${addressing} · ${row.ref} · ${row.time}`)}`;
+  return { text, row: { ...row, ...(label === '' ? {} : { label }) } };
+}
+
+export function renderEventCliFacts(
+  event: Activity & { readonly via?: DirectedNotificationRoute },
+  opts: { now?: number; preview?: number; perception?: Perception } = {}
 ): RenderedEvent {
-  const now = opts.now;
-  const maxBody = opts.preview;
+  if (event.kind === 'say') {
+    const { text, row } = renderSpeechHeader(event, opts.now);
+    const presence = opts.perception === 'presence';
+    const content = event.body?.trim() ? event.body : event.metadata === undefined ? '' : '(structured activity)';
+    const body = presence ? renderPresenceOnlySay(content) : renderedBody(content, opts.preview);
+    return { text: text + bodySuffix(body.text), bodyClipped: body.clipped,
+      row: { ...row, body: body.text, direct: !presence && event.via !== undefined && event.via !== 'attention' } };
+  }
+  const row = { ...activityByline(event, opts.now), body: '', direct: false };
+  const meta = ` · ${row.ref} · ${row.time}`;
   switch (event.kind) {
     case 'read':
-      return { text: `· ${participantIdentity(event.actor)} looked through ${event.through} · ${event.id}`, bodyClipped: false };
+      return { text: `· ${row.author} looked through ${event.through} · ${row.ref}`, bodyClipped: false,
+        row: { ...row, body: `*looked through ${event.through}*` } };
     case 'join':
     case 'listen':
     case 'ignore':
     case 'unlisten': {
-      const actor = event.actor ?? 'someone';
-      const identity = actor === 'someone' ? actor : participantIdentity(actor);
+      const identity = event.actor === 'someone' ? event.actor : row.author;
       const action = event.kind === 'join' ? 'stepped into the square'
         : event.kind === 'listen' ? `turned an ear toward ${participantIdentity(event.target ?? 'someone')}`
           : event.kind === 'ignore' ? `turned away from ${participantIdentity(event.target ?? 'someone')}`
             : `returned to direct attention from ${participantIdentity(event.target ?? 'someone')}`;
-      return { text: `· ${identity} ${action}${style('dim', ` · ${event.id} · ${formatRelativeTime(event.at, now)}`)}`, bodyClipped: false };
-    }
-    case 'say': {
-      const body = renderedBody(event.body, maxBody);
-      const visibleBody = body.text === '' && event.metadata !== undefined
-        ? { text: '(structured activity)', clipped: false }
-        : body;
-      const mention = opts.mention;
-      const mentionSuffix =
-        mention !== undefined && (event.reach === 'bell' || event.mentions.some((name) => sameName(name, mention)))
-          ? ` · calls your name across the square — ${participantIdentity(mention)}`
-          : '';
-      const replySuffix = event.reply === undefined ? '' : ` · replies to ${event.reply}`;
-      const meta = ` · ${event.id} · ${formatRelativeTime(event.at, now)}${mentionSuffix}${replySuffix}`;
-      return { text: `● ${participantIdentity(event.actor)}${style('dim', meta)}${bodySuffix(visibleBody.text)}`, bodyClipped: visibleBody.clipped };
+      return { text: `· ${identity} ${action}${style('dim', meta)}`, bodyClipped: false,
+        row: { ...row, author: identity, body: `*${action}*` } };
     }
     case 'done': {
-      const body = renderedBody(event.body, maxBody);
+      const body = renderedBody(event.body, opts.preview);
       return {
-        text: `${style('dim', '○')} ${participantIdentity(event.actor)} stepped out of the square — done${style('dim', ` · ${event.id} · ${formatRelativeTime(event.at, now)}`)}${bodySuffix(body.text)}`,
-        bodyClipped: body.clipped,
+        text: `${style('dim', '○')} ${row.author} stepped out of the square — done${style('dim', meta)}${bodySuffix(body.text)}`,
+        bodyClipped: body.clipped, row: { ...row, body: body.text, label: 'stepped out' },
       };
     }
   }
 }
 
-export function renderEventCli(
-  event: Activity,
-  opts: { now?: number; preview?: number; mention?: string } = {}
-): string {
+export function renderEventCli(event: Activity, opts: { now?: number; preview?: number } = {}): string {
   return renderEventCliFacts(event, opts).text;
 }
 
-function renderPresenceOnlySay(
-  event: Activity,
-  { now, replyTo }: { now?: number; replyTo?: string }
-): RenderedEvent {
-  const mentions = event.reach === 'bell' ? [] : event.mentions;
-  const targets: string[] = [];
-  const seen = new Set([nameKey(event.actor)]);
-  for (const target of [...mentions, replyTo]) {
-    if (target === undefined) continue;
-    const key = nameKey(target);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    targets.push(target);
-  }
-  const meta = style('dim', ` · ${event.id} · ${formatRelativeTime(event.at, now)}`);
-  const compact = (event.body ?? '').replace(/\s+/g, ' ').trim();
-  const { text, remaining } = truncateChars(compact || (event.metadata === undefined ? '' : '(structured activity)'), AMBIENT_PRESENCE_PREVIEW_CHARS);
-  const preview = remaining === 0 ? text : `${text}…`;
-  const visibleTargets = targets.slice(0, MAX_IDENTITY_SET_SIZE).map(participantIdentity);
-  const hidden = targets.length - visibleTargets.length;
-  if (hidden > 0) visibleTargets.push(`${hidden} ${hidden === 1 ? 'other' : 'others'}`);
-  const dest = targets.length === 0 ? '' : style('dim', `talked to ${visibleTargets.join(' and ')}`);
-  const line = [dest, preview].filter(Boolean).join(' · ');
-  return { text: `● ${participantIdentity(event.actor)}${meta}${bodySuffix(line)}`, bodyClipped: remaining > 0 };
+function renderPresenceOnlySay(body: string) {
+  const { text, remaining } = truncateChars(body.replace(/\s+/g, ' ').trim(), AMBIENT_PRESENCE_PREVIEW_CHARS);
+  return { text: remaining === 0 ? text : `${text}…`, clipped: remaining > 0 };
 }
 
 export function renderAmbientEventFacts(
-  event: Activity & { readonly replyTo?: string },
-  opts: { now?: number; preview?: number; mention?: string; perception?: Perception; replyTo?: string } = {}
+  event: Activity & { readonly via?: DirectedNotificationRoute },
+  opts: { now?: number; preview?: number; perception?: Perception }
 ): RenderedEvent {
-  if (event.kind !== 'say') return renderEventCliFacts(event, opts);
-  if (opts.perception === undefined) throw new Error('Ambient say rendering requires a settled perception');
-  if (opts.perception === 'presence') return renderPresenceOnlySay(event, { now: opts.now, replyTo: opts.replyTo ?? event.replyTo });
+  if (event.kind === 'say' && opts.perception === undefined) throw new Error('Ambient say rendering requires a settled perception');
   return renderEventCliFacts(event, opts);
 }
 

@@ -1,11 +1,10 @@
-import * as api from '../api/square-api.js';
 import { isSquareError, SquareError } from '../core/model.js';
 import type { OperationControl, OperationError } from '../api/types.js';
-import { inputFailure, OPERATIONS, type Input, type OperationBinding } from './operations.js';
-import { operationText, renderFailureLines, type FailureReport } from './operation-presentation.js';
+import { expressNeedsBody, inputFailure, OPERATIONS, type Input, type OperationBinding } from './operations.js';
+import { renderFailureLines, type FailureReport } from './operation-presentation.js';
 
 export const SQUARE_TOOLS = OPERATIONS.map(operation => ({
-  name: operation.name, description: operation.summary, inputSchema: operation.inputSchema, run: operation.run,
+  name: operation.name, description: operation.summary, inputSchema: operation.inputSchema, run: operation.runTool,
 }));
 type ToolBinding = Pick<OperationBinding, 'cwd' | 'ledgerLocation' | 'clock'> & { identity: ReturnType<OperationBinding['identity']> };
 
@@ -21,12 +20,13 @@ function failureReport(error: unknown, signal?: AbortSignal): FailureReport {
 
 export async function runSquareTool(tool: typeof SQUARE_TOOLS[number], args: Input, control: OperationControl,
   bind: () => Promise<ToolBinding> | ToolBinding,
-): Promise<{ text: string; isError?: true }> {
+): Promise<(Awaited<ReturnType<typeof tool.run>> & { isError?: never }) | { text: string; isError: true; card?: never }> {
   const parsed = tool.inputSchema.safeParse(args);
-  if (!parsed.success) return { isError: true, text: renderFailureLines(inputFailure(parsed.error)).join('\n') };
+  if (!parsed.success) return { isError: true, text: renderFailureLines(
+    inputFailure(parsed.error, undefined, tool.name === 'express' && expressNeedsBody(args))).join('\n') };
   try {
     const { identity, ...binding } = await bind();
-    return { text: await tool.run({ ...binding, api, surface: 'tool', text: operationText, identity: () => identity }, parsed.data, control) };
+    return await tool.run({ ...binding, surface: 'tool', identity: () => identity }, parsed.data, control);
   } catch (error) {
     return { isError: true, text: renderFailureLines(failureReport(error, control.signal), {
       name: typeof args.as === 'string' ? args.as : undefined,

@@ -7,10 +7,9 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
 import { ACTIVITY_METADATA_MAX_BYTES } from '../dist/core/model.js';
-import { SQUARE_TOOLS } from '../dist/surfaces/square-tools.js';
 import { renderEventCli } from '../dist/surfaces/presentation.js';
 import { renderExpression } from '../dist/surfaces/operation-presentation.js';
-import { renderPerceiveOutcome } from '../dist/surfaces/perceive-presentation.js';
+import { renderPerceiveTool } from '../dist/surfaces/perceive-presentation.js';
 import { Square } from '../dist/api/square-api.js';
 
 const body = (session) => `metadata-test:${session}`;
@@ -34,7 +33,7 @@ test('activity metadata lands as an immutable fact through local reads and direc
     metadata.nested.ok = false;
     assert.equal(sent.activity.metadata.nested.ok, true);
     const bodyResult = await alice.express({ body: 'ordinary words', metadata: { kind: 'body' }, force: true });
-    assert.match(renderExpression(bodyResult), /your words land/);
+    assert.match(renderExpression(bodyResult), /● @\S+ · act\/\d+ ·/);
 
     const metadataOnly = { event: 'wake', count: 2 };
     const directed = await alice.express({ metadata: metadataOnly, mentions: ['Bob'], force: true });
@@ -44,7 +43,7 @@ test('activity metadata lands as an immutable fact through local reads and direc
     assert.deepEqual(perceived.activities[0].metadata, metadataOnly);
     assert.equal(perceived.activities[0].body, undefined);
 
-    await bob.attention({ target: 'Alice', state: 'listen' });
+    await bob.listen({ target: 'Alice' });
     const listened = await alice.express({ metadata: { bare: true }, force: true });
     assert.deepEqual((await bob.perceive()).activities[0].metadata, listened.activity.metadata);
 
@@ -82,6 +81,12 @@ test('metadata admission is bounded, lossless, and rejects unsupported content b
   try {
     const alice = (await square.join('Alice', { owner: body('local') })).participant;
     const before = (await square.history()).activities.length;
+    for (const metadata of [[], null, 7, 'text']) {
+      await assert.rejects(alice.express({ metadata }), {
+        code: 'invalid_args', message: 'Activity metadata must be a non-null JSON object.',
+        facts: { activityUnsent: true },
+      });
+    }
     const invalid = [
       {},
       { value: undefined },
@@ -136,23 +141,26 @@ test('CLI metadata input lands without a body', async () => {
   try {
     const square = await Square.build({ path: location, markdown: 'cli metadata', force: true });
     try { await square.join('Alice', { owner: 'codex:metadata-cli' }); } finally { await square.close(); }
-    const cli = spawnSync(process.execPath, [path.resolve('dist/square.js'), '--location', location, '--as', 'Alice', 'express', '--force', '--metadata', '{"cli":true}'], { env, encoding: 'utf8' });
+    const run = (...args) => spawnSync(process.execPath, [path.resolve('dist/square.js'), '--location', location, '--as', 'Alice', 'express', '--force', ...args], { env, encoding: 'utf8' });
+    const json = '{"__proto__":{"cli":true},"value":[0,null,"text"]}';
+    const cli = run('--metadata', json);
     assert.equal(cli.status, 0, cli.stderr);
-    assert.match(cli.stdout, /structured activity/);
+    assert.match(cli.stdout, /● @Alice · act\/\d+ ·/);
+    const malformed = run('--metadata', '{');
+    assert.equal(malformed.status, 2, malformed.stderr);
+    assert.match(malformed.stderr, /--metadata must be JSON/);
+    for (const nonObject of ['[]', 'null', '7']) {
+      const refused = run('--metadata', nonObject, 'keep this draft');
+      assert.equal(refused.status, 2, refused.stderr);
+      assert.match(refused.stderr, /--metadata must be a non-null JSON object/);
+      assert.match(refused.stderr, /draft kept:/);
+    }
     const reopened = await Square.at({ path: location });
-    try { assert.deepEqual((await reopened.history()).activities.at(-1)?.metadata, { cli: true }); }
-    finally { await reopened.close(); }
+    try {
+      const { activities } = await reopened.history();
+      assert.deepEqual(activities.filter(a => a.kind === 'say').map(a => [a.body, a.metadata]), [[undefined, JSON.parse(json)]]);
+    } finally { await reopened.close(); }
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
-});
-
-test('the shared express schema accepts body and location and rejects metadata input', () => {
-  const definition = SQUARE_TOOLS.find(tool => tool.name === 'express');
-  assert.ok(definition);
-  const args = { location: 'conversation.square', body: 'words' };
-  const refused = definition.inputSchema.safeParse({ ...args, metadata: { tool: true } });
-  assert.equal(refused.success, false);
-  assert.match(JSON.stringify(refused.error.issues), /metadata/);
-  assert.deepEqual(definition.inputSchema.parse(args), args);
 });
 
 test('directed perceive renders metadata-only activities without exposing metadata', async () => {
@@ -164,7 +172,7 @@ test('directed perceive renders metadata-only activities without exposing metada
     const directed = await alice.express({ metadata, mentions: ['Bob'], force: true });
     assert.deepEqual(directed.activity.metadata, metadata);
 
-    const perceived = renderPerceiveOutcome(await bob.perceive());
+    const perceived = renderPerceiveTool(await bob.perceive()).text;
     assert.ok(perceived.includes(directed.activity.id));
     assert.match(perceived, /structured activity/);
     assert.doesNotMatch(perceived, /"nested"|"wake"|"values"/);

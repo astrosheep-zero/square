@@ -1,4 +1,3 @@
-import { buildCommand } from './square-commands.js';
 import { CLI_OPERATIONS } from '../surfaces/operations.js';
 import { operationCommand } from './operation-command.js';
 import { doctorCommand, migrateCommand } from './maintenance-commands.js';
@@ -17,7 +16,6 @@ export interface RegisteredCommand {
 /** Every public command is an executable adapter, including aliases and utility commands. */
 export const commands: readonly RegisteredCommand[] = [
   ...CLI_OPERATIONS.map(cli => ({ names: cli.names, spec: operationCommand(cli) })),
-  { names: ['build'], spec: buildCommand },
   { names: ['stream'], spec: streamCommand },
   { names: ['tui'], spec: tuiCommand },
   { names: ['inbox'], spec: inboxCommand },

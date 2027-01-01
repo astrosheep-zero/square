@@ -5,7 +5,6 @@ import { expressionContext } from '../dist/app/participant.js';
 import { emptyRuntimeState } from '../dist/artifact/square-store.js';
 import { decidePerceive } from '../dist/core/perceive-decisions.js';
 import { attentionChange, coreListening, coreParticipants, decideAct, decideJoin } from '../dist/core/decisions.js';
-import { renderPresenceLines } from '../dist/surfaces/presentation.js';
 import { presenceAnchor, readCursor } from '../dist/core/runtime.js';
 import { Square } from '../dist/api/square-api.js';
 import { createArtifactPort } from '../dist/artifact/artifact.js';
@@ -64,10 +63,6 @@ test('participant lists share actual action and receipt times, including a fresh
     ];
     for (const participants of projections) {
       assert.deepEqual(participants.map((p) => [p.name, p.lastActiveAt]), expected);
-      const output = renderPresenceLines(participants, 180000).join('\n');
-      assert.ok(output.indexOf('@Newcomer') < output.indexOf('@Returning'));
-      assert.ok(output.indexOf('@Returning') < output.indexOf('@Reader'));
-      assert.match(output, /@Reader.*perceiving.*2m/);
     }
     assert.deepEqual((await cell.read(listPresentation)).value.participants, expected.map(([name]) => name));
   } finally {
@@ -132,7 +127,7 @@ test('history to selects historical landed audience, including listeners', async
     ],
   });
   try {
-    const idsFor = to => cell.read(facts => selectHistory(facts, { to }, 20).activities.map(a => a.index));
+    const idsFor = to => cell.read(facts => selectHistory(facts, { to }, 20).indexes);
     assert.deepEqual((await idsFor('Bob')).value, [3]);
     assert.deepEqual((await idsFor('Cara')).value, [5]);
   } finally {
@@ -310,16 +305,15 @@ test('listener landings append only real edge changes', async () => {
   const square = Square.inMemory({ markdown: '', clock: () => ++now });
   try {
     const caller = (await square.join('Caller', { owner: body })).participant;
-    const first = await caller.attention({ target: 'aku/riko', state: 'listen' });
-    const repeated = await (await square.participant('caller', { owner: body })).attention({ target: 'AKU/RIKO', state: 'listen' });
+    const first = await caller.listen({ target: 'aku/riko' });
+    const repeated = await (await square.participant('caller', { owner: body })).listen({ target: 'AKU/RIKO' });
     assert.equal(first.activity.kind, 'listen');
     assert.equal(first.activity.target, 'aku/riko');
     assert.equal(repeated.activity, null);
     assert.deepEqual((await caller.listening()).listening, ['aku/riko']);
 
-    const ignored = { target: 'aku/riko', state: 'ignore' };
-    const removed = await caller.attention(ignored);
-    const absent = await caller.attention(ignored);
+    const removed = await caller.ignore({ target: 'aku/riko' });
+    const absent = await caller.ignore({ target: 'aku/riko' });
     assert.equal(removed.activity.kind, 'ignore');
     assert.equal(absent.activity, null);
     assert.deepEqual((await square.history()).activities.map(activity => activity.kind), ['join', 'listen', 'ignore']);

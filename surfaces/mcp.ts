@@ -115,8 +115,8 @@ export function createSquareMcpServer(options: SquareMcpOptions): SquareMcpServe
           return { owner, wakeAddress: callWake };
         });
         return { identity, cwd: claude?.cwd ?? resourceOptions.cwd, ledgerLocation, clock };
-      }).then(({ text, isError }) => ({
-        ...(isError ? { isError } : {}), content: [{ type: 'text' as const, text }],
+      }).then(({ text, isError, card }) => ({
+        ...(isError ? { isError } : card ? { structuredContent: card } : {}), content: [{ type: 'text' as const, text }],
       }));
   });
   return server;

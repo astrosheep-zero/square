@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { renderPerceiveOutcome } from '../dist/surfaces/perceive-presentation.js';
+import { renderPerceiveTool } from '../dist/surfaces/perceive-presentation.js';
 import { resourceWithArtifact } from './fixtures/resource-with-artifact.js';
 import { createArtifactPort } from '../dist/artifact/artifact.js';
 
@@ -101,7 +101,7 @@ test('perceive renders its transaction-selected records without rehydrating them
     assert.deepEqual(counters.hydrated.flat(), perceivedIds.map((id) => Number(id.slice(4))));
 
     const beforeRender = measurements();
-    const output = renderPerceiveOutcome(outcome);
+    const output = renderPerceiveTool(outcome).text;
     assert.match(output, /dispatch 0 @P0/);
     assert.doesNotMatch(output, /dispatch 24 @P0/);
     assert.deepEqual(measurements(), beforeRender);
@@ -114,7 +114,7 @@ test('perceive renders its transaction-selected records without rehydrating them
     assert.equal(emptyOutcome.standingCount, 2);
     assert.equal(counters.hydrated.length, hydrationCount, 'empty perceive must not request body hydration');
     const beforeEmptyRender = measurements();
-    const emptyOutput = renderPerceiveOutcome(emptyOutcome, { from: ['P0'] });
+    const emptyOutput = renderPerceiveTool(emptyOutcome, { from: ['P0'] }).text;
     assert.doesNotMatch(emptyOutput, /dispatch \d+ @P0/);
     assert.deepEqual(measurements(), beforeEmptyRender);
   } finally {

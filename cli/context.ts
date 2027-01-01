@@ -53,6 +53,11 @@ export function usage(command: string, message = `invalid arguments for ${comman
   fail(`✕ ${message}\n· check help for ${command}`);
 }
 
+export function uniqueOption(seen: Set<string>, key: string, command: string): void {
+  if (seen.has(key)) usage(command, `${command} accepts one ${key}`);
+  seen.add(key);
+}
+
 export function unknownCommand(command: string): never {
   fail(`unknown command: ${command}\n· use help to list available commands`);
 }
@@ -61,17 +66,11 @@ export function missingLocation(command: string): string {
   return `✕ ${command} needs a square location\n· use list to find available squares`;
 }
 
-export function requireValue(args: string[], index: number, flag: string): string {
+export function requireValue(args: string[], index: number, flag: string, fields?: readonly CliField[]): string {
   const value = args[index + 1];
-  if (value === undefined || value.startsWith('--')) fail(`✕ missing value for ${flag}`);
+  if (value === undefined || (flag !== '--search' && (value.startsWith('--') || cliOption(fields, value) !== undefined)))
+    fail(`✕ missing value for ${flag}`);
   return value;
-}
-
-export function parsePositiveInteger(value: string, flag: string): number {
-  if (!/^[1-9]\d*$/.test(value)) fail(`✕ invalid ${flag}: expected a positive integer`);
-  const parsed = Number(value);
-  if (!Number.isSafeInteger(parsed)) fail(`✕ invalid ${flag}: value is too large`);
-  return parsed;
 }
 
 export function parseBoundedLimit(value: string | undefined, max: number, hint: string): number {
@@ -90,50 +89,50 @@ export function parseNonNegativeInteger(value: string, flag: string): number {
   return parsed;
 }
 
-export const LOCATION_REQUIRED_COMMANDS = new Set(['build', 'stream', 'doctor', 'migrate']);
-export const GLOBAL_OPTIONS = new Set(['--location', '--as', '--owner']);
-export const SUBCOMMAND_VALUE_OPTIONS = new Set([
-  ...CLI_OPERATIONS.flatMap(({ fields }) => fields.flatMap(({ kind, positional, flag, short }) =>
-    kind === 'boolean' || positional || GLOBAL_OPTIONS.has(flag) ? [] : short === undefined ? [flag] : [flag, short])),
-  '--template', '--throttle', '--throttle-per-minute',
-  '--cwd', '--last', '--for', '--after', '--for-owner', '--limit',
+const GLOBAL_OPTIONS = new Set(['--location', '--as', '--owner']);
+const UTILITY_VALUE_OPTIONS = new Map([
+  ['tui', ['--cwd', '--last']], ['stream', ['--for', '--last', '--after']], ['inbox', ['--for-owner', '--limit']],
 ]);
+
+type CliField = typeof CLI_OPERATIONS[number]['fields'][number];
+export function cliOption(fields: readonly CliField[] | undefined, arg: string): CliField | undefined {
+  return fields?.find(field => !field.positional && (field.flag === arg || field.alias === arg));
+}
 
 export function isFlagShaped(word: string): boolean {
   return /^--?[A-Za-z][A-Za-z0-9-]*(?:=|$)/.test(word);
 }
 
-export interface ParsedGlobalArgs {
-  squarePath?: string;
-  name?: string;
-  owner?: Owner;
-  args: string[];
-}
-
-export async function parseGlobalArgs(rawArgs: string[]): Promise<ParsedGlobalArgs> {
+export function parseCliArgs(rawArgs: string[]) {
   const args: string[] = [];
-  let requestedPath: string | undefined;
-  let name: string | undefined;
-  let owner: Owner | undefined;
+  const globals = new Map<string, string>();
+  let help: string[] | undefined;
   for (let index = 0; index < rawArgs.length; index++) {
     const arg = rawArgs[index];
     if (arg === '--') { args.push(...rawArgs.slice(index)); break; }
-    if (GLOBAL_OPTIONS.has(arg)) {
-      const value = requireValue(rawArgs, index, arg);
-      index++;
-      if (arg === '--location') requestedPath = value;
-      else if (arg === '--as') name = stripLeadingAt(value);
-      else owner = value;
+    if (isFlagShaped(arg) && arg.includes('=')) fail(`✕ attached option values are not accepted: ${arg.split('=', 1)[0]}`);
+    if (arg === '--help' || arg === '-h') {
+      help ??= ['help', ...args.slice(0, 1)];
+    } else if (GLOBAL_OPTIONS.has(arg)) {
+      if (globals.has(arg)) usage(args[0] ?? 'help', `${args[0] ?? 'square'} accepts one ${arg.slice(2)}`);
+      globals.set(arg, requireValue(rawArgs, index++, arg));
     } else {
+      const command = args[0];
       args.push(arg);
-      if (args.length > 1 && SUBCOMMAND_VALUE_OPTIONS.has(arg) && index + 1 < rawArgs.length) args.push(rawArgs[++index]);
+      if (command === undefined) continue;
+      const fields = CLI_OPERATIONS.find(cli => cli.names.includes(command))?.fields;
+      const field = cliOption(fields, arg);
+      if (field !== undefined && field.kind !== 'boolean') args.push(requireValue(rawArgs, index++, arg, fields));
+      // These adapters own their value diagnostics (notably inbox's limit recovery).
+      else if (UTILITY_VALUE_OPTIONS.get(command)?.includes(arg) && index + 1 < rawArgs.length) args.push(rawArgs[++index]);
     }
   }
-  const command = args[0];
-  if (name !== undefined) validateName(name);
-  // Stream requires a location only after selecting NDJSON mode.
-  if (command !== 'stream' && LOCATION_REQUIRED_COMMANDS.has(command) && requestedPath === undefined) fail(missingLocation(command));
-  return { squarePath: requestedPath, name, owner, args };
+  if (help !== undefined) return { args: help };
+  const command = args[0], squarePath = globals.get('--location'), requestedName = globals.get('--as');
+  const name = requestedName === undefined ? undefined : stripLeadingAt(requestedName);
+  if (name !== undefined && command !== 'help') validateName(name);
+  if ((command === 'doctor' || command === 'migrate') && squarePath === undefined) fail(missingLocation(command));
+  return { squarePath, name, owner: globals.get('--owner'), args };
 }
 
 export function defaultContext(command: string, squarePath?: string, name?: string): CommandContext {

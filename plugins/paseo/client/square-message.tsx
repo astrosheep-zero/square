@@ -483,6 +483,7 @@ function HollowMarkdownCard({
   status,
   runningLabel,
   error,
+  output,
   trailingMeta,
   byline,
   body,
@@ -499,6 +500,7 @@ function HollowMarkdownCard({
   status: "running" | "ok" | "error";
   runningLabel: string;
   error?: string;
+  output?: string;
   trailingMeta?: ReactNode;
   byline?: ReactNode;
   body: string;
@@ -562,9 +564,9 @@ function HollowMarkdownCard({
         platform={platform}
       />
 
-      {status === "error" && error !== undefined && (
-        <Text selectable numberOfLines={expanded ? undefined : 2} style={{ ...type.sm, color: errorColor, marginTop: 4 }}>
-          {error}
+      {(output ?? error) !== undefined && (
+        <Text selectable style={{ ...type.sm, color: status === "error" ? errorColor : palette.faint, marginTop: 4 }}>
+          {output ?? error}
         </Text>
       )}
 
@@ -633,10 +635,12 @@ function OutgoingSquareCard({
   timestamp?: Date;
 }) {
   const roomName = shortOrigin(outgoing.location);
-  const handle = outgoing.as ? formatHandle(outgoing.as) : undefined;
+  const handle = outgoing.author ?? (outgoing.as ? formatHandle(outgoing.as) : undefined);
   const mentionsLabel = outgoingActivityLabel(outgoing) || undefined;
+  const reference = outgoing.reply ? `↩ ${outgoing.reply}` : outgoing.ref;
   const sentTime = timestamp ? timeLabel(timestamp.getTime(), Date.now(), compact) : undefined;
-  const showByline = handle !== undefined || mentionsLabel !== undefined || outgoing.reply !== undefined;
+  const showByline = handle !== undefined || mentionsLabel !== undefined || reference !== undefined;
+  const body = outgoing.body?.trim() ? outgoing.body : "(structured activity)";
 
   return (
     <HollowMarkdownCard
@@ -644,6 +648,7 @@ function OutgoingSquareCard({
       status={outgoing.status}
       runningLabel="SENDING"
       error={outgoing.error}
+      output={outgoing.output ?? outgoing.notice}
       trailingMeta={
         sentTime !== undefined ? (
           <Text style={{ ...type.sm, color: palette.faint, fontVariant: ["tabular-nums"], flexShrink: 0 }}>
@@ -659,13 +664,13 @@ function OutgoingSquareCard({
             author={handle}
             reach={mentionsLabel}
             reachColor={palette.action}
-            reference={outgoing.reply ? `↩ ${outgoing.reply}` : undefined}
-            onPressReference={outgoing.reply ? onJumpReply : undefined}
-            marginBottom={outgoing.body.length > 0 ? 4 : 0}
+            reference={reference}
+            onPressReference={outgoing.reply ? onJumpReply : onJump}
+            marginBottom={4}
           />
         ) : undefined
       }
-      body={outgoing.body}
+      body={body}
       actionSubject={`outgoing message to ${roomName}`}
       onJump={onJump}
       palette={palette}
@@ -702,6 +707,7 @@ function BuildSquareCard({
       status={build.status}
       runningLabel="BUILDING"
       error={build.error}
+      output={build.output}
       body={build.markdown.trim().length > 0 ? build.markdown : ""}
       actionSubject={`built square ${roomName}`}
       onJump={onJump}
@@ -733,21 +739,23 @@ function PerceiveSquareCard({
 }) {
   const chrome = useMemo(() => squareOutgoingChrome(theme), [theme]);
   const roomName = shortOrigin(perceive.location);
-  const canJump = isSquareOrigin(perceive.location);
+  const canJump = perceive.status === "ok" && perceive.output === undefined && isSquareOrigin(perceive.location);
   const onJump = canJump ? jump(perceive.location) : undefined;
   const meta = perceiveMetaLabel(perceive);
   const errorColor = readableColor(theme.colors.statusDanger, {
     surface0: palette.theme.colors.surface1,
     foreground: palette.theme.colors.foreground,
   }, 4.5);
-  const diagnostic = perceive.status === "error" ? (perceive.error ?? "Perceive failed") : perceive.stopNotice;
+  const diagnostic = perceive.status === "error" ? (perceive.error ?? "Perceive failed")
+    : perceive.output ?? ([perceive.stopNotice, perceive.rows.length > 0 ? perceive.summary : undefined]
+      .filter(Boolean).join("\n") || undefined);
 
   if (perceive.rows.length > 0 || diagnostic !== undefined) {
     const rows: ActivityCardRow[] = perceive.rows.map(row => ({
       body: row.body,
       author: row.author,
       label: row.label,
-      direct: false,
+      direct: row.direct,
       reference: row.ref,
       onPressReference: row.ref && canJump ? jump(perceive.location, row.ref) : undefined,
       time: row.time,
@@ -766,7 +774,7 @@ function PerceiveSquareCard({
         subtitle={subtitle}
         stamp="watching"
         headerTag={perceive.status === "error" ? <StatusTag label="FAILED" tint={errorColor} theme={theme} type={type} /> : undefined}
-        headerMeta={rows.length > 0 ? headerMeta : undefined}
+        headerMeta={headerMeta}
         notice={diagnostic ? { text: diagnostic, color: perceive.status === "error" ? errorColor : palette.warm } : undefined}
         onJump={canJump ? jump(perceive.location, rows.length === 1 ? rows[0]?.reference : undefined) : undefined}
         palette={palette}
@@ -780,7 +788,8 @@ function PerceiveSquareCard({
   const running = perceive.status === "running";
   const quietSubtitle = running
     ? (meta || "listening")
-    : [perceive.summary ?? "nothing new", perceive.as ? `for ${formatHandle(perceive.as)}` : undefined].filter(Boolean).join(" ");
+    : perceive.summary === undefined ? meta
+      : [perceive.summary, perceive.as ? `for ${formatHandle(perceive.as)}` : undefined].filter(Boolean).join(" ");
 
   return (
     <View
@@ -803,8 +812,10 @@ function PerceiveSquareCard({
         right={(
           <>
             {running && <StatusTag label="LISTENING" tint={palette.warm} theme={theme} type={type} />}
-            {!running && perceive.quietLabel !== undefined && (
-              <Text style={{ ...type.monoSm, color: palette.faint, flexShrink: 0 }}>{perceive.quietLabel}</Text>
+            {!running && (perceive.quietLabel !== undefined || perceive.remaining !== undefined) && (
+              <Text style={{ ...type.monoSm, color: palette.faint, flexShrink: 0 }}>
+                {[perceive.quietLabel, perceive.remaining ? `+${perceive.remaining}` : undefined].filter(Boolean).join(" · ")}
+              </Text>
             )}
           </>
         )}
@@ -830,8 +841,8 @@ export function SquareMessage({ agentId, item, theme, layout, timestamp, openSqu
     return (
       <OutgoingSquareCard
         outgoing={outgoing}
-        onJump={isSquareOrigin(outgoing.location) ? jump(outgoing.location, outgoing.ref) : undefined}
-        onJumpReply={outgoing.reply && isSquareOrigin(outgoing.location) ? jump(outgoing.location, outgoing.reply) : undefined}
+        onJump={outgoing.ref && isSquareOrigin(outgoing.location) ? jump(outgoing.location, outgoing.ref) : undefined}
+        onJumpReply={outgoing.ref && outgoing.reply && isSquareOrigin(outgoing.location) ? jump(outgoing.location, outgoing.reply) : undefined}
         palette={palette}
         theme={theme}
         type={type}

@@ -4,9 +4,10 @@ import { style } from '../surfaces/tty-style.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { isSquareError, type SquareError } from '../core/model.js';
+import { isSquareError, SquareError } from '../core/model.js';
 import type { Square } from '../api/square-api.js';
 import type { ActivityId, OperationError, OperationControl, ExpressOptions, Owner } from '../api/types.js';
+import { expressMetadata } from '../core/operation-inputs.js';
 import { formatRefusal, withPathOutput } from '../surfaces/presentation.js';
 import { isExpressGate, renderExpression, renderFailureLines } from '../surfaces/operation-presentation.js';
 import { selectAgentSeat, type ExpressFromCli } from '../surfaces/operations.js';
@@ -33,13 +34,11 @@ function saveActivityDraft(squarePath: string, name: string, body: string, opene
   }
 }
 
-export const expressFromCli: ExpressFromCli = async (open, { location, as, body, metadata, reply, ...options }, identity, invalidReply) =>
-  executeExpression(open, location!, as, body === '-' ? await readStdin() : body, {
-    ...options, reply: reply as ActivityId | undefined, metadata: metadata === undefined ? undefined : JSON.parse(metadata),
-  }, () => identity().owner, invalidReply);
+export const expressFromCli: ExpressFromCli = async (open, { location, as, body, ...options }, identity, invalidReply) =>
+  executeExpression(open, location!, as, body === '-' ? await readStdin() : body, options, () => identity().owner, invalidReply);
 
 /** Terminal IO and drafts only; Participant owns every attempt and wait. */
-export async function executeExpression(open: (control?: OperationControl) => Promise<Square>, squarePath: string, requestedName: string | undefined, rawInput: string | undefined, opts: ExpressOptions, resolveOwner: () => Owner | undefined, invalidReply?: SquareError): Promise<string> {
+export async function executeExpression(open: (control?: OperationControl) => Promise<Square>, squarePath: string, requestedName: string | undefined, rawInput: string | undefined, opts: Omit<ExpressOptions, 'metadata'> & { metadata?: unknown }, resolveOwner: () => Owner | undefined, invalidReply?: SquareError): Promise<string> {
   let square: Square | undefined;
   let attempted = false;
   let announcedWait: 'throttled' | undefined;
@@ -54,8 +53,10 @@ export async function executeExpression(open: (control?: OperationControl) => Pr
     square = await open({ signal: controller.signal });
     const participant = await selectAgentSeat(square, owner, requestedName);
     name = participant.name;
+    const metadata = expressMetadata.safeParse(opts.metadata);
+    if (!metadata.success) throw new SquareError('invalid_args', `--metadata ${metadata.error.issues[0].message}`);
     attempted = true;
-    const outcome = await participant.express(rawInput?.replace(/\r\n/g, '\n').trim(), opts, {
+    const outcome = await participant.express(rawInput?.replace(/\r\n/g, '\n').trim(), { ...opts, metadata: metadata.data }, {
       signal: controller.signal,
       onProgress(progress) {
         if (progress.kind !== 'waiting' || announcedWait === progress.reason) return;

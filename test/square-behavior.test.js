@@ -10,6 +10,8 @@ import { readSquareSnapshot } from '../dist/artifact/artifact.js';
 import { readCursor } from '../dist/core/runtime.js';
 import { SquareError } from '../dist/index.js';
 import { Square } from '../dist/api/square-api.js';
+import { renderHistoryResult } from '../dist/surfaces/history-presentation.js';
+import { renderPerceiveTool } from '../dist/surfaces/perceive-presentation.js';
 
 function tempSquarePath() {
   return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'square-behavior-')), 'SQUARE.square');
@@ -200,7 +202,7 @@ test('a listener receives a bare say through perceive without presence obligatio
   const square = Square.inMemory({ markdown: 'context', clock: tickingClock().tick });
   const alice = (await square.join('Alice', { owner: squareBody })).participant;
   const bob = (await square.join('Bob', { owner: squareBody })).participant;
-  await bob.attention({ target: 'Alice', state: 'listen' });
+  await bob.listen({ target: 'Alice' });
   const expressed = await alice.express('bare attention', { force: true });
   const perceived = await bob.perceive();
   assert.deepEqual(perceived.activities.map((activity) => activity.id), [expressed.activity.id]);
@@ -318,7 +320,10 @@ test('historical Format13 bell keeps its archive bytes and original pending audi
   const id = 'act/4';
   const expected = { id, at: 123456789, kind: 'say', actor: 'Alice', body: 'Historical **bell**.\n@Bob remains literal.\n', mentions: [], reach: 'bell' };
   const archive = () => square.history({ ids: [id] });
-  assert.deepEqual((await archive()).activities, [expected]);
+  const history = await archive();
+  const bellHeader = /^● @Alice · bell · act\/4 · /m;
+  assert.deepEqual(history.activities, [expected]);
+  assert.match(renderHistoryResult(file, history), bellHeader);
 
   const bob = await square.participant('Bob', { owner: 'archive:bob' });
   const dee = await square.participant('Dee', { owner: 'archive:dee' });
@@ -327,7 +332,12 @@ test('historical Format13 bell keeps its archive bytes and original pending audi
   assert.deepEqual((await bob.pending()).activities, [directed]);
   assert.deepEqual((await bob.perceive({ mention: true, from: ['Cara'] })).activities, []);
   assert.deepEqual((await cara.perceive({ mention: true })).activities, []);
-  assert.deepEqual((await bob.perceive({ mention: true, from: ['Alice'] })).activities, [directed]);
+  const options = { mention: true, from: ['Alice'] };
+  const heard = await bob.perceive(options);
+  assert.deepEqual(heard.activities, [directed]);
+  const { text, card } = renderPerceiveTool(heard, options);
+  assert.match(text, bellHeader);
+  assert.deepEqual(card.rows.map(row => [row.ref, row.label, row.direct]), [[id, 'bell', true]]);
   assert.deepEqual((await dee.perceive({ ids: [id] })).activities, [directed]);
   assert.deepEqual((await bob.pending()).activities, []);
   assert.deepEqual((await archive()).activities, [expected]);

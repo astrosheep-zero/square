@@ -9,7 +9,7 @@ import type { PluginSubscriptionContext } from "@getpaseo/plugin/server";
 import { formatHandle, shortOrigin } from "../shared/card-format.ts";
 import {
   squareActivitySchema,
-  type squaresHistoryRpc,
+  squaresHistoryRpc,
   type squaresLeaveRpc,
   type squaresListRpc,
   type squaresSendRpc,
@@ -131,17 +131,19 @@ export async function watchWorkspaceSquares(
   let firstDirtyAt: number | undefined;
   let previous: string | undefined;
 
+  function refresh() {
+    void publish().catch(error => {
+      if (!signal.aborted) console.error("Square list refresh failed:", error);
+    });
+  }
+
   function schedule() {
     if (signal.aborted) return;
     const now = performance.now();
     firstDirtyAt ??= now;
     if (scanning) return;
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      void publish().catch(error => {
-        if (!signal.aborted) console.error("Square list refresh failed:", error);
-      });
-    }, Math.min(debounceMs, Math.max(0, maxWaitMs - (now - firstDirtyAt))));
+    timer = setTimeout(refresh, Math.min(debounceMs, Math.max(0, maxWaitMs - (now - firstDirtyAt))));
   }
 
   function updateWatchers(plan: Map<string, DirectoryWatch>) {
@@ -196,7 +198,12 @@ export async function watchWorkspaceSquares(
     }
   }
 
+  // Filesystem hints can miss committed SQLite changes.
+  const reconciliation = setInterval(() => {
+    if (!scanning && firstDirtyAt === undefined) refresh();
+  }, 1_500).unref();
   signal.addEventListener("abort", () => {
+    clearInterval(reconciliation);
     clearTimeout(timer);
     for (const { watcher } of watchers.values()) watcher.close();
     watchers.clear();
@@ -213,12 +220,9 @@ export async function watchWorkspaceSquares(
 }
 
 function historyPage({ activities, totalMatches, continuation }: HistoryResult) {
-  return {
-    activities: activities.map(row => squareActivitySchema.parse(row)),
-    totalMatches,
-    hasMore: continuation !== undefined,
-    oldestId: activities[0]?.id,
-  };
+  return squaresHistoryRpc.output.parse({
+    activities, totalMatches, hasMore: continuation !== undefined, oldestId: activities[0]?.id,
+  });
 }
 
 function viewerError(error: unknown) {

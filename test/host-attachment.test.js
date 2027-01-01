@@ -26,7 +26,7 @@ test('ledger detach projects away while retaining audience and unread; attach re
   const { square, ledger, alice, bob } = await setup(t);
   const session = await ledger.session('test:bob');
   const question = await bob.express('question', { force: true });
-  await bob.attention({ target: 'Alice', state: 'listen' });
+  await bob.listen({ target: 'Alice' });
   assert.equal(await ledger.detach({ owner: 'test:bob', generation: session.generation }), true);
   const match = { fields: [{ path: ['job'], equals: 7 }] };
   assert.deepEqual(await bob.ack({ from: 'Worker', match, future: 'exact' }), { consumed: 0 });
@@ -63,7 +63,7 @@ test('ledger deletion is overlaid on reads and lands done only on the next mutat
 test('away observations do not override ignore and a reply still reaches its away author', async t => {
   const { square, ledger, alice, bob } = await setup(t);
   const question = await bob.express('question', { force: true });
-  await bob.attention({ target: 'Alice', state: 'ignore' });
+  await bob.ignore({ target: 'Alice' });
   const session = await ledger.session('test:bob');
   await ledger.detach({ owner: 'test:bob', generation: session.generation });
   const direct = await alice.express('@bob', { force: true });

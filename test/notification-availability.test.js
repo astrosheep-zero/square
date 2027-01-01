@@ -60,7 +60,7 @@ test('Keiyaku join explains wakes without a wait loop, and missing SDK does not 
 
   const landed = run(withName(square.location, 'Alice', ['--owner', 'test:alice', 'express', 'One original body', '--mention', 'Bob']), { env: cliEnv });
   assert.equal(landed.status, 0, landed.stderr);
-  const [, id] = landed.stdout.match(/walk over to @Bob — (act\/\d+)/);
+  const [, id] = landed.stdout.match(/→ @Bob · (act\/\d+) ·/);
   assert.match(landed.stdout, /⚠ Automatic notification attempt failed for @Bob\./);
   const first = bob('perceive', '--ids', id);
   assert.equal(first.status, 0, first.stderr);
@@ -79,8 +79,8 @@ test('only this landed mention or reply can report a problem, and a successful r
   const listening = (await square.join('Listening', identity('listening', 3))).participant;
   const ignoring = (await square.join('Ignoring', identity('ignoring', 4))).participant;
   const muted = (await square.join('Muted', identity('muted', 5))).participant;
-  await listening.attention({ target: 'Alice', state: 'listen' });
-  await ignoring.attention({ target: 'Alice', state: 'ignore' });
+  await listening.listen({ target: 'Alice' });
+  await ignoring.ignore({ target: 'Alice' });
   await muted.mute({ duration: '30m' });
   const heard = [];
   const fallback = await httpRoute(t, (message, res) => { heard.push(message.key); res.writeHead(204).end(); });
@@ -196,7 +196,7 @@ test('a listen card cannot batch a later mention past its higher-priority Keiyak
   const { square, ledger, alice, identity, cliEnv } = await fixture(t);
   const bobId = identity('bob', 1);
   const bob = (await square.join('Bob', bobId)).participant;
-  await bob.attention({ target: 'Alice', state: 'listen' });
+  await bob.listen({ target: 'Alice' });
   const { generation } = await ledger.session(bobId.owner);
   assert.equal(await ledger.updateRoutes({ owner: bobId.owner, generation,
     routes: [bobId.wakeAddress, { kind: 'paseo', address: { agentId: 'agent' } }],

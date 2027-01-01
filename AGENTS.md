@@ -29,8 +29,8 @@ Boundaries should be light and useful:
   speaker is told the author is not here.
   A listener may also turn an ear toward a named sender; that standing relation makes the sender's
   future activity fully perceptible to the listener and uses the same delivery machinery as other
-  directed attention. `listen`, `ignore`, and `unlisten` replace the relation; `unlisten` returns it to
-  neutral, clearing either listen or ignore so direct mentions and replies can reach the listener.
+  directed attention. `listen`, `ignore`, and `unlisten` each take one target; `unlisten` clears
+  either listen or ignore so only direct mentions and replies from that participant can reach the listener.
   A listener loses every outgoing listen when leaving the square. Audience is fixed when each activity lands; later attention changes never
   rewrite history.
   A bare activity remains valid and lands even when nobody is listening. The core library and CLI never

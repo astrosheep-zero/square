@@ -19,6 +19,14 @@ function clipNotificationItems(items: readonly (PresentationItem | { text: strin
     (entry, body) => "text" in entry ? { text: body } : { ...entry, body });
 }
 
+function clipToolOutput<T extends { output?: string; notice?: string }>(card: T): T {
+  return {
+    ...card,
+    ...(card.output === undefined ? {} : { output: outputPreview(card.output) }),
+    ...(card.notice === undefined ? {} : { notice: outputPreview(card.notice) }),
+  };
+}
+
 export const transformUserNotification: PluginTimelineTransformerContribution<"user_message">["transform"] = ({ item }) => {
   if (typeof item.text !== "string") return;
   const items = parseExternalNotificationEnvelope(item.text);
@@ -32,13 +40,14 @@ export const transformSquareMessage: PluginTimelineTransformerContribution<"tool
   if (tool) {
     let data: SquareMessageData;
     if (tool.kind === "outgoing") {
-      data = { outgoing: { ...tool.outgoing, body: outputPreview(tool.outgoing.body) } };
+      const { body, ...outgoing } = clipToolOutput(tool.outgoing);
+      data = { outgoing: { ...outgoing, ...(body === undefined ? {} : { body: outputPreview(body) }) } };
     } else if (tool.kind === "build") {
-      data = { build: { ...tool.build, markdown: outputPreview(tool.build.markdown) } };
+      data = { build: { ...clipToolOutput(tool.build), markdown: outputPreview(tool.build.markdown) } };
     } else {
       data = {
         perceive: {
-          ...tool.perceive,
+          ...clipToolOutput(tool.perceive),
           rows: clipBatch(tool.perceive.rows, row => row.body, (row, body) => ({ ...row, body })),
         },
       };

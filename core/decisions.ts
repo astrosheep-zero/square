@@ -60,7 +60,7 @@ function requireStanding(current: ParticipantFact): void {
   if (!current.joined) throw new SquareError('not_joined', `${participantIdentity(current.name)} has not joined this square`);
 }
 export type ActDecision =
-  | { type: 'sent'; act: TimedAct<'say'>; replyTo?: string; replyAuthorNotHere?: string; unmatchedMentions?: readonly string[] }
+  | { type: 'sent'; act: TimedAct<'say'>; unmatchedMentions?: readonly string[] }
   | { type: 'duplicate'; existing: Extract<StoredAct, { kind: 'say' }> }
   | { type: 'blocked'; activitySummaries: UnreadActivitySummary[] }
   | { type: 'throttled'; delayMs: number };
@@ -158,7 +158,6 @@ export function decideAct(facts: SquareRead, input: { name: string; body?: strin
     const label = Number.isSafeInteger(reply) && reply >= 0 ? formatActivityId(reply) : String(reply);
     throw activityRefusal('invalid_args', `Unknown reply activity: ${label}`, { reason: 'invalid_reply', activityId: label, activityExists: false });
   }
-  const replyAuthor = reply === undefined ? undefined : facts.activity(reply)?.actor;
   // Preserve admission priority after metadata validation.
   if (current.done) throw activityRefusal('already_done', `${name} is already done`);
   if (!current.joined) throw activityRefusal('not_joined', `${name} has not joined this square`);
@@ -184,9 +183,7 @@ export function decideAct(facts: SquareRead, input: { name: string; body?: strin
   }
   return { type: 'sent', act: { kind: 'say', actor: name, at: now, ...(body === undefined ? {} : { body }), ...(metadata === undefined ? {} : { metadata }), mentions: mentionNames,
     ...(reply === undefined ? {} : { reply }) },
-    ...(unmatchedMentions.length === 0 ? {} : { unmatchedMentions }),
-    ...(replyAuthor === undefined || sameName(replyAuthor, name) ? {}
-      : facts.participant(replyAuthor)?.joined ? { replyTo: replyAuthor } : { replyAuthorNotHere: replyAuthor }) };
+    ...(unmatchedMentions.length === 0 ? {} : { unmatchedMentions }) };
 }
 
 export function coreDone(facts: SquareRead, name: string, now: number): TimedAct<'done'> {
@@ -194,7 +191,8 @@ export function coreDone(facts: SquareRead, name: string, now: number): TimedAct
   requireStanding(current);
   return { kind: 'done', actor: current.name, at: now };
 }
-export function attentionChange(facts: SquareRead, kind: 'listen' | 'ignore' | 'unlisten', actor: string, target: string, now: number): TimedAct<'listen' | 'ignore' | 'unlisten'> | undefined {
+export type AttentionVerb = 'listen' | 'ignore' | 'unlisten';
+export function attentionChange(facts: SquareRead, kind: AttentionVerb, actor: string, target: string, now: number): TimedAct<'listen' | 'ignore' | 'unlisten'> | undefined {
   const current = resolveStanding(facts, actor);
   validateName(target);
   requireStanding(current);

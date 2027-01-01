@@ -9,6 +9,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Square, discover } from '../dist/api/square-api.js';
 import { Square as ApplicationSquare } from '../dist/app/square.js';
 import { createSquareMcpServer } from '../dist/surfaces/mcp.js';
+import { renderPerceiveTool } from '../dist/surfaces/perceive-presentation.js';
 import { run, testEnv, withName, withPath } from './square-cli-helpers.js';
 
 process.env.NO_COLOR = '1';
@@ -51,7 +52,7 @@ test('history prints one CLI page through MCP text-only transport', async (t) =>
     const rei = await square.participant('rei', { owner: body });
     await rei.express('first words @bob', { force: true });
     await rei.express('*waves*', { force: true });
-    await (await square.participant('bob', { owner: body })).attention({ target: 'rei', state: 'listen' });
+    await (await square.participant('bob', { owner: body })).listen({ target: 'rei' });
   });
   const cli = run(withPath(squarePath, ['history']), { env: envFor(squarePath) });
   assert.equal(cli.status, 0, cli.stderr);
@@ -74,9 +75,7 @@ test('every participant command reaches its MCP operation and shares its validat
     ['express', ['express', 'hello'], { body: 'hello' }],
     ['perceive', ['perceive'], {}],
     ['history', ['history'], {}],
-    ['attention', ['listen', 'Bob'], { state: 'listen', target: 'Bob' }],
-    ['attention', ['unlisten', 'Bob'], { state: 'neutral', target: 'Bob' }],
-    ['attention', ['ignore', 'Bob'], { state: 'ignore', target: 'Bob' }],
+    ...['listen', 'ignore', 'unlisten'].map(verb => [verb, [verb, 'Bob'], { target: 'Bob' }]),
     ['status', ['status'], {}],
     ['mute', ['mute', '1m'], { duration: '1m' }],
     ['mute', ['mute', 'off'], { duration: 'off' }],
@@ -95,7 +94,7 @@ test('every participant command reaches its MCP operation and shares its validat
     ['list', ['ls', '--after', toolSquare], { after: toolSquare, location: null }],
     ['perceive', alice(['perceive', '--replace']), { as: 'Alice', replace: true }],
     ['history', withPath(cliSquare, ['history', '--after', 'sideways']), { after: 'sideways' }],
-    ['attention', alice(['listen', 'aLICE']), { as: 'Alice', state: 'listen', target: 'aLICE' }],
+    ...['listen', 'ignore', 'unlisten'].map(verb => [verb, alice([verb, 'aLICE']), { as: 'Alice', target: 'aLICE' }]),
     ['status', withName(cliSquare, 'bad/', ['status']), { as: 'bad/' }],
     ['mute', alice(['mute', '0m']), { as: 'Alice', duration: '0m' }],
     ['done', withName(cliSquare, '', ['done']), { as: '' }],
@@ -109,6 +108,30 @@ test('every participant command reaches its MCP operation and shares its validat
     if (name === 'list') await assert.rejects(discover({ cwd: path.dirname(toolSquare) }, { after: args.after }),
       { code: 'invalid_args', message: 'after must be a relative path' });
   }
+});
+
+test('MCP express lands metadata without requiring a body and rejects non-objects', async t => {
+  const squarePath = await buildSquare(t);
+  await seed(squarePath, (square, owner) => square.join('Bob', { owner }));
+  const call = await openMcp(t, squarePath);
+  for (const metadata of [null, 7, []]) {
+    const refused = await call('express', { metadata });
+    assert.equal(refused.isError, true);
+    assert.match(refused.content[0].text, /metadata must be a non-null JSON object/);
+  }
+  assert.equal((await call('express')).content[0].text, '✕ body is required');
+  const malformed = await call('express', { reply: 'not-an-id' });
+  assert.equal(malformed.isError, true);
+  assert.match(malformed.content[0].text, /body is required/);
+  assert.match(malformed.content[0].text, /reply must be an activity id/);
+  const metadata = JSON.parse('{"__proto__":{"keep":"this"},"tag":[false,null]}');
+  const sent = await call('express', { metadata });
+  assert.equal(sent.isError, undefined, sent.content[0].text);
+  assert.ok(sent.content[0].text.includes(`● @Bob · ${sent.structuredContent.ref} ·`));
+  await seed(squarePath, async square => {
+    const { activities } = await square.history();
+    assert.deepEqual(activities.filter(a => a.kind === 'say').map(a => [a.body, a.metadata]), [[undefined, metadata]]);
+  });
 });
 
 test('join and perceive keep their receipts when the surface status read fails', async (t) => {
@@ -147,6 +170,84 @@ test('missing seats point to join, but unknown history filters point to status',
   }
 });
 
+test('MCP perceive cards separate directed and listened receipts from explicit history', async t => {
+  const squarePath = await buildSquare(t);
+  const call = await openMcp(t, squarePath);
+  for (const as of ['Alice', 'Bob']) await call('join', { as });
+  const speech = { as: 'Alice', body: 'direct\n\n  second line', mentions: ['Bob'] };
+  const sent = await call('express', speech);
+  assert.equal(sent.isError, undefined, sent.content[0].text);
+  const { ref } = sent.structuredContent;
+  assert.deepEqual(sent.structuredContent, { ref, author: '@Alice', label: '→ @Bob' });
+  const duplicate = await call('express', speech);
+  assert.deepEqual(duplicate.structuredContent, { ref, author: '@Alice', label: '→ @Bob', notice: '○ already landed · not sent again' });
+  assert.match(duplicate.content[0].text, /already landed/);
+
+  await call('join', { as: 'Faye' });
+  const messyReply = await call('express', {
+    as: 'Bob', body: 'answering with extras', reply: ref, mentions: ['Bob', 'Alice', 'Faye', 'Faye', 'ghost'], force: true,
+  });
+  assert.equal(messyReply.isError, undefined, messyReply.content[0].text);
+  assert.deepEqual(messyReply.structuredContent, {
+    ref: messyReply.structuredContent.ref,
+    author: '@Bob',
+    label: `↩ @Alice ${ref} → @Faye`,
+    notice: '⚠ @ghost is not in this square.',
+  });
+
+  const archivedBody = `from history\n${'x'.repeat(120)} FULL TAIL`;
+  const archived = await call('express', { as: 'Alice', body: archivedBody, reply: ref });
+  await call('listen', { as: 'Bob', target: 'Alice' });
+  const listened = await call('express', { as: 'Alice', body: 'listened words' });
+  const first = await call('perceive', { as: 'Bob', limit: 1 });
+  assert.equal(first.isError, undefined, first.content[0].text);
+  assert.deepEqual(first.structuredContent, {
+    rows: [{ author: '@Alice', ref, time: 'just now', body: speech.body, direct: true, label: '→ @Bob' }], remaining: 1,
+  });
+  assert.match(first.content[0].text, /1 matching activity remains/);
+  const report = await call('perceive', { as: 'Bob' });
+  assert.deepEqual(report.structuredContent.rows.map(row => [row.ref, row.body, row.direct]), [
+    [listened.structuredContent.ref, 'listened words', false],
+  ]);
+  assert.doesNotMatch(report.content[0].text, /FULL TAIL/);
+  assert.equal(report.structuredContent.remaining, undefined);
+  assert.deepEqual((await call('perceive', { as: 'Bob' })).structuredContent, { rows: [], summary: 'nothing new' });
+
+  const ids = [archived.structuredContent.ref];
+  const fromHistory = await call('perceive', { as: 'Bob', ids });
+  assert.deepEqual(fromHistory.structuredContent, {
+    rows: [{ author: '@Alice', ref: ids[0], time: 'just now', body: archivedBody, direct: false, label: `↩ ${ref}` }],
+    stopNotice: `${ids[0]} was not addressed to you (shown from history; nothing consumed)`,
+  });
+  assert.match(fromHistory.content[0].text, /FULL TAIL/);
+  assert.deepEqual((await call('perceive', { as: 'Bob', ids })).structuredContent, fromHistory.structuredContent);
+});
+
+test('perceive card and text share one bounded ambient preview and settled stop facts', () => {
+  const activity = { id: 'act/2', kind: 'say', actor: 'Alice', at,
+    body: `first\n${'🟠'.repeat(120)} PRIVATE TAIL`, mentions: ['Bob'], perception: 'presence', via: 'mention' };
+  const state = { location: 'test.square', participant: 'Cora', now: at, standingCount: 3, remaining: 0 };
+  const ambient = renderPerceiveTool({ ...state, reason: 'drained', activities: [activity] }, { mention: true });
+  const body = `first ${'🟠'.repeat(94)}…`;
+  assert.deepEqual(ambient.card, { rows: [{ author: '@Alice', ref: activity.id, time: 'just now', body, direct: false, label: '→ @Bob' }] });
+  assert.ok(ambient.text.endsWith(`● @Alice → @Bob · act/2 · just now\n  ${body}\n`));
+  assert.doesNotMatch(JSON.stringify(ambient), /PRIVATE TAIL/);
+
+  for (const [reason, text, facts] of [
+    ['drained', 'nothing new', { summary: 'nothing new' }],
+    ['quorum', 'everyone else has left', { summary: 'everyone else has left' }],
+    ['idle', '2m of quiet', { summary: 'nothing new', quietLabel: 'quiet 2m' }],
+    ['already-active', 'you are already perceiving', { stopNotice: /^you are already perceiving\n/ }],
+    ['replaced', 'a newer perceive took over', { stopNotice: 'a newer perceive took over' }],
+  ]) {
+    const rendered = renderPerceiveTool({ ...state, reason, activities: [] }, { wait: '2m' });
+    assert.ok(rendered.text.includes(text), rendered.text);
+    const { stopNotice } = facts;
+    if (stopNotice instanceof RegExp) assert.match(rendered.card.stopNotice, stopNotice);
+    else assert.deepEqual(rendered.card, { rows: [], ...facts });
+  }
+});
+
 test('behind names unread activity and previews the latest message without consuming it', async t => {
   const squarePath = await buildSquare(t);
   const preview = '🟠'.repeat(400);
@@ -160,6 +261,7 @@ test('behind names unread activity and previews the latest message without consu
   const call = await openMcp(t, squarePath, at + 7_200_000);
   const result = await call('express', { as: 'Bob', body: 'still unsent' });
   assert.equal(result.isError, true);
+  assert.equal(Object.hasOwn(result, 'structuredContent'), false);
   assert.equal(result.content[0].text, [
     '✕ your words stay unsent — someone spoke while you were away',
     `  · @Alice spoke (2 messages, latest ${latestId}) — 2h ago · "${preview}… (+4 chars)"`,
@@ -202,19 +304,22 @@ test('copied handles resolve on both surfaces and ambient previews follow receip
     },
   ];
   for (const [index, invoke] of flows.entries()) {
-    const runStep = async (name, argv, params, as, cliName = name) => {
-      const result = await invoke(index === 0 ? cliName : name, index === 0 ? argv : params, as);
+    const runStep = async (name, argv, params, as) => {
+      const result = await invoke(name, index === 0 ? argv : params, as);
       assert.equal(result.error, false, result.text);
       return result.text;
     };
     for (const as of ['@lead', '@Bob']) await runStep('join', [], {}, as);
     const express = await runStep('express', ['--mention', '@Bob', body], { mentions: ['@Bob'], body }, '@lead');
-    assert.match(express, /act\/2/);
+    assert.match(express, /● @lead → @Bob · act\/2 ·/);
     const joined = await runStep('join', [], {}, '@newcomer');
     const ambient = await runStep('status', [], {}, '@newcomer');
-    const preview = `talked to @Bob · first ${'x'.repeat(94)}…`;
-    assert.ok(joined.includes(preview), joined);
-    assert.ok(ambient.includes(preview), ambient);
+    const preview = `first ${'x'.repeat(94)}…`;
+    for (const text of [joined, ambient]) {
+      assert.match(text, /● @lead → @Bob · act\/2 ·/);
+      assert.ok(text.includes(preview), text);
+      assert.doesNotMatch(text, /full tail/);
+    }
     assert.match(ambient, /use history for act\/2 to read the full body/);
     const directed = await runStep('status', [], {}, '@Bob');
     assert.ok(directed.includes('x'.repeat(194)), directed);
@@ -223,8 +328,8 @@ test('copied handles resolve on both surfaces and ambient previews follow receip
     assert.match(history, /full tail/);
     const perceived = await runStep('perceive', ['--from', '@lead'], { from: ['@lead'] }, '@Bob');
     assert.match(perceived, /full tail/);
-    const attention = await runStep('attention', ['@lead'], { state: 'listen', target: '@lead' }, '@Bob', 'listen');
-    assert.match(attention, /@lead/);
+    const listened = await runStep('listen', ['@lead'], { target: '@lead' }, '@Bob');
+    assert.match(listened, /turns an ear toward @lead/);
     const invalid = await invoke('history', index === 0 ? ['--from', '@@lead'] : { from: ['@@lead'] });
     assert.equal(invalid.error, true, invalid.text);
     assert.match(invalid.text, /Invalid name/);
@@ -244,10 +349,12 @@ test('reply-only speech names the author in newcomer join and outsider status', 
   const call = await openMcp(t, squarePath);
   const joined = run(withName(squarePath, 'newcomer', ['join']), { env: envFor(squarePath) });
   assert.equal(joined.status, 0, joined.stderr);
-  assert.match(joined.stdout, /talked to @Bob · reply only on two lines/);
+  assert.ok(joined.stdout.includes(`● @Alice ↩ @Bob ${originalId} ·`));
+  assert.match(joined.stdout, /\n  reply only on two lines/);
   const status = await call('status', { as: 'newcomer' });
   assert.equal(status.isError, undefined, status.content[0].text);
-  assert.match(status.content[0].text, /talked to @Bob · reply only on two lines/);
+  assert.ok(status.content[0].text.includes(`● @Alice ↩ @Bob ${originalId} ·`));
+  assert.match(status.content[0].text, /\n    reply only on two lines/);
 
   await seed(squarePath, async (square, owner) => {
     const alice = await square.participant('Alice', { owner });
@@ -259,7 +366,7 @@ test('reply-only speech names the author in newcomer join and outsider status', 
     assert.deepEqual(archived, activity);
   });
   const again = await call('status', { as: 'newcomer' });
-  assert.match(again.content[0].text, /talked to @Bob · reply with mention/);
+  assert.ok(again.content[0].text.includes(`● @Alice ↩ @Bob ${originalId} ·`));
 });
 
 test('history gives the exact direction and cursor for a filtered page on MCP and CLI', async (t) => {

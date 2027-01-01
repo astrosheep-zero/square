@@ -1,4 +1,4 @@
-import { renderWatchAlreadyActive, renderWatchStatus } from '../dist/surfaces/perceive-presentation.js';
+import { renderPerceiveTool } from '../dist/surfaces/perceive-presentation.js';
 import assert from 'node:assert/strict';
 import { perceiveHint, expressHint } from '../dist/core/hints.js';
 import { renderFailureLines } from '../dist/surfaces/operation-presentation.js';
@@ -11,12 +11,15 @@ import {
 
 test('public activity rendering keeps reply ids, multiline bodies, and presence', () => {
   const say = { id: 'act/9', kind: 'say', actor: 'Alice', body: 'first line\nsecond line', mentions: ['Bob'], reply: 'act/3', at: 0 };
-  const full = renderAmbientEventFacts(say, { now: 1000, mention: 'Bob', perception: 'full' }).text;
-  assert.match(full, /· act\/9.*replies to act\/3/);
-  assert.match(full, /first line\n  second line/);
+  const full = renderAmbientEventFacts(say, { now: 1000, perception: 'full' });
   const presence = renderAmbientEventFacts(say, { now: 1000, perception: 'presence' });
+  const header = '● @Alice ↩ act/3 → @Bob · act/9 · just now';
+  assert.equal(full.text, `${header}\n  first line\n  second line`);
+  assert.equal(presence.text, `${header}\n  first line second line`);
   assert.equal(presence.bodyClipped, false);
-  assert.match(presence.text, /\n  talked to @Bob · first line second line$/);
+  const bellReply = renderAmbientEventFacts({ ...say, mentions: [], reach: 'bell', replyTo: 'Bob' }, { now: 1000, perception: 'presence' });
+  assert.equal(bellReply.row.label, '↩ @Bob act/3 · bell');
+  assert.match(bellReply.text, /^● @Alice ↩ @Bob act\/3 · bell · act\/9 · /);
   assert.match(renderPresenceAnchor(['Alice', 'Bob']), /→ @Alice, @Bob heard up to here/);
 });
 
@@ -27,36 +30,37 @@ test('ambient presence clips compact Unicode text and identifies structured acti
   assert.equal(preview.bodyClipped, true);
   assert.equal(preview.text.split('\n')[1], `  ${'🟦'.repeat(100)}…`);
   const structured = ambient({ ...say, body: ' ', metadata: { signal: true }, mentions: ['Bob'] });
-  assert.match(structured.text, /\n  talked to @Bob · \(structured activity\)$/);
+  assert.equal(structured.text, '● @Alice → @Bob · act/9 · just now\n  (structured activity)');
   assert.equal(structured.bodyClipped, false);
 });
 
-test('ambient reply targets keep mention order and deduplicate participant names', () => {
-  const say = { id: 'act/9', kind: 'say', actor: 'Alice', body: 'a reply', mentions: ['Bob', 'Cara', 'BOB'], at: 0 };
-  const opts = { now: 0, perception: 'presence' };
-  const overlap = renderAmbientEventFacts(say, { ...opts, replyTo: 'bob' });
-  assert.match(overlap.text, /\n  talked to @Bob and @Cara · a reply$/);
-  const distinct = renderAmbientEventFacts({ ...say, replyTo: 'Dan' }, opts);
-  assert.match(distinct.text, /\n  talked to @Bob and @Cara and @Dan · a reply$/);
-  const self = renderAmbientEventFacts({ ...say, mentions: [], replyTo: 'ALICE' }, opts);
-  assert.match(self.text, /\n  a reply$/);
+test('addressing caps distinct mentions after excluding the speaker and reply author', () => {
+  const targets = Array.from({ length: 11 }, (_, i) => `peer-${i}`);
+  const say = { id: 'act/9', kind: 'say', actor: 'Alice', reply: 'act/3', replyTo: 'Bob', body: 'a reply',
+    mentions: ['ALICE', 'bob', targets[0].toUpperCase(), ...targets], at: 0 };
+  const event = renderAmbientEventFacts(say, { now: 120_000, perception: 'presence' });
+  const label = `↩ @Bob act/3 → @PEER-0 ${targets.slice(1, 10).map(name => `@${name}`).join(' ')} +1 others`;
+  assert.equal(event.row.label, label);
+  assert.equal(event.text, `● @Alice ${label} · act/9 · 2m ago\n  a reply`);
 });
 
+const emptyPerceive = { location: 'voice.square', participant: 'Alice', now: 300_000, standingCount: 2,
+  activities: [], remaining: 0, ownActivityCount: 0 };
+
 test('active perceive calls explain the existing lease and point to replacement', () => {
-  const output = renderWatchAlreadyActive({ name: 'codex-155777a843b6' });
+  const { text: output } = renderPerceiveTool({ ...emptyPerceive, participant: 'codex-155777a843b6', reason: 'already-active' });
   assert.match(output, /you are already perceiving/);
   assert.match(output, /active perceive is already running for @codex-155777a843b6/);
-  assert.match(output, /· use perceive with wait and replace to take over$/);
+  assert.match(output, /· use perceive with wait and replace to take over\n$/);
 });
 
 test('quiet graduates with the idle length', () => {
-  const idle = { name: 'Alice', status: 'idle', idleMs: 5 * 60_000 };
-  assert.equal(renderWatchStatus({ ...idle, showPerceiveHint: false }), '○ dust settles on the flagstones — 5m of quiet');
-  assert.match(renderWatchStatus(idle), /· perceive with wait to keep listening$/);
+  const idle = { ...emptyPerceive, reason: 'idle' };
+  assert.match(renderPerceiveTool(idle, { wait: '5m' }).text, /\n\n○ dust settles on the flagstones — 5m of quiet\n$/);
 });
 
 test('quorum points to done, but throttling reports the wait', () => {
-  assert.match(renderWatchStatus({ name: 'Alice', status: 'quorum' }), /· use done to step out$/);
+  assert.match(renderPerceiveTool({ ...emptyPerceive, reason: 'quorum' }).text, /· use done to step out\n$/);
   const throttled = renderFailureLines({ code: 'throttled', message: 'Alice is throttled', facts: { retryAfterMs: 60_000 } }).join('\n');
   assert.match(throttled, /✕ the square is packed — shoulder to shoulder/);
   assert.match(throttled, /· a lull opens in 1m/);

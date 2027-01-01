@@ -1,12 +1,12 @@
 import crypto from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { activityQueryFilter, type ActivityQuery } from '../core/activity-query.js';
-import { attentionChange, coreDone, coreListening, decideAct, resolveKnownName } from '../core/decisions.js';
+import { attentionChange, type AttentionVerb, coreDone, coreListening, decideAct, resolveKnownName } from '../core/decisions.js';
 import { validateMetadataMatch } from '../core/delivery-deferral.js';
 import {
   CROWD_MENTION_MIN, EXPRESS_LONG_BODY_CHARS, HINT_COOLDOWN_COUNT, HINT_COOLDOWN_MS, LISTEN_HINT, expressHint,
 } from '../core/hints.js';
-import { SquareError, isSquareError, nameKey, validateName, type Seat, type WatchOptions } from '../core/model.js';
+import { SquareError, isSquareError, nameKey, validateName, type Seat, type StoredAct, type WatchOptions } from '../core/model.js';
 import { checkControl, failure, type OperationControl } from '../core/neutral.js';
 import { decidePerceive, observePerceiveSelection, perceiveFilter, selectPerceivePage, type PerceiveReason, type PerceiveSelection } from '../core/perceive-decisions.js';
 import type { FutureAck, SquareRead } from '../core/ports.js';
@@ -14,9 +14,9 @@ import { WATCH_HEARTBEAT_MS, asSeatRef, inSquareCount, participantAuthority } fr
 import { formatActivityId, parseActivityId, PAGE_CAP, type ActivityId } from '../core/square-core.js';
 import { assertCurrentSeat } from '../core/square-domain.js';
 import { participantIdentity } from '../core/square-values.js';
-import { parseRequiredActivityId, toPerceivedActivity, toPublicActivity, type Activity, type PerceivedActivity } from '../core/observations.js';
+import { parseRequiredActivityId, resolveReplyAuthors, toPerceivedActivity, toPublicActivity, type Activity, type PerceivedActivity } from '../core/observations.js';
 import { muteDeadline, parseDurationMs } from '../core/time.js';
-import { parseOperation, type AttentionInput, type ExpressInput, type ExpressOptions, type MuteInput, type PerceiveOptions } from '../core/operation-inputs.js';
+import { parseOperation, type ListenerInput, type ExpressInput, type ExpressOptions, type MuteInput, type PerceiveOptions } from '../core/operation-inputs.js';
 import { DeliveryLedger } from '../ledger/delivery-ledger.js';
 import { seatMuteId, seatMutePrefix } from './square-notification-mute.js';
 import { flush, reconcile, type SquareResource } from './square-posting.js';
@@ -27,8 +27,7 @@ export interface ExpressResult {
   readonly activity: Activity;
   /** True when this express matched the participant's own recent identical activity within the duplicate window and did not land a second copy. */
   readonly deduplicated?: true;
-  /** The other participant whose activity this new reply answers, if standing at landing. */
-  readonly replyTo?: string;
+  readonly now: number;
   /** The replied-to author was not standing when the reply landed. */
   readonly replyAuthorNotHere?: string;
   /** Explicit mentions and body @name tokens with no standing match at landing; never stored on the activity. */
@@ -98,7 +97,9 @@ export interface Participant {
   readonly generation: string;
   express(body: string | undefined, options?: ExpressOptions, control?: OperationControl): Promise<ExpressResult>;
   express(input: ExpressInput, control?: OperationControl): Promise<ExpressResult>;
-  attention(input: AttentionInput, control?: OperationControl): Promise<ListenerChangeResult>;
+  listen(input: ListenerInput, control?: OperationControl): Promise<ListenerChangeResult>;
+  ignore(input: ListenerInput, control?: OperationControl): Promise<ListenerChangeResult>;
+  unlisten(input: ListenerInput, control?: OperationControl): Promise<ListenerChangeResult>;
   listening(control?: OperationControl): Promise<ListeningResult>;
   mute(input: MuteInput, control?: OperationControl): Promise<MuteResult>;
   perceive(options?: PerceiveOptions, control?: OperationControl): Promise<PerceiveResult>;
@@ -118,18 +119,18 @@ const CONTEXT_LIMIT = 5;
 const PREVIEW_CHARS = 400;
 
 /** A bounded, nonconsuming glimpse; seen rows beyond a cursor hole must not reappear. */
-export function expressionContext(facts: SquareRead, name: string): ExpressContext {
+export function expressionContext(facts: SquareRead, name: string, excludeIndex?: number): ExpressContext {
   const filter = { kinds: ['say'] as const, afterIndex: facts.participant(name)?.lastJoinIndex ?? -1, unseenOnly: true as const };
-  const page = facts.directed(name, filter, { edge: 'newest', limit: CONTEXT_LIMIT });
-  const activities = facts.activities(page.items.map(head => head.index)).filter(act => act.kind === 'say')
-    .sort((a, b) => a.index - b.index).map(act => {
-      const body = act.body ?? '(structured activity)';
-      // Keep the boundary between Unicode code points, including non-BMP characters.
-      const chars = Array.from(body.slice(0, PREVIEW_CHARS * 2));
-      const preview = chars.slice(0, PREVIEW_CHARS).join('');
-      return { id: formatActivityId(act.index), actor: act.actor, preview, truncated: preview.length < body.length };
-    });
-  return { activities, remaining: Math.max(0, facts.directedCount(name, filter) - activities.length) };
+  const page = facts.directed(name, filter, { edge: 'newest', limit: CONTEXT_LIMIT + (excludeIndex === undefined ? 0 : 1) });
+  const indexes = page.items.filter(head => head.index !== excludeIndex).slice(-CONTEXT_LIMIT).map(head => head.index);
+  const excluded = excludeIndex === undefined ? 0 : facts.directedCount(name, { ...filter, indexes: [excludeIndex] });
+  const activities = facts.activities(indexes).flatMap(act => {
+    if (act.kind !== 'say') return [];
+    const body = act.body ?? '(structured activity)';
+    const preview = [...body.slice(0, PREVIEW_CHARS * 2)].slice(0, PREVIEW_CHARS).join('');
+    return [{ id: formatActivityId(act.index), actor: act.actor, preview, truncated: preview.length < body.length }];
+  });
+  return { activities, remaining: facts.directedCount(name, filter) - excluded - activities.length };
 }
 
 function rejectUnsentActivity<T>(operation: () => T): T {
@@ -169,11 +170,10 @@ export class SeatedParticipant implements Participant {
               if (proposed.type === 'throttled') throw new SquareError('throttled', `${name} is throttled`, { retryAfterMs: proposed.delayMs });
               return proposed;
             });
-            const context = expressionContext(facts, name);
-            if (decision.type === 'duplicate') {
-              return { stored: decision.existing, deduplicated: true as const, standingCount: inSquareCount(facts),
-                ownActivityCount: facts.participant(name)!.sayCount, context };
-            }
+            const context = expressionContext(facts, name, reply);
+            const receipt = (stored: StoredAct) => ({ stored, authors: resolveReplyAuthors(facts, [stored]),
+              now, context, standingCount: inSquareCount(facts), ownActivityCount: facts.participant(name)!.sayCount });
+            if (decision.type === 'duplicate') return { ...receipt(decision.existing), deduplicated: true as const };
             const priorHeads = facts.participant(name)!.sayCount === 0 ? [] : facts.activityHeads(
               { actors: [name], kinds: ['say'] },
               { edge: 'newest', limit: HINT_COOLDOWN_COUNT },
@@ -192,10 +192,12 @@ export class SeatedParticipant implements Participant {
                 if ((prior.body?.length ?? 0) > EXPRESS_LONG_BODY_CHARS) recentLongBody = true;
               }
             }
-            const stored = facts.land(decision.act);
+            const landed = receipt(facts.land(decision.act));
+            const replyAuthor = reply === undefined ? undefined : landed.authors.get(reply);
+            const replyAuthorNotHere = replyAuthor !== undefined && !facts.participant(replyAuthor)?.joined ? replyAuthor : undefined;
             const awayRecipients: string[] = [];
             const targets = new Set(decision.act.mentions?.map(nameKey));
-            if (decision.replyTo !== undefined) targets.add(nameKey(decision.replyTo));
+            if (replyAuthor !== undefined && replyAuthorNotHere === undefined) targets.add(nameKey(replyAuthor));
             for (const target of targets) {
               if (target === nameKey(name)) continue;
               const observed = awayByName.get(target);
@@ -204,25 +206,22 @@ export class SeatedParticipant implements Participant {
               if (facts.participant(target)?.joined && current?.owner === observed.owner && current.generation === observed.generation)
                 awayRecipients.push(current.participant);
             }
-            const ownActivityCount = facts.participant(name)!.sayCount;
-            const noAudience = facts.audience(stored.index).length === 0;
+            const noAudience = facts.audience(landed.stored.index).length === 0;
             const hint = expressHint({
-              ownActivityCount, now, previousSayAt, noAudience, mentionCount, bodyLength,
+              ownActivityCount: landed.ownActivityCount, now, previousSayAt, noAudience, mentionCount, bodyLength,
               recentCrowdMention, recentLongBody,
             });
-            return { stored, standingCount: inSquareCount(facts),
-              ownActivityCount, context,
+            return { ...landed,
               ...(noAudience ? { noAudience: true as const } : {}),
               ...(hint === undefined ? {} : { hint }), ...(awayRecipients.length === 0 ? {} : { awayRecipients }),
               ...(decision.unmatchedMentions === undefined ? {} : { unmatchedMentions: decision.unmatchedMentions }),
-              ...(decision.replyTo === undefined ? {} : { replyTo: decision.replyTo }),
-              ...(decision.replyAuthorNotHere === undefined ? {} : { replyAuthorNotHere: decision.replyAuthorNotHere }) };
+              ...(replyAuthorNotHere === undefined ? {} : { replyAuthorNotHere }) };
           }, control?.signal)).value;
-          const { stored, ...result } = committed;
+          const { stored, authors, ...result } = committed;
           landedId = formatActivityId(stored.index);
           effect = 'landed';
-          const activity = toPublicActivity(stored);
-          const notificationFailures = result.deduplicated ? undefined
+          const activity = toPublicActivity(stored, authors);
+          const notificationFailures = 'deduplicated' in result ? undefined
             : await flush(this.resource, control?.signal, activity.mentions.length || activity.reply !== undefined ? stored.index : undefined);
           return { ...result, activity, location: this.resource.location,
             ...(notificationFailures === undefined ? {} : { notificationFailures }) };
@@ -240,17 +239,26 @@ export class SeatedParticipant implements Participant {
     }
   }
 
-  async attention(input: AttentionInput, control?: OperationControl): Promise<ListenerChangeResult> {
+  listen(input: ListenerInput, control?: OperationControl) {
+    return this.changeListener('listen', input, control);
+  }
+  ignore(input: ListenerInput, control?: OperationControl) {
+    return this.changeListener('ignore', input, control);
+  }
+  unlisten(input: ListenerInput, control?: OperationControl) {
+    return this.changeListener('unlisten', input, control);
+  }
+  private async changeListener(kind: AttentionVerb, input: ListenerInput, control?: OperationControl): Promise<ListenerChangeResult> {
     checkControl(control);
-    const { state, target } = parseOperation('attention', input);
+    const { target } = parseOperation('listener', input);
     await reconcile(this.resource, control?.signal);
     const name = (await this.resource.artifact.read(facts => resolveKnownName(facts, this.name), control?.signal)).value;
     const seat = this.seat, now = this.resource.clock();
     const result = (await this.resource.artifact.transactAs(participantAuthority(seat), facts => {
-      const act = attentionChange(facts, state === 'neutral' ? 'unlisten' : state, name, target, now);
+      const act = attentionChange(facts, kind, name, target, now);
       const activity = act === undefined ? null : toPublicActivity(facts.land(act));
       return { activity, standingCount: inSquareCount(facts), participant: name, target: activity?.target ?? target,
-        ...(state === 'listen' && activity !== null ? { hint: LISTEN_HINT } : {}) };
+        ...(kind === 'listen' && activity !== null ? { hint: LISTEN_HINT } : {}) };
     }, control?.signal)).value;
     await flush(this.resource, control?.signal);
     return result;
@@ -387,7 +395,9 @@ export class SeatedParticipant implements Participant {
     return (await this.resource.artifact.read(facts => {
       assertCurrentSeat(facts, asSeatRef(this.seat));
       const heads = facts.directed(this.name, filter, { edge: 'oldest', limit });
-      return { activities: facts.activities(heads.items.map(head => head.index)).map(activity => toPerceivedActivity(facts, activity, this.name)),
+      const batch = facts.activities(heads.items.map(head => head.index));
+      const authors = resolveReplyAuthors(facts, batch);
+      return { activities: batch.map(activity => toPerceivedActivity(facts, activity, this.name, authors)),
         remaining: facts.directedCount(this.name, filter) - heads.items.length };
     }, control?.signal)).value;
   }

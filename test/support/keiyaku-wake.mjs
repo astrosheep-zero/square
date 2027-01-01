@@ -126,7 +126,7 @@ try {
   await wake(target, { reply: question.id });
   await wake(target, { reply: question.id, mentions: [name] });
   await seat.express(`@${name}`, { reply: question.id, force: true });
-  await observer.seat.attention({ state: 'listen', target: 'sender' });
+  await observer.seat.listen({ target: 'sender' });
   await sender.express('listen only', { force: true });
   assert.equal((await observer.seat.pending()).activities.length, 1);
   assert.equal((await timeline(observer.aku)).filter(row => row.kind === 'tell').length, 1);

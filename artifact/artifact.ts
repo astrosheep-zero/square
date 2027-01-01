@@ -18,17 +18,7 @@ import {
 import { readStorageRevision } from '../storage/sqlite-framing.js';
 import { invalidArtifact } from '../storage/sqlite-values.js';
 
-const guideContents = new Map<string, string>();
-function readGuide(name: string): string {
-    if (!['participant', 'architect', 'brainstorm'].includes(name))
-        throw new SquareError('invalid_args', `Unknown square guide: ${name}`);
-    let content = guideContents.get(name);
-    if (content === undefined) {
-        content = fs.readFileSync(new URL(`../../guides/${name}.md`, import.meta.url), 'utf8').trim();
-        guideContents.set(name, content);
-    }
-    return content;
-}
+let participantGuide: string | undefined;
 function normalizedLines(value: string): string[] {
     const normalized = value.replace(/\r\n/g, '\n').trim();
     return normalized === '' ? [] : normalized.split('\n');
@@ -44,12 +34,10 @@ export function prepareSquareBuild(options: Omit<BuildOptions, 'force'>, snippet
     if (options.throttlePerMinute !== undefined
         && (!Number.isSafeInteger(options.throttlePerMinute) || options.throttlePerMinute < 1))
         throw new SquareError('invalid_args', 'throttlePerMinute must be a positive integer');
-    const guides = [readGuide('participant')];
-    if (options.template !== undefined)
-        guides.push(readGuide(options.template));
+    participantGuide ??= fs.readFileSync(new URL('../../guides/participant.md', import.meta.url), 'utf8');
     return {
         ...(options.throttlePerMinute === undefined ? {} : { throttlePerMinute: options.throttlePerMinute }),
-        preamble: normalizedLines(snippet), warmup: normalizedLines(guides.join('\n\n')),
+        preamble: normalizedLines(snippet), warmup: normalizedLines(participantGuide),
         acts: [], runtime: emptyRuntimeState(),
     };
 }

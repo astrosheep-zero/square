@@ -8,7 +8,8 @@ import { Square } from '../dist/api/square-api.js';
 import { resolveKnownName } from '../dist/core/decisions.js';
 import { renderHistoryResult } from '../dist/surfaces/history-presentation.js';
 import { renderStatusResult } from '../dist/surfaces/operation-presentation.js';
-import { entryPresentation, selectHistory, queryParticipants, recoveryObservation, queryStatus, streamProjection } from '../dist/core/observations.js';
+import { entryPresentation, selectHistory, queryParticipants, recoveryObservation, queryStatus, streamProjection, streamTailProjection } from '../dist/core/observations.js';
+import { observePerceiveSelection } from '../dist/core/perceive-decisions.js';
 
 const queryTime = 100_000;
 
@@ -92,7 +93,7 @@ test('entry hydrates only its newest public page and settles viewer perception w
   acts.push({ kind: 'listen', actor: 'Bob', target: 'Alice', at: 242, index: 242 });
   const { square, reads, cell } = measuredSquare(fixture(acts));
   try {
-    const entry = (await square.artifact.read(facts => entryPresentation(facts, 'BOB'))).value;
+    const entry = (await square.artifact.read(facts => entryPresentation(facts, 'BOB', queryTime))).value;
     const indexes = Array.from({ length: 10 }, (_, offset) => 232 + offset);
     assert.deepEqual(entry.recentActivities.map(a => a.id), indexes.map(index => `act/${index}`));
     assert.ok(entry.recentActivities.every(a => a.perception === 'full'));
@@ -100,8 +101,39 @@ test('entry hydrates only its newest public page and settles viewer perception w
     assert.deepEqual(reads.ordinals, []);
     assert.equal(entry.joinContext, 'context\n---');
     assert.equal(entry.joinedBefore, false);
-    const ambient = (await square.artifact.read(facts => entryPresentation(facts, ''))).value;
+    const ambient = (await square.artifact.read(facts => entryPresentation(facts, '', queryTime))).value;
     assert.equal(ambient.recentActivities[0].perception, 'presence');
+  } finally { await cell.close(); }
+});
+
+test('off-page reply authors are resolved once per projection batch, including mixed perceive results', async () => {
+  const acts = ['Alice', 'Bob', 'Cara'].map((actor, index) => ({ kind: 'join', actor, at: index, index }));
+  acts.push(
+    { kind: 'say', actor: 'Cara', index: 3, at: 3, body: 'question' },
+    { kind: 'say', actor: 'Bob', index: 4, at: 4, body: 'answer', reply: 3, mentions: ['Alice'] },
+    { kind: 'say', actor: 'Bob', index: 5, at: 5, body: 'follow-up', reply: 3 },
+    { kind: 'say', actor: 'Cara', index: 6, at: 6, body: 'self', reply: 3 },
+    { kind: 'say', actor: 'Cara', index: 7, at: 7, body: 'welcome', reply: 1 },
+  );
+  const { square, reads, cell } = measuredSquare(fixture(acts));
+  const indexes = [4, 5, 6, 7];
+  const addressing = rows => rows.map(a => [a.reply, a.replyTo]);
+  const expected = [['act/3', 'Cara'], ['act/3', 'Cara'], ['act/3', undefined], ['act/1', 'Bob']];
+  try {
+    for (const project of [
+      facts => selectHistory(facts, { after: 'act/3' }, queryTime).activities,
+      facts => streamProjection(facts, 3).activities,
+      facts => streamTailProjection(facts, 4).activities,
+    ]) {
+      assert.deepEqual(addressing((await square.artifact.read(project)).value), expected);
+      assert.deepEqual(reads.batches.splice(0), [indexes, [3, 1]]);
+    }
+    const observed = (await square.artifact.read(facts => observePerceiveSelection(facts, 'Alice', facts.activities([4]),
+      { indexes: [7, 4, 5, 6], unseenOnly: true }, queryTime))).value;
+    assert.deepEqual(addressing(observed.activities), expected.slice(0, 1));
+    assert.deepEqual(addressing(observed.unaddressedActivities), [expected[3], expected[1], expected[2]]);
+    assert.deepEqual(reads.batches, [[4], [7, 5, 6], [3, 1]]);
+    assert.deepEqual(reads.singles, []);
   } finally { await cell.close(); }
 });
 
@@ -114,7 +146,7 @@ test('history filters audience, senders and search in storage before paging and 
   try {
     const query = { from: ['CARA'], to: 'bob', search: '/needle/', limit: 1 };
     const selected = (await square.artifact.read(facts => selectHistory(facts, query, 209))).value;
-    assert.deepEqual(selected.activities.map((a) => a.index), [209]);
+    assert.deepEqual(selected.activities.map(a => a.id), ['act/209']);
     assert.equal(selected.totalMatches, 2);
     assert.deepEqual(selected.continuation, { direction: 'before', cursor: 'act/209', limit: 1 });
     const app = await archiveSquare(t, fixture(acts));
@@ -165,8 +197,8 @@ test('history pages forward with after and backward otherwise, always displaying
   assert.deepEqual(recent.presenceAnchors, { 101: ['Alice'] });
   assert.equal(recent.standingCount, 2);
   const rendered = renderHistoryResult('archive.square', await app.history());
-  assert.match(rendered, /@Alice stepped into the square · act\/0 · [^\n]+\n· @Bob stepped into the square · act\/2 · [^\n]+\n\n● @Alice · act\/7/);
-  assert.match(rendered, /earlier\n\n→ @Bob heard up to here\n\n· @Bob turned an ear toward @Alice · act\/50 · [^\n]+\n· @Bob turned away from @Alice · act\/80 · [^\n]+\n\n● @Alice · act\/101/);
+  assert.match(rendered, /@Alice stepped into the square · act\/0 · [^\n]+\n· @Bob stepped into the square · act\/2 · [^\n]+\n\n● @Alice → @Bob · act\/7/);
+  assert.match(rendered, /earlier\n\n→ @Bob heard up to here\n\n· @Bob turned an ear toward @Alice · act\/50 · [^\n]+\n· @Bob turned away from @Alice · act\/80 · [^\n]+\n\n● @Alice → @Bob · act\/101/);
   assert.match(rendered, /latest\n\n→ @Alice heard up to here/);
   const forward = await app.history({ after: 'act/0', before: '1970-01-01T00:00:00.006Z', limit: 3 });
   assert.deepEqual(forward.activities.map(a => a.id), ['act/2', 'act/7', 'act/50']);
@@ -249,10 +281,10 @@ test('attention and done return facts from the committed activity', async t => {
   const square = Square.inMemory({ markdown: 'context', clock: () => 100 });
   t.after(() => square.close());
   const alice = (await square.join('Alice', { owner: body })).participant;
-  const listened = await alice.attention({ target: 'Bob', state: 'listen' });
+  const listened = await alice.listen({ target: 'Bob' });
   assert.equal(listened.target, 'Bob');
   assert.equal(listened.activity.target, 'Bob');
-  await alice.attention({ target: 'Cara', state: 'ignore' });
+  await alice.ignore({ target: 'Cara' });
   const status = await square.status({ viewer: 'ALICE' });
   assert.deepEqual(status.ignoring, ['Cara']);
   assert.match(renderStatusResult('archive.square', status), /you listen to\n  · @Bob\n\nyou ignore\n  · @Cara/);

@@ -31,6 +31,7 @@ async function fixture(t, options = {}, events) {
   const call = async (name, args = {}, ctx = context(), signal) => {
     const result = await tools.get(`square_${name}`).execute('test', { ...(name !== 'list' ? { location: '.square/test.square' } : {}), ...args }, signal, undefined, ctx);
     assert.equal(result.structuredContent, undefined);
+    if (result.isError) assert.equal(Object.hasOwn(result, 'details'), false);
     assert.equal(result.content.length, 1);
     assert.equal(result.content[0].type, 'text');
     assert.equal(typeof result.content[0].text, 'string');
@@ -65,8 +66,16 @@ test('Pi registers the shared contract as namespaced deferred tools', () => {
       assert.ok(schema.description?.length > 0, `${shared.name}.${name} explains its purpose`);
     }
   }
+  const build = tools.get('square_build').parameters.properties;
+  assert.deepEqual(Object.keys(build).sort(), ['location', 'markdown', 'throttlePerMinute']);
   const express = tools.get('square_express').parameters.properties;
   assert.equal(express.mentions.type, 'array');
+  assert.equal(express.metadata.type, 'object');
+  for (const verb of ['listen', 'ignore', 'unlisten']) {
+    const schema = tools.get(`square_${verb}`).parameters;
+    assert.deepEqual(Object.keys(schema.properties).sort(), ['as', 'location', 'target']);
+    assert.ok(schema.required.includes('target'));
+  }
 });
 
 test('Pi build creates at the live cwd without joining', async t => {
@@ -81,7 +90,7 @@ test('Pi build creates at the live cwd without joining', async t => {
 
   assert.equal((await call('build', build, AbortSignal.abort())).isError, true);
   assert.equal(fs.existsSync(fullPath), false);
-  const built = await call('build', { ...build, throttlePerMinute: 4, template: 'brainstorm' });
+  const built = await call('build', { ...build, throttlePerMinute: 4 });
   assert.equal(built.isError, undefined, built.content[0].text);
   assert.ok(built.content[0].text.includes(fullPath));
   assert.match(built.content[0].text, /0 in the square[\s\S]*· throttle 4\/min/);
@@ -126,31 +135,64 @@ test('Pi calls use live context, preserve environment, and return human text and
     assert.ok(invalid.content[0].text.length > 0);
   }
   await call('join', { as: 'bob' });
-  await call('attention', { as: 'bob', state: 'listen', target: 'rei' });
+  const target = { as: 'bob', target: '@rei' };
+  assert.match((await call('listen', target)).content[0].text, /turns an ear toward @rei/);
   assert.match((await call('status', { as: 'BOB' })).content[0].text, /you listen to\s+· @rei/);
   const ambiguous = await call('status');
   assert.equal(ambiguous.isError, undefined);
   assert.doesNotMatch(ambiguous.content[0].text, /you listen to/);
-  assert.match((await call('attention', { as: 'bob', state: 'neutral', target: 'rei' })).content[0].text, /returns to direct mentions and replies from @rei/);
+  assert.match((await call('ignore', target)).content[0].text, /turns away from @rei/);
+  await call('express', { as: 'rei', body: 'ignored @bob' });
+  assert.match((await call('unlisten', target)).content[0].text, /returns to direct mentions and replies from @rei/);
   assert.match((await call('status', { as: 'bob' })).content[0].text, /not turned toward anyone/);
   const bare = await call('express', { as: 'rei', body: 'literal @bob', mentions: [], force: true });
-  assert.match(bare.content[0].text, /your words land.*act\/\d+/);
+  assert.match(bare.content[0].text, /● @rei · act\/\d+ ·/);
   const directed = await call('express', { as: 'rei', body: 'hello', mentions: ['bob'], force: true });
-  assert.match(directed.content[0].text, /you walk over to @bob/);
+  assert.match(directed.content[0].text, /● @rei → @bob · act\/\d+ ·/);
+  await call('listen', target);
+  const listened = await call('express', { as: 'rei', body: 'through listening' });
   const perceived = await call('perceive', { as: 'bob' });
   assert.match(perceived.content[0].text, /hello/);
-  assert.doesNotMatch(perceived.content[0].text, /literal @bob/);
-  await call('perceive', { as: 'bob' });
+  assert.doesNotMatch(perceived.content[0].text, /(?:literal|ignored) @bob/);
+  assert.deepEqual(perceived.details.rows.map(({ ref, body, direct }) => [ref, body, direct]), [
+    [directed.details.ref, 'hello', true], [listened.details.ref, 'through listening', false],
+  ]);
+  const archive = await call('perceive', { as: 'bob', ids: [bare.details.ref] });
+  assert.match(archive.content[0].text, /shown from history; nothing consumed/);
+  assert.deepEqual(archive.details.rows.map(({ ref, body, direct }) => [ref, body, direct]), [
+    [bare.details.ref, 'literal @bob', false],
+  ]);
+  assert.equal((await call('perceive', { as: 'ghost' })).isError, true);
   const history = await call('history');
   assert.match(history.content[0].text, /literal @bob/);
   assert.match(history.content[0].text, /hello/);
   const unmatched = await call('express', { as: 'rei', body: '@bob @Eve @eve', mentions: ['bob', 'Eve'], force: true });
-  assert.match(unmatched.content[0].text, /you walk over to @bob/);
+  assert.match(unmatched.content[0].text, /● @rei → @bob · act\/\d+ ·/);
   assert.match(unmatched.content[0].text, /⚠ @Eve is not in this square\./);
   const obsolete = await call('express', { as: 'rei', body: 'obsolete broadcast', bell: true, force: true });
   assert.equal(obsolete.isError, true);
   assert.doesNotMatch((await call('history')).content[0].text, /obsolete broadcast/);
   assert.deepEqual({ ...process.env }, before);
+});
+
+test('Pi express lands metadata unchanged, with or without body', async t => {
+  const { call, squarePath } = await fixture(t);
+  await call('join', { as: 'rei' });
+  const metadata = JSON.parse('{"__proto__":{"nested":[1,null,true]}}');
+  const refused = await call('express', { metadata: [] });
+  assert.equal(refused.isError, true);
+  assert.match(refused.content[0].text, /metadata must be a non-null JSON object/);
+  const receipt = await call('express', { metadata });
+  assert.equal(receipt.isError, undefined, receipt.content[0].text);
+  assert.match(receipt.content[0].text, /● @rei · act\/\d+ ·/);
+  const words = await call('express', { body: 'words too', metadata });
+  assert.equal(words.isError, undefined, words.content[0].text);
+  const square = await Square.at({ path: squarePath });
+  t.after(() => square.close());
+  const { activities } = await square.history({ from: ['rei'] });
+  assert.deepEqual(activities.filter(a => a.kind === 'say').map(a => [a.body, a.metadata]), [
+    [undefined, metadata], ['words too', metadata],
+  ]);
 });
 
 test('Pi express reports absent and away targets once, while addressed activity survives resume', async t => {
@@ -159,14 +201,14 @@ test('Pi express reports absent and away targets once, while addressed activity 
   const bobContext = context('pi-tools-away-bob');
   await call('join', { as: 'Bob' }, bobContext);
   const question = await call('express', { as: 'Bob', body: 'question', force: true }, bobContext);
-  const reply = question.content[0].text.match(/act\/\d+/)[0];
+  const { ref: reply } = question.details;
   const ledger = await DeliveryLedger.open({ location: process.env.SQUARE_DELIVERY });
   t.after(() => ledger.close());
   const session = await ledger.session('pi:pi-tools-away-bob');
   await ledger.detach({ owner: session.owner, generation: session.generation });
   const sent = await call('express', { as: 'Alice', body: '@bob @BOB @Nobody @nobody', mentions: ['bob', 'Nobody'], reply, force: true });
   assert.equal(sent.isError, undefined);
-  assert.ok(sent.content[0].text.includes(`● you answer @Bob (${reply}) — act/`));
+  assert.ok(sent.content[0].text.includes(`● @Alice ↩ @Bob ${reply} · ${sent.details.ref} ·`));
   assert.deepEqual(sent.content[0].text.split('\n').filter(line => line.startsWith('⚠')), [
     '⚠ @Nobody is not in this square.', '⚠ @Bob is away.',
   ]);
