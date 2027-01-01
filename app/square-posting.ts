@@ -2,7 +2,7 @@ import { encodeDeliveryKey, parseSquarePostKey, squarePostKey, type DeliveryKey 
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { DeliveryLedger, type DeliveryRoute, type HandoffResult } from '../ledger/delivery-ledger.js';
+import { DeliveryLedger, type DeliveryRoute, type DeliverySession, type HandoffResult } from '../ledger/delivery-ledger.js';
 import { ensureDeliverySession, isProducerDispatchRoute } from '../ledger/session-lifecycle.js';
 import { retainDeliveryLedger } from '../ledger/delivery-lifetime.js';
 import type { CardPresentation } from '../plugins/paseo/shared/card-presentation.js';
@@ -29,6 +29,8 @@ export type DispatchPostedCard = (ledger: DeliveryLedger, owner: Owner, key: Del
   readonly track?: (result: HandoffResult) => void;
   readonly squareDirected?: boolean;
   readonly observeFailure?: boolean;
+  /** Attachment snapshot shared only by calls for this owner in the current flush. */
+  readonly sweep?: DeliverySession;
 }) => Promise<'failed' | void>;
 
 export interface SquareResource {
@@ -261,7 +263,7 @@ export async function flushSquarePosts(artifact: SquareArtifactPort, location: s
         const squareDirected = post.kind === 'activity' && (post.route === 'mention' || post.route === 'reply');
         const observeFailure = squareDirected && post.index === observeDirectedIndex;
         const result = await dispatch(ledger, owner, squarePostKey(location, post), {
-          signal, track: result => lifetime?.track(result), squareDirected, observeFailure,
+          signal, track: result => lifetime?.track(result), squareDirected, observeFailure, sweep: session,
         });
         if (observeFailure && result === 'failed') (failedPosts ??= []).push(post);
       }

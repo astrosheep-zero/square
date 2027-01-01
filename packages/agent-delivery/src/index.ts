@@ -11,7 +11,8 @@ export interface Queueable<O = SendOptions> { queue(text: string, options?: O): 
 
 export type OpenCodeAgent = Steerable<KeyedSendOptions> & Queueable<KeyedSendOptions> & { readonly harness: 'opencode'; readonly sessionId: string }
 export type PiAgent = Steerable & Queueable & { readonly harness: 'pi'; readonly sessionId: string }
-export type PaseoAgent = Steerable<KeyedSendOptions & { readonly beforeSend?: () => Promise<boolean> }> & { readonly harness: 'paseo'; readonly agentId: string }
+type PaseoSendOptions = KeyedSendOptions & { readonly beforeSend?: () => Promise<boolean> }
+export type PaseoAgent = Steerable<PaseoSendOptions> & Queueable<PaseoSendOptions> & { readonly harness: 'paseo'; readonly agentId: string }
 export type CodexAppServerAgent = Steerable & Queueable & { readonly harness: 'codex'; readonly transport: 'app-server'; readonly sessionId: string }
 export type CodexCliAgent = Queueable & { readonly harness: 'codex'; readonly transport: 'cli'; readonly sessionId: string }
 export type CodexAgent = CodexAppServerAgent | CodexCliAgent
@@ -111,7 +112,7 @@ const harnesses: Record<string, Harness> = {
     },
   },
   paseo: {
-    harness: 'paseo', proof: 'admitted', accepted: 'admitted', coordinate: 'agentId', keyed: true, queue: false,
+    harness: 'paseo', proof: 'admitted', accepted: 'admitted', coordinate: 'agentId', keyed: true, queue: true,
     id: (result) => result.inputId!,
     open: async (options) => {
       const { connectPaseo, sendPaseoText } = await import('./paseo.js')

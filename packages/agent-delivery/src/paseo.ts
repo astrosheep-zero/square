@@ -69,7 +69,7 @@ export async function sendPaseoText(target: PaseoTarget, text: string, options: 
     !validTimeout(options.timeoutMs) || !validSignal(options.signal) ||
     (options.inputId !== undefined && !isIdentity(options.inputId)) ||
     (options.beforeSend !== undefined && typeof options.beforeSend !== 'function') ||
-    (options.delivery !== undefined && options.delivery !== 'steer')) {
+    (options.delivery !== undefined && options.delivery !== 'steer' && options.delivery !== 'queue')) {
     throw new TypeError('Invalid sendText arguments.')
   }
   const inputId = options.inputId ?? randomUUID()
@@ -77,39 +77,25 @@ export async function sendPaseoText(target: PaseoTarget, text: string, options: 
   const scope = deadline(options.timeoutMs, options.signal)
   const until = Date.now() + (options.timeoutMs ?? DEFAULT_TIMEOUT_MS)
   const client = await openPaseoClient(connection.target, connection.credential, options.timeoutMs)
-  // The connection is the uncertainty boundary: before it, nothing was written.
-  let connected = false
   let sent = false
   try {
     scope.check()
     await scope.wait(client.connect())
-    connected = true
     scope.check()
     if (options.beforeSend && !await scope.wait(options.beforeSend())) return { ...attempt, state: 'unavailable', code: 'aborted' }
     scope.check()
     if (Date.now() >= until) return { ...attempt, state: 'unavailable', code: 'timeout' }
     sent = true
-    await scope.wait(client.sendAgentMessage(target.agentId, text, { messageId: inputId, activeTurnBehavior: 'steer' }))
+    await scope.wait(client.sendAgentMessage(target.agentId, text, { messageId: inputId, activeTurnBehavior: options.delivery ?? 'steer' }))
     return { ...attempt, state: 'admitted' }
   } catch (error) {
     if (scope.code !== undefined) {
       return { ...attempt, state: sent ? 'unknown' : 'unavailable', code: scope.code }
     }
-    if (error instanceof Error && error.name === 'DaemonAuthenticationError') {
-      return { ...attempt, state: 'unavailable', code: 'authentication_failed' }
-    }
-    // Only a connection that completed can carry the daemon's own answer.
-    if (!connected) return { ...attempt, state: 'unavailable', code: 'transport' }
-    if (error instanceof Error) {
-      // A receipt still `pending` means an earlier attempt may have landed.
-      if (error.message.includes('agent_request_outcome_unknown')) {
-        return { ...attempt, state: 'unknown', code: 'transport' }
-      }
-      if (error.name === 'Error') {
-        const refusal = error.message.includes('agent_request_key_conflict') ? 'key_conflict'
-          : /not found/i.test(error.message) ? 'not_found' : 'refused'
-        return { ...attempt, state: 'rejected', code: refusal }
-      }
+    if (!sent) return { ...attempt, state: 'unavailable',
+      code: error instanceof Error && error.name === 'DaemonAuthenticationError' ? 'authentication_failed' : 'transport' }
+    if (error instanceof Error && error.message === 'agent_request_key_conflict') {
+      return { ...attempt, state: 'rejected', code: 'key_conflict' }
     }
     return { ...attempt, state: 'unknown', code: 'transport' }
   } finally {

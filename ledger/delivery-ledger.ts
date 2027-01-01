@@ -7,7 +7,7 @@ import type { DeliveryAttempt, DeliveryCard, DeliveryCorrelation, DeliveryHandof
 export { migrateDeliveryLedger } from './delivery-ledger-sqlite.js';
 export type { DeliveryRoute, DeliverySession, DeliveryCard, DeliveryCorrelation, DeliveryHandoffRef, DeliveryOutcome, DeliveryAttempt, DeliveryReceipt,
   PostResult, SuppressionResult, DeliverySuppression, DeliveryHealth, MigrateDeliveryLedgerInput, MigrateDeliveryLedgerResult } from './delivery-ledger-sqlite.js';
-import { copyDeliveryKey, type DeliveryKey } from '../core/delivery-key.js';
+import { copyDeliveryKey, deliveryKeyEqual, type DeliveryKey } from '../core/delivery-key.js';
 export { copyDeliveryKey, encodeDeliveryKey, deliveryKeyEqual, deliveryKeyPrefix, type DeliveryKey } from '../core/delivery-key.js';
 import { redactCurrentDiagnostic } from '../core/diagnostic-redaction.js';
 import { muteDeadline } from '../core/time.js';
@@ -21,18 +21,24 @@ export interface PresentationClaim {
   /** Captured custody survives attachment rotation; errors propagate without a false receipt. */
   settle(outcome: PresentationOutcome): Promise<boolean>;
 }
-export interface DeliveryTransportContext {
-  readonly token: string;
+export interface DeliveryPreflightContext {
   readonly deadline: number;
   readonly signal: AbortSignal;
+}
+export interface DeliveryTransportContext extends DeliveryPreflightContext {
+  readonly token: string;
   prepare(correlation: DeliveryCorrelation): Promise<boolean>;
   /** Adapters with awaits before I/O recheck here, then check signal/deadline synchronously. */
   beforeSend(): Promise<boolean>;
 }
+export type PreflightOutcome = 'ready' | 'not-capable' | 'failed';
 export type TransportOutcome = 'accepted' | 'presented' | 'failed' | 'unknown' | 'not-capable';
 export interface DeliveryTransport {
   readonly kind: string;
+  /** Checks readiness without starting an external delivery effect or taking card custody. */
+  preflight?(address: Readonly<Record<string, string>>, context: DeliveryPreflightContext): Promise<PreflightOutcome>;
   send(card: DeliveryCard, address: Readonly<Record<string, string>>, context: DeliveryTransportContext): Promise<TransportOutcome>;
+  sendBatch?(cards: readonly DeliveryCard[], address: Readonly<Record<string, string>>, context: DeliveryTransportContext): Promise<TransportOutcome>;
 }
 export interface LateHandoffSettlement {
   readonly outcome: TransportOutcome | 'released';
@@ -46,6 +52,22 @@ export interface HandoffResult {
   readonly persistence?: 'recorded' | 'not-recorded';
   /** Interrupted effects may complete later; this handle never rejects and may stay pending. */
   readonly lateSettlement?: Promise<LateHandoffSettlement>;
+}
+export interface HandoffBatchResult extends HandoffResult {
+  /** The FIFO prefix claimed by this dispatch, if a claim was made. */
+  readonly claimedSeqs?: readonly number[];
+  /** When requireKey is supplied and a batch claimed, whether that key fit in the FIFO prefix. */
+  readonly requiredKeyClaimed?: boolean;
+}
+interface HandoffOptions {
+  readonly generation: string;
+  readonly timeoutMs: number;
+  readonly signal?: AbortSignal;
+}
+interface HandoffClaim {
+  readonly cards: readonly DeliveryCard[];
+  readonly attempts: readonly DeliveryAttempt[];
+  readonly route: DeliveryRoute;
 }
 
 function nonempty(value: string): void {
@@ -241,40 +263,101 @@ export class DeliveryLedger {
   observe(owner: Owner): Promise<VersionObserver<string>> {
     validateOwner(owner); return observeFileMetadata(this.store.location);
   }
-  async dispatchHandoff(owner: Owner, key: DeliveryKey, transport: DeliveryTransport, options: {
-    readonly generation: string; readonly timeoutMs: number; readonly signal?: AbortSignal;
-  }): Promise<HandoffResult> {
+  async dispatchHandoff(owner: Owner, key: DeliveryKey, transport: DeliveryTransport, options: HandoffOptions): Promise<HandoffResult> {
     validateOwner(owner); key = copyDeliveryKey(key); nonempty(options.generation); positive(options.timeoutMs);
     if (options.signal?.aborted) return { outcome: 'not-invoked' };
-    nonempty(transport.kind);
+    const selection = { ...options, requireKey: key };
+    return this.runHandoff(owner, transport, selection,
+      (kind, leaseMs, signal, address) => this.store.claimHandoff(owner, key, options.generation, kind, leaseMs, signal, address),
+      (cards, address, context) => transport.send(cards[0], address, context));
+  }
+  async dispatchHandoffBatch(owner: Owner, transport: DeliveryTransport, options: HandoffOptions & {
+    readonly budgetChars: number;
+    readonly requireKey?: DeliveryKey;
+    /** Restricts the FIFO selection to a previously evaluated set of card sequences. */
+    readonly candidateSeqs?: ReadonlySet<number>;
+    /** Synchronous card length, excluding any separators and batch framing. */
+    readonly measureCard?: (card: DeliveryCard) => number;
+  }): Promise<HandoffBatchResult> {
+    validateOwner(owner); nonempty(options.generation); positive(options.timeoutMs); positive(options.budgetChars);
+    const { measureCard } = options;
+    if (measureCard !== undefined && typeof measureCard !== 'function') throw new TypeError('Expected a card measurement function');
+    const requireKey = options.requireKey === undefined ? undefined : copyDeliveryKey(options.requireKey);
+    const candidateSeqs = options.candidateSeqs === undefined ? undefined : new Set(options.candidateSeqs);
+    if (candidateSeqs) for (const seq of candidateSeqs) positive(seq);
+    if (options.signal?.aborted || !transport.sendBatch) return { outcome: 'not-invoked' };
+    const selection = { ...options, requireKey, candidateSeqs };
+    return this.runHandoff(owner, transport, selection,
+      (kind, leaseMs, signal, address) => this.store.claimHandoffBatch(owner, kind, leaseMs, selection, signal, address),
+      transport.sendBatch.bind(transport), true);
+  }
+  private async runHandoff(owner: Owner, transport: DeliveryTransport, options: HandoffOptions & {
+    readonly requireKey?: DeliveryKey; readonly candidateSeqs?: ReadonlySet<number>;
+  }, acquire: (kind: string, leaseMs: number, signal: AbortSignal, address?: DeliveryRoute['address']) => Promise<HandoffClaim | undefined>,
+  send: NonNullable<DeliveryTransport['sendBatch']>, batch = false): Promise<HandoffBatchResult> {
+    const kind = transport.kind;
+    nonempty(kind);
     const lifetime = Promise.withResolvers<void>();
-    this.retainSettlement(lifetime.promise);
     // One deadline includes acquisition, validation, preparation and the external effect.
     const deadline = Date.now() + options.timeoutMs;
     const controller = new AbortController();
     const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
     const timer = setTimeout(() => controller.abort(new Error('Delivery deadline elapsed')), options.timeoutMs);
-    let onAbort: (() => void) | undefined;
+    const { requireKey } = options;
+    const { promise: aborted, resolve: finishAbort } = Promise.withResolvers<void>();
+    const onAbort = () => finishAbort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
     try {
+      let address: DeliveryRoute['address'] | undefined;
+      if (transport.preflight) {
+        const readRoute = (expected?: DeliveryRoute['address']) => this.store.preflightRoute(owner, kind, options, signal, expected);
+        const notCapable = { outcome: 'not-capable' as const };
+        try {
+          const route = await readRoute();
+          if (!route || this.retired) return { outcome: 'not-invoked' };
+          if (signal.aborted || Date.now() >= deadline) return notCapable;
+          address = Object.freeze(route.address);
+          const readiness = await Promise.race([transport.preflight(address, { deadline, signal }), aborted.then(() => 'not-capable' as const)]);
+          if (this.retired) return { outcome: 'not-invoked' };
+          if (signal.aborted || Date.now() >= deadline || readiness === 'not-capable') return notCapable;
+          if (readiness === 'failed') {
+            // Prove the failure still belongs to this route and candidate, without claiming either.
+            const current = await readRoute(address);
+            if (signal.aborted || Date.now() >= deadline) return notCapable;
+            return current ? { outcome: 'failed', persistence: 'recorded' } : { outcome: 'not-invoked' };
+          }
+          if (readiness !== 'ready') throw new TypeError('Invalid preflight outcome');
+        } catch (error) {
+          if (this.retired) return { outcome: 'not-invoked' };
+          if (signal.aborted && error === signal.reason) return notCapable;
+          throw error;
+        }
+      }
+      this.retainSettlement(lifetime.promise);
       let claim;
       try {
-        claim = await this.store.claimHandoff(owner, key, options.generation, transport.kind, Math.max(this.leaseMs, options.timeoutMs), signal);
+        claim = await acquire(kind, Math.max(this.leaseMs, options.timeoutMs), signal, address);
       } catch (error) {
         if (signal.aborted && error === signal.reason) return { outcome: 'not-invoked' };
         throw error;
       }
       if (!claim) return { outcome: 'not-invoked' };
-      const token = claim.attempt.token;
+      const tokens = claim.attempts.map(attempt => attempt.token), token = tokens[0];
+      const membership = !batch ? {} : {
+        claimedSeqs: claim.cards.map(card => card.seq),
+        ...(requireKey === undefined ? {} : { requiredKeyClaimed: claim.cards.some(card => deliveryKeyEqual(card.key, requireKey)) }),
+      };
       let persistenceFailure: { error: unknown } | undefined;
       const persist = async <T>(operation: Promise<T>): Promise<T> => {
         try { return await operation; }
         catch (error) { if (!signal.aborted || error !== signal.reason) persistenceFailure = { error }; throw error; }
       };
-      const current = () => persist(this.store.current([token], signal, claim.route));
+      const current = () => persist(this.store.current(tokens, signal, claim.route));
       const finish = async (outcome: TransportOutcome | 'released') => {
         if (!['accepted', 'presented', 'failed', 'unknown', 'not-capable', 'released'].includes(outcome)) throw new TypeError('Invalid transport outcome');
-        const recorded = await this.store.settle([token], outcome === 'not-capable' ? 'released' : outcome, AbortSignal.timeout(5000));
-        return { outcome, token, persistence: recorded ? 'recorded' as const : 'not-recorded' as const };
+        const recorded = await this.store.settle(tokens, outcome === 'not-capable' ? 'released' : outcome, AbortSignal.timeout(5000));
+        return { outcome, token, persistence: recorded ? 'recorded' as const : 'not-recorded' as const, ...membership };
       };
       let eligible: boolean;
       try { eligible = await current(); }
@@ -284,19 +367,17 @@ export class DeliveryLedger {
         throw error;
       }
       if (this.retired || !eligible || signal.aborted || Date.now() >= deadline) return await finish('released');
-      const interrupted = new Promise<'unknown'>(resolve => {
-        onAbort = () => resolve('unknown');
-        signal.addEventListener('abort', onAbort, { once: true });
-        if (signal.aborted) onAbort();
-      });
       // No await separates the final fence from invocation. Adapters fence their own awaits.
-      const effect = (async () => transport.send(claim.card, claim.route.address, { token, deadline, signal,
+      const effect = (async () => send(claim.cards, claim.route.address, { token, deadline, signal,
         beforeSend: current,
-        prepare: value => { correlation(value); return persist(this.store.prepare(token, value, signal)); },
+        prepare: value => {
+          correlation(value);
+          return persist(this.store.prepare(tokens, batch ? { ...value, messageId: token } : value, signal));
+        },
       }))().catch(() => 'unknown' as const);
       const first = await Promise.race([
         effect.then(outcome => ({ outcome, interrupted: false as const })),
-        interrupted.then(outcome => ({ outcome, interrupted: true as const })),
+        aborted.then(() => ({ outcome: 'unknown' as const, interrupted: true as const })),
       ]);
       if (!first.interrupted) {
         const result = await finish(first.outcome);
@@ -333,7 +414,7 @@ export class DeliveryLedger {
       }
     } finally {
       clearTimeout(timer);
-      if (onAbort) signal.removeEventListener('abort', onAbort);
+      signal.removeEventListener('abort', onAbort);
       lifetime.resolve();
     }
   }

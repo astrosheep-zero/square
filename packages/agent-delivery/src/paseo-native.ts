@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_TIMEOUT_MS } from './deadline.js'
 import { isIdentity } from './guards.js'
+import type { Delivery } from './types.js'
 
 const DEFAULT_HOST = '127.0.0.1:6767'
 /** The daemon writes a 32-byte base64url local credential; anything else is not one. */
@@ -35,7 +36,7 @@ export interface PaseoAgentTimeline {
 export interface PaseoClient {
   connect(): Promise<void>
   close(): Promise<void>
-  sendAgentMessage(agentId: string, text: string, options: { messageId: string; activeTurnBehavior: 'steer' }): Promise<unknown>
+  sendAgentMessage(agentId: string, text: string, options: { messageId: string; activeTurnBehavior: Delivery }): Promise<unknown>
   fetchAgentTimeline(agentId: string, options: { direction: 'tail'; limit: number; projection: 'projected'; timeout: number }): Promise<PaseoAgentTimeline>
 }
 

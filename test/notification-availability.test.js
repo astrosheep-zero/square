@@ -6,6 +6,11 @@ import path from 'node:path';
 import test from 'node:test';
 import { akumaDeliveryOwner, DeliveryLedger, Square } from '../dist/index.js';
 import { run, withName } from './square-cli-helpers.js';
+import { dispatchPostedCard } from '../dist/hosts/notifications.js';
+import { PaseoWakeTransport } from '../dist/hosts/paseo-delivery.js';
+import { KeiyakuWakeTransport } from '../dist/hosts/keiyaku-delivery.js';
+import { flushSquarePosts } from '../dist/app/square-posting.js';
+import { renderDeliveryReminder } from '../dist/hosts/boundary-presentation.js';
 
 async function fixture(t) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'square-notification-')));
@@ -157,4 +162,80 @@ test('a negative automatic handoff is not attributed to a seat replaced during t
   const landed = await sending;
   assert.equal(landed.notificationFailures, undefined);
   assert.deepEqual(bodyList(await square.history({ ids: [landed.activity.id] })), ['For the old Bob']);
+});
+
+test('a producer flush stops a busy or accepted Paseo route across posted cards', async t => {
+  const { square, ledger, alice, cliEnv } = await fixture(t);
+  const owner = 'test:paseo-recipient';
+  await square.join('Bob', { owner, wakeAddress: { kind: 'paseo', address: { agentId: 'agent' } } });
+  const { generation } = await ledger.session(owner);
+  await ledger.mute({ durationMs: 60_000 });
+  for (let index = 0; index < 10; index++) await alice.express(`Message ${index} `.padEnd(500, 'x'), { mentions: ['Bob'] });
+  await ledger.unmute();
+
+  let status = 'running', discoveries = 0, wakes = 0;
+  const transport = new PaseoWakeTransport({
+    discover: async () => { discoveries++; return { agents: [{ id: 'agent', status }] }; },
+    sendWake: async () => { wakes++; },
+  });
+  const flush = () => flushSquarePosts(square.resource.artifact, square.location, Date.now, undefined, cliEnv.SQUARE_DELIVERY,
+    (ledger, owner, key, options) => dispatchPostedCard(ledger, owner, key, { ...options, transports: [transport] }));
+  await flush();
+  assert.deepEqual([discoveries, wakes], [1, 0]);
+  assert.deepEqual(await ledger.handoffs(owner, { generation }), []);
+  assert.equal((await ledger.pending(owner, { generation })).length, 10);
+
+  status = 'idle';
+  await flush();
+  assert.deepEqual([discoveries, wakes], [2, 1]);
+  const pending = await ledger.pending(owner, { generation });
+  assert.ok(pending.length > 0 && pending.length < 10, 'budget overflow waits for a later flush');
+});
+
+test('a listen card cannot batch a later mention past its higher-priority Keiyaku route', async t => {
+  const { square, ledger, alice, identity, cliEnv } = await fixture(t);
+  const bobId = identity('bob', 1);
+  const bob = (await square.join('Bob', bobId)).participant;
+  await bob.attention({ target: 'Alice', state: 'listen' });
+  const { generation } = await ledger.session(bobId.owner);
+  assert.equal(await ledger.updateRoutes({ owner: bobId.owner, generation,
+    routes: [bobId.wakeAddress, { kind: 'paseo', address: { agentId: 'agent' } }],
+  }), true);
+  await ledger.mute({ durationMs: 60_000 });
+  const listening = await alice.express('An update for listeners');
+  const directed = await alice.express('A direct request', { mentions: ['Bob'] });
+  await ledger.unmute();
+  const [listenerCard, directedCard] = await ledger.pending(bobId.owner, { generation });
+  assert.deepEqual([listenerCard.key.at(-1), directedCard.key.at(-1)], [listening.activity.id.slice(4), directed.activity.id.slice(4)]);
+
+  const sent = [];
+  const transports = [
+    { kind: 'keiyaku', send: async card => { sent.push(['keiyaku', card.key]); return 'accepted'; } },
+    new PaseoWakeTransport({ discover: async () => ({ agents: [{ id: 'agent', status: 'idle' }] }),
+      sendWake: async request => { sent.push(['paseo', request.prompt]); } }),
+  ];
+  await flushSquarePosts(square.resource.artifact, square.location, Date.now, undefined, cliEnv.SQUARE_DELIVERY,
+    (ledger, owner, key, options) => dispatchPostedCard(ledger, owner, key, { ...options, transports }));
+  assert.deepEqual(sent, [['paseo', renderDeliveryReminder([listenerCard])], ['keiyaku', directedCard.key]]);
+});
+
+test('one sweep reuses the Keiyaku transport without sharing its per-post failure observation', async t => {
+  const { ledger, identity } = await fixture(t);
+  const { owner, wakeAddress } = identity('bob', 1);
+  const sweep = await ledger.attach({ owner, expectedGeneration: null, routes: [wakeAddress] });
+  await ledger.post({ owner, key: ['first'], text: 'the wake of this Tell failed' });
+  await ledger.post({ owner, key: ['second'], text: 'this Tell woke successfully' });
+  const instances = [], observers = [];
+  t.mock.method(KeiyakuWakeTransport.prototype, 'send', async function (card, _address, _context, observe) {
+    instances.push(this);
+    observers.push(observe);
+    if (card.key[0] === 'first') observe('undelivered');
+    return 'accepted';
+  });
+  const dispatch = key => dispatchPostedCard(ledger, owner, [key], { sweep, squareDirected: true, observeFailure: true });
+  assert.equal(await dispatch('first'), 'failed');
+  assert.equal(await dispatch('second'), undefined);
+  assert.equal(instances.length, 2);
+  assert.equal(instances[0], instances[1]);
+  assert.notEqual(observers[0], observers[1]);
 });

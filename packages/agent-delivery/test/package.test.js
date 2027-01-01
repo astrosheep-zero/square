@@ -54,8 +54,8 @@ const observed: Receipt = await piAgent.steer('text');
 const steered: Receipt = await paseoAgent.steer('text', { id: 'msg_paseo', timeoutMs: 1000 });
 const proof: 'admitted' | 'observed' = admitted.proof;
 if (proof === 'admitted') { const id: string = admitted.id; console.log(id, queued.id, observed.id, steered.id, agents.length); }
-// @ts-expect-error Paseo has no queue capability
-await paseoAgent.queue('text');
+const paseoQueued: Receipt = await paseoAgent.queue('text', { id: 'msg_queue', beforeSend: async () => true });
+console.log(paseoQueued.id);
 // @ts-expect-error Pi has no caller idempotency id
 await piAgent.steer('text', { id: 'msg_caller' });
 // @ts-expect-error the public connect never takes an injected platform

@@ -162,6 +162,15 @@ function attempt(row: Row): DeliveryAttempt {
     ...(row.settled_at === null ? {} : { settledAt: row.settled_at as number }) };
 }
 function holds(row: DeliveryAttempt): boolean { return !['failed', 'released'].includes(row.outcome); }
+function sameAddress(a: DeliveryRoute['address'], b: DeliveryRoute['address']): boolean {
+  return Object.keys(a).length === Object.keys(b).length
+    && Object.entries(a).every(([key, value]) => Object.hasOwn(b, key) && b[key] === value);
+}
+interface HandoffSelection {
+  readonly generation: string;
+  readonly requireKey?: DeliveryKey;
+  readonly candidateSeqs?: ReadonlySet<number>;
+}
 function encodeDetails(details: Readonly<Record<string, unknown>>): string {
   const ancestors = new Set<object>();
   const encode = (value: unknown): unknown => {
@@ -340,10 +349,12 @@ export class LedgerStore {
     return this.transaction(false, () => this.matchingCards(owner, key, 'prefix')
       .map(row => ({ owner: row.owner as string, key: JSON.parse(row.key as string) })), signal);
   }
+  private unheldCards(owner: string): Row[] {
+    return this.db.prepare(`SELECT c.* FROM cards c WHERE c.owner=? AND ${UNHELD_SQL} ORDER BY c.seq`).all(owner) as Row[];
+  }
   pendingCards(owner: string, generation: string, signal?: AbortSignal): Promise<readonly DeliveryCard[]> {
     return this.transaction(false, now => this.attached(owner, generation)
-      ? (this.db.prepare(`SELECT c.* FROM cards c WHERE c.owner=? AND ${UNHELD_SQL} ORDER BY c.seq`).all(owner) as Row[])
-        .filter(row => this.eligible(row, now)).map(card) : [], signal);
+      ? this.unheldCards(owner).filter(row => this.eligible(row, now)).map(card) : [], signal);
   }
   handoffs(owner: string, generation: string, signal?: AbortSignal): Promise<readonly DeliveryAttempt[]> {
     return this.transaction(false, () => (this.db.prepare(`SELECT a.* FROM attempts a JOIN cards c ON c.seq=a.seq
@@ -484,38 +495,73 @@ export class LedgerStore {
     this.db.prepare("INSERT INTO attempts VALUES(?,?,?,?,?,'dispatching','{}',?,?,NULL)").run(token, seq, generation, track, routeKind, now, now + leaseMs);
     return this.getAttempt(token)!;
   }
+  private unheldCard(owner: string, key: DeliveryKey, now: number, candidateSeqs?: ReadonlySet<number>): Row | undefined {
+    const row = this.db.prepare(`SELECT c.* FROM cards c WHERE c.owner=? AND c.key=? AND ${UNHELD_SQL}`).get(owner, encodeDeliveryKey(key)) as Row | undefined;
+    return row && (!candidateSeqs || candidateSeqs.has(row.seq as number)) && this.eligible(row, now) ? row : undefined;
+  }
+  private claimCards(owner: string, generation: string, now: number, leaseMs: number, routeKind: string | null,
+    budgetChars: number, measureCard = (card: DeliveryCard) => card.text.length, candidateSeqs?: ReadonlySet<number>,
+  ): { cards: DeliveryCard[]; attempts: DeliveryAttempt[] } | undefined {
+    const cards: DeliveryCard[] = [], attempts: DeliveryAttempt[] = [];
+    let size = 0;
+    for (const row of this.unheldCards(owner)) {
+      if ((candidateSeqs && !candidateSeqs.has(row.seq as number)) || !this.eligible(row, now)) continue;
+      const next = card(row);
+      const length = measureCard(next);
+      if (!Number.isSafeInteger(length) || length < 0) throw new RangeError('Expected a nonnegative safe card length');
+      const nextSize = size + length + (cards.length ? 2 : 0);
+      if (nextSize > budgetChars && cards.length > 0) break;
+      size = nextSize;
+      cards.push(next);
+      attempts.push(this.insertAttempt(next.seq, generation, routeKind === null ? 'presentation' : 'handoff', routeKind, now, leaseMs));
+      if (size > budgetChars) break;
+    }
+    return cards.length ? { cards, attempts } : undefined;
+  }
   claimPresentation(owner: string, generation: string, budgetChars: number, leaseMs: number,
-    measureCard = (card: DeliveryCard) => card.text.length, signal?: AbortSignal,
-  ): Promise<{ cards: DeliveryCard[]; attempts: DeliveryAttempt[] } | undefined> {
+    measureCard?: (card: DeliveryCard) => number, signal?: AbortSignal,
+  ) {
     return this.transaction(true, now => {
       if (!this.attached(owner, generation)) return undefined;
       this.normalize(now);
-      const cards: DeliveryCard[] = [], attempts: DeliveryAttempt[] = [];
-      let size = 0;
-      for (const row of this.db.prepare(`SELECT c.* FROM cards c WHERE c.owner=? AND ${UNHELD_SQL} ORDER BY c.seq`).all(owner) as Row[]) {
-        if (!this.eligible(row, now)) continue;
-        const next = card(row);
-        const length = measureCard(next);
-        if (!Number.isSafeInteger(length) || length < 0) throw new RangeError('Expected a nonnegative safe card length');
-        const nextSize = size + length + (cards.length ? 2 : 0);
-        if (nextSize > budgetChars && cards.length > 0) break;
-        size = nextSize;
-        cards.push(next);
-        attempts.push(this.insertAttempt(next.seq, generation, 'presentation', null, now, leaseMs));
-        if (size > budgetChars) break;
-      }
-      return cards.length ? { cards, attempts } : undefined;
+      return this.claimCards(owner, generation, now, leaseMs, null, budgetChars, measureCard);
     }, signal);
   }
-  claimHandoff(owner: string, path: DeliveryKey, generation: string, kind: string, leaseMs: number, signal?: AbortSignal): Promise<{ card: DeliveryCard; route: DeliveryRoute; attempt: DeliveryAttempt } | undefined> {
-    const key = encodeDeliveryKey(path);
+  private registeredRoute(owner: string, generation: string, kind: string, address?: DeliveryRoute['address']): DeliveryRoute | undefined {
+    const route = this.attached(owner, generation)?.routes.find(route => route.kind === kind);
+    return route && (address === undefined || sameAddress(address, route.address)) ? route : undefined;
+  }
+  preflightRoute(owner: string, kind: string, selection: HandoffSelection, signal: AbortSignal, address?: DeliveryRoute['address']) {
+    const { generation, requireKey, candidateSeqs } = selection;
+    return this.transaction(false, now => {
+      const route = this.registeredRoute(owner, generation, kind, address);
+      if (!route) return undefined;
+      const eligible = requireKey !== undefined ? this.unheldCard(owner, requireKey, now, candidateSeqs)
+        : this.unheldCards(owner).some(row => (!candidateSeqs || candidateSeqs.has(row.seq as number)) && this.eligible(row, now));
+      return eligible ? route : undefined;
+    }, signal);
+  }
+  claimHandoff(owner: string, key: DeliveryKey, generation: string, kind: string, leaseMs: number, signal?: AbortSignal, address?: DeliveryRoute['address']) {
     return this.transaction(true, now => {
-      const route = this.attached(owner, generation)?.routes.find(route => route.kind === kind);
+      const route = this.registeredRoute(owner, generation, kind, address);
       if (!route) return undefined;
       this.normalize(now);
-      const row = this.db.prepare('SELECT * FROM cards WHERE owner=? AND key=?').get(owner, key) as Row | undefined;
-      if (!row || !this.eligible(row, now) || this.listAttempts(row.seq as number).some(holds)) return undefined;
-      return { card: card(row), route, attempt: this.insertAttempt(row.seq as number, generation, 'handoff', route.kind, now, leaseMs) };
+      const row = this.unheldCard(owner, key, now);
+      if (!row) return undefined;
+      return { cards: [card(row)], route, attempts: [this.insertAttempt(row.seq as number, generation, 'handoff', kind, now, leaseMs)] };
+    }, signal);
+  }
+  claimHandoffBatch(owner: string, kind: string, leaseMs: number, options: HandoffSelection & {
+    budgetChars: number; measureCard?: (card: DeliveryCard) => number;
+  }, signal?: AbortSignal, address?: DeliveryRoute['address']) {
+    const { generation, requireKey, budgetChars, measureCard, candidateSeqs } = options;
+    return this.transaction(true, now => {
+      const route = this.registeredRoute(owner, generation, kind, address);
+      if (!route) return undefined;
+      this.normalize(now);
+      if (requireKey !== undefined && !this.unheldCard(owner, requireKey, now, candidateSeqs)) return undefined;
+      const claim = this.claimCards(owner, generation, now, leaseMs, kind, budgetChars, measureCard, candidateSeqs);
+      return claim && { ...claim, route };
     }, signal);
   }
   current(tokens: readonly string[], signal?: AbortSignal, route?: DeliveryRoute): Promise<boolean> {
@@ -526,20 +572,21 @@ export class LedgerStore {
       const row = this.db.prepare('SELECT * FROM cards WHERE seq=?').get(a.seq) as Row | undefined;
       const s = row && this.attached(row.owner as string, a.generation);
       const registered = s?.routes.find(candidate => candidate.kind === route?.kind);
-      return !!row && !!s && this.eligible(row, now) && (route === undefined || !!registered
-        && Object.keys(route.address).length === Object.keys(registered.address).length
-        && Object.entries(route.address).every(([key, value]) => Object.hasOwn(registered.address, key) && registered.address[key] === value));
+      return !!row && !!s && this.eligible(row, now) && (route === undefined || !!registered && sameAddress(route.address, registered.address));
     }), signal);
   }
-  prepare(token: string, value: DeliveryCorrelation, signal?: AbortSignal): Promise<boolean> {
+  prepare(tokens: readonly string[], value: DeliveryCorrelation, signal?: AbortSignal): Promise<boolean> {
     const encoded = JSON.stringify(value);
     return this.transaction(true, now => {
-      const a = this.getAttempt(token);
-      if (!a || a.outcome !== 'dispatching' || a.expiresAt <= now) return false;
-      if (a.correlation.payloadHash !== undefined && a.correlation.payloadHash !== value.payloadHash) return false;
-      const row = this.db.prepare('SELECT owner FROM cards WHERE seq=?').get(a.seq);
-      if (!row || !this.attached(row.owner as string, a.generation)) return false;
-      this.db.prepare('UPDATE attempts SET correlation_json=? WHERE token=?').run(encoded, token);
+      for (const token of tokens) {
+        const a = this.getAttempt(token);
+        if (!a || a.outcome !== 'dispatching' || a.expiresAt <= now) return false;
+        if (a.correlation.payloadHash !== undefined && a.correlation.payloadHash !== value.payloadHash) return false;
+        const row = this.db.prepare('SELECT owner FROM cards WHERE seq=?').get(a.seq);
+        if (!row || !this.attached(row.owner as string, a.generation)) return false;
+      }
+      const update = this.db.prepare('UPDATE attempts SET correlation_json=? WHERE token=?');
+      for (const token of tokens) update.run(encoded, token);
       return true;
     }, signal);
   }

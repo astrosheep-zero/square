@@ -51,7 +51,9 @@ export class KeiyakuWakeTransport implements DeliveryTransport {
   private sdk?: Promise<KeiyakuSdk | undefined>;
   constructor(private readonly observeProblem?: (problem: KeiyakuWakeProblem) => void) {}
 
-  async send(card: DeliveryCard, address: Readonly<Record<string, string>>, context: DeliveryTransportContext): Promise<TransportOutcome> {
+  async send(card: DeliveryCard, address: Readonly<Record<string, string>>, context: DeliveryTransportContext,
+    observeProblem = this.observeProblem,
+  ): Promise<TransportOutcome> {
     const location = card.key[1];
     const post = location && path.isAbsolute(location) ? parseSquarePostKey(location, card.key) : undefined;
     if (post?.kind !== 'activity') return 'not-capable';
@@ -65,7 +67,7 @@ export class KeiyakuWakeTransport implements DeliveryTransport {
       if (card.owner !== akumaDeliveryOwner(actor) || !current()) return 'not-capable';
       const loaded = await (this.sdk ??= loadKeiyaku());
       if (!loaded) {
-        if (this.observeProblem && current() && await context.beforeSend() && current()) this.observeProblem('unavailable');
+        if (observeProblem && current() && await context.beforeSend() && current()) observeProblem('unavailable');
         return 'not-capable';
       }
       sdk = loaded;
@@ -99,7 +101,7 @@ export class KeiyakuWakeTransport implements DeliveryTransport {
     if ((receipt?.kind !== 'told' && receipt?.kind !== 'failed') || receipt.akumaId !== target.id
       || typeof receipt.tellId !== 'string' || receipt.tellId.length === 0) return 'unknown';
     // Even an undelivered wake can have a durable Tell. Hold custody, never claim presentation.
-    if (receipt.kind === 'failed' && receipt.undelivered === true) this.observeProblem?.('undelivered');
+    if (receipt.kind === 'failed' && receipt.undelivered === true) observeProblem?.('undelivered');
     return 'accepted';
   }
 }
