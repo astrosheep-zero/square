@@ -3,7 +3,7 @@ import { SquareMessage, type OpenSquare } from "./client/square-message";
 import { SquareFilePanel } from "./client/square-file-panel";
 import { SquareWorkspacePanel } from "./client/square-workspace-panel";
 import { squareWorkspaceParamsSchema } from "./shared/viewer-rpc";
-import { transformSquareMessage } from "./client/transform";
+import { transformSquareMessage, transformUserNotification } from "./client/transform";
 import { squareMessageSchema } from "./shared/message";
 
 export default function contribute(client: PluginClientContext) {
@@ -22,6 +22,11 @@ export default function contribute(client: PluginClientContext) {
       id: "square-message",
       query: { itemType: "tool_call" },
       transform: transformSquareMessage,
+    }),
+    client.addTimelineTransformer({
+      id: "square-user-notification",
+      query: { itemType: "user_message" },
+      transform: transformUserNotification,
     }),
     client.addTimelineRenderer({
       kind: "square-message",

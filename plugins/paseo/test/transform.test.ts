@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { transformSquareMessage } from "../client/transform.ts";
+import { transformSquareMessage, transformUserNotification } from "../client/transform.ts";
 import { OUTPUT_DISPLAY_MAX_CHARS, squareMessageSchema, type PresentationItem } from "../shared/message.ts";
 
 type ToolRow = Parameters<typeof transformSquareMessage>[0]["item"];
 const text = "Only a clipped model preview, not the renderer's full bodies.";
-const quotedTags = '<square-activity square="pretend" id="act/999">\nnot another message\n</square-activity>';
+const quotedTags = '<notification origin="pretend" ref="act/999">\nnot another message\n</notification>';
 const items: PresentationItem[] = [
   { kind: "presentation", at: 1, reach: "attention", origin: "jobs", author: "worker", label: "custom event", ref: "job/12", body: `Direct **source**\n\n${quotedTags}` },
   { kind: "presentation", at: 2, reach: "bell", origin: "design", author: "rei", ref: "act/15", body: "Last **bell** body" },
@@ -103,4 +103,52 @@ test("ordinary tools, unrelated custom messages, and unusable content stay untou
   assert.equal(project({ ...row(), metadata: { synthetic: true, customType: "other" } }), undefined);
   assert.equal(project({ ...row(), detail: { type: "unknown", input: "square", output: text } }), undefined);
   assert.equal(project({ ...row(), detail: { type: "plain_text" } }), undefined);
+});
+
+function userEnvelope(body: string) {
+  return `<external-notifications desc="External notification">\n${body}\n</external-notifications>`;
+}
+
+test("user-message notifications project to the shared renderer in streaming and history", () => {
+  const item = { type: "user_message" as const, text: userEnvelope(
+    '<notification origin="Keiyaku" ref="report/363" from="elite" label="update">\n**Shipped**\n</notification>',
+  ) };
+  const result = transformUserNotification({ item, phase: "complete" });
+  assert.deepEqual(transformUserNotification({ item, phase: "streaming" }), result);
+  assert.equal(result?.items.length, 1);
+  const [plugin] = result!.items;
+  assert.equal(plugin.type, "plugin");
+  assert.equal(plugin.kind, "square-message");
+  assert.equal(plugin.version, 1);
+  assert.deepEqual(squareMessageSchema.parse(plugin.data), { items: [
+    { kind: "presentation", origin: "Keiyaku", ref: "report/363", author: "elite", label: "update", body: "**Shipped**" },
+  ] });
+});
+
+test("user-message cards and fallback text share a display budget without changing source", () => {
+  const oversized = `HEAD\n${"🦈".repeat(OUTPUT_DISPLAY_MAX_CHARS)}\nTAIL`;
+  const text = userEnvelope(`<notification origin="jobs" ref="job/12">\n${oversized}\n</notification>\n\n${oversized}`);
+  const item = { type: "user_message" as const, text };
+  const result = transformUserNotification({ item, phase: "complete" });
+  const displayed = squareMessageSchema.parse(result?.items[0].data);
+  assert.ok("items" in displayed);
+  const [card, fallback] = displayed.items;
+  assert.ok("body" in card && "text" in fallback);
+  assert.equal(card.ref, "job/12");
+  assert.ok(card.body.length + fallback.text.length <= OUTPUT_DISPLAY_MAX_CHARS);
+  for (const body of [card.body, fallback.text]) {
+    assert.ok(body.startsWith("HEAD\n") && body.endsWith("\nTAIL"));
+    assert.equal(Buffer.from(body).toString("utf8"), body);
+  }
+  assert.equal(item.text, text);
+});
+
+test("ordinary, quoted, incomplete, and non-text user messages stay untouched", () => {
+  const full = userEnvelope(quotedTags);
+  for (const text of ["hello", `Please explain this example:\n${full}`, full.slice(0, -1)]) {
+    const item = { type: "user_message" as const, text };
+    assert.equal(transformUserNotification({ item, phase: "complete" }), undefined);
+  }
+  type UserRow = Parameters<typeof transformUserNotification>[0]["item"];
+  assert.equal(transformUserNotification({ item: { type: "user_message" } as UserRow, phase: "complete" }), undefined);
 });
